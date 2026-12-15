@@ -44,7 +44,7 @@ enum Stat {
     PROBE_REQ_SOURCES, PROBE_REQ_LOCAL_ADMIN, PROBE_REQ_DIRECTED,
     CLIENTS_TO_AP, RSSI_MIN, RSSI_MAX, CURRENT_CHANNEL, STAGE, BAD_FCS_OR_SHORT,
     BEACON_CH_MATCH, BEACON_CH_OTHER, DEVICES, NO_RSSI, PCAP_BYTES, PCAP_TRUNCATED,
-    EAPOL_KEY_FRAMES,
+    EAPOL_KEY_FRAMES, BFI_VHT_FRAMES, BFI_HE_FRAMES, BFI_LINKS,
     STAT_COUNT
 };
 
@@ -52,7 +52,7 @@ std::atomic<long long> g_stats[STAT_COUNT];
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_running{false};
 std::mutex g_sets_mu;
-std::set<std::string> g_probe_sources, g_clients;
+std::set<std::string> g_probe_sources, g_clients, g_bfi_links;
 std::vector<long long> g_per_channel(256);
 std::string g_trace_path;
 std::mutex g_pcap_mu;
@@ -472,6 +472,19 @@ void onFrame(const Packet &packet) {
                     applyWps(dv, ies);
                 }
             }
+        } else if ((subtype == 13 || subtype == 14) && n >= 24 + 2 + 3) {
+            // Action / Action No Ack. Category VHT (21) or HE (30) with action 0
+            // is a compressed beamforming report, sent in clear text by the
+            // beamformee (addr2) to its beamformer (addr1). Only counted here;
+            // backend/scans/bfi.py decodes the angles from the mission PCAP.
+            // The RTL8812AU cannot demodulate HE PPDUs, so HE stays near zero.
+            const uint8_t category = d[24], action = d[25];
+            if (action == 0 && (category == 21 || category == 30)) {
+                g_stats[category == 21 ? BFI_VHT_FRAMES : BFI_HE_FRAMES]++;
+                if (g_bfi_links.size() < 4096) g_bfi_links.insert(mac(addr2) + ">" + mac(addr1));
+                g_stats[BFI_LINKS] = static_cast<long long>(g_bfi_links.size());
+            }
+            if (isUnicast(addr2)) seen(device(key(addr2), t));
         } else if (isUnicast(addr2)) {
             seen(device(key(addr2), t));
         }
@@ -516,6 +529,7 @@ void resetStats() {
     std::lock_guard<std::mutex> lock(g_sets_mu);
     g_probe_sources.clear();
     g_clients.clear();
+    g_bfi_links.clear();
     g_devices.clear();
     g_start_ms = nowMs();
     std::fill(g_per_channel.begin(), g_per_channel.end(), 0);

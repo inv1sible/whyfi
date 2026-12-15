@@ -42,13 +42,19 @@ internal object MonitorReportContent {
     private fun coord(value: Double) = String.format(Locale.US, "%.6f", value)
     private fun metres(value: Double) = String.format(Locale.US, "≥%.0f m", value)
 
-    fun stats(frames: Long, aps: Int, clients: Int, probingOnly: Int, eapolKeyFrames: Long, pinned: Int): List<ReportStat> = listOf(
+    fun stats(
+        frames: Long, aps: Int, clients: Int, probingOnly: Int, eapolKeyFrames: Long, pinned: Int,
+        bfiFrames: Long = 0,
+    ): List<ReportStat> = listOf(
         ReportStat(number(frames), "frames received"),
         ReportStat(number(aps.toLong()), "access points"),
         ReportStat(number(clients.toLong()), "clients"),
         ReportStat(number(probingOnly.toLong()), "probing, no association seen"),
         ReportStat(number(eapolKeyFrames), "EAPOL-Key frames (latest capture)"),
         ReportStat(number(pinned.toLong()), "pinned devices"),
+    ) + listOfNotNull(
+        // Only shown when present, so existing reports keep their tile layout.
+        bfiFrames.takeIf { it > 0 }?.let { ReportStat(number(it), "beamforming reports (latest capture)") },
     )
 
     /** Section 2: one row per starred device, numbered like the overview map. */

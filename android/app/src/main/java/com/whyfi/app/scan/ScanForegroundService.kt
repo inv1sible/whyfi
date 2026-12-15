@@ -76,6 +76,9 @@ data class MonitorUiState(
     val pcapBytes: Long = 0,
     val pcapTruncated: Boolean = false,
     val eapolKeyFrames: Long = 0,
+    /** Compressed beamforming reports (VHT + HE) and distinct beamformee>beamformer links. */
+    val bfiFrames: Long = 0,
+    val bfiLinks: Long = 0,
     val geoSamples: Int = 0,
     val receiverFixCount: Int = 0,
     val snapshotRevisionMs: Long = 0,
@@ -963,6 +966,9 @@ class ScanForegroundService : Service() {
                         pcapBytes = nativeStats.getOrElse(UsbMonitorNative.Stat.PCAP_BYTES.ordinal) { 0 },
                         pcapTruncated = nativeStats.getOrElse(UsbMonitorNative.Stat.PCAP_TRUNCATED.ordinal) { 0 } != 0L,
                         eapolKeyFrames = nativeStats.getOrElse(UsbMonitorNative.Stat.EAPOL_KEY_FRAMES.ordinal) { 0 },
+                        bfiFrames = nativeStats.getOrElse(UsbMonitorNative.Stat.BFI_VHT_FRAMES.ordinal) { 0 } +
+                            nativeStats.getOrElse(UsbMonitorNative.Stat.BFI_HE_FRAMES.ordinal) { 0 },
+                        bfiLinks = nativeStats.getOrElse(UsbMonitorNative.Stat.BFI_LINKS.ordinal) { 0 },
                         geoSamples = geoSampleCount,
                         receiverFixCount = receiverFixCount,
                         moveSuggested = movePrompted,

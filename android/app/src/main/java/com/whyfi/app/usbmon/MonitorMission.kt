@@ -457,6 +457,7 @@ object MonitorMission {
                 frames = earlierFrames.takeIf { it > 0 } ?: state.frames,
                 aps = aps, clients = clients, probingOnly = unassociated,
                 eapolKeyFrames = state.eapolKeyFrames, pinned = targetMacs.size,
+                bfiFrames = state.bfiFrames,
             ))
             doc.paragraph("A count of EAPOL-Key frames does not establish a complete WPA handshake or a usable hash.", muted = true, size = 8.5f)
             doc.subheading("Contents")

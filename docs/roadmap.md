@@ -134,6 +134,11 @@ can never be comparing subtly different implementations. The Localization page
 shows all four side by side with their disagreement and per-reading residuals;
 Mission view shows the same comparison in the field.
 
+Started instead of CSI: **beamforming feedback (BFI)** from monitor-mission
+PCAPs. The phone counts compressed beamforming reports, the backend decodes
+them (`backend/scans/bfi.py`, `manage.py extract_bfi`). See
+[`bfi-sensing.md`](bfi-sensing.md).
+
 Not done: **V10** (ESP32 CSI sensors) — needs real hardware and firmware to
 develop against, and the design doc itself scopes CSI out of the first
 implementation.
