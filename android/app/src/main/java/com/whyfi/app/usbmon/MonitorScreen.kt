@@ -803,6 +803,10 @@ private fun MonitorWorkspace(
                         Text(if (selected == MonitorTab.MAPPING) locationSummary
                             else buildString {
                                 append("${state.frames} frames · ${state.receiverFixCount} location fixes · ${state.geoSamples} pinned")
+                                // Compressed beamforming reports (VHT + HE) and distinct
+                                // beamformee>beamformer links; shown while running so a 0 is visible too.
+                                if (state.running || state.bfiFrames > 0)
+                                    append(" · BFI ${state.bfiFrames} (${state.bfiLinks} ${if (state.bfiLinks == 1L) "link" else "links"})")
                                 if (selected == MonitorTab.NEARBY) append(when {
                                     state.pcapPath != null -> " · PCAP ${formatPcapBytes(state.pcapBytes)}"
                                     state.running -> " · PCAP off"
