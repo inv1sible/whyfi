@@ -16,7 +16,7 @@ internal object MonitorSampleReconciler {
 
     private fun correlate(receiverFixes: List<MonitorReceiverFix>, snapshots: List<MonitorMission.DeviceSnapshot>,
                           apOnly: Boolean): List<MonitorGeoSample> = devicesParsed(receiverFixes,
-        snapshots.map { it to SniffedDevices.parse(it.tsv) }, apOnly)
+        MonitorEvidence.parsedOnAccess(snapshots), apOnly)
 
     internal fun devicesParsed(receiverFixes: List<MonitorReceiverFix>,
                                snapshots: List<Pair<MonitorMission.DeviceSnapshot, List<SniffedDevices.Device>>>,

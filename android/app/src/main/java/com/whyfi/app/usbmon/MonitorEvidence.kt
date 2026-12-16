@@ -14,10 +14,15 @@ internal data class MonitorEvidence(
     val initialFavorites: Set<String>,
     val targets: Set<String>,
 ) {
-    internal val parsedSnapshots by lazy { snapshots.map { it to SniffedDevices.parse(it.tsv) } }
+    /** Parsed on every access, never cached: see [MonitorMission.DeviceSnapshot]. Iterate it once. */
+    internal val parsedSnapshots: List<Pair<MonitorMission.DeviceSnapshot, List<SniffedDevices.Device>>> =
+        parsedOnAccess(snapshots)
     fun inventoryAt(cutoff: Long = Long.MAX_VALUE): List<SniffedDevices.Device> {
         var devices = emptyList<SniffedDevices.Device>()
-        parsedSnapshots.takeWhile { it.first.atMs <= cutoff }.forEach { devices = MonitorInventory.merge(devices, it.second) }
+        for (snapshot in snapshots) {
+            if (snapshot.atMs > cutoff) break
+            devices = MonitorInventory.merge(devices, SniffedDevices.parse(snapshot.tsv))
+        }
         return devices
     }
     val radioSamples by lazy { MonitorSampleReconciler.devicesParsed(receiverFixes, parsedSnapshots) }
@@ -33,6 +38,12 @@ internal data class MonitorEvidence(
     }
 
     companion object {
+        fun parsedOnAccess(snapshots: List<MonitorMission.DeviceSnapshot>) =
+            object : AbstractList<Pair<MonitorMission.DeviceSnapshot, List<SniffedDevices.Device>>>() {
+                override val size get() = snapshots.size
+                override fun get(index: Int) = snapshots[index].let { it to SniffedDevices.parse(it.tsv) }
+            }
+
         fun read(log: File): MonitorEvidence {
             val snapshots = mutableListOf<MonitorMission.DeviceSnapshot>()
             val fixes = mutableListOf<MonitorReceiverFix>()
@@ -43,7 +54,10 @@ internal data class MonitorEvidence(
             val initial = mutableSetOf<String>()
             var initialStarted = false
             var initialFinished = false
-            log.forEachLine { line ->
+            MonitorLogIndex.scan(log, onSnapshot = { snapshot ->
+                if (!initialFinished && initialStarted) initialFinished = true
+                snapshots += snapshot
+            }) { line ->
                 runCatching {
                     val row = JsonParser.parseString(line).asJsonObject
                     fun string(key: String) = row.get(key)?.takeUnless { it.isJsonNull }?.asString.orEmpty()

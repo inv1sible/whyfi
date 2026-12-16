@@ -18,7 +18,8 @@ internal data class MonitorReplayMission(
     val deviceSamples: List<MonitorGeoSample> = emptyList(),
     private val evidence: MonitorEvidence? = null,
 ) {
-    private val parsedSnapshots by lazy { evidence?.parsedSnapshots ?: snapshots.map { it to SniffedDevices.parse(it.tsv) } }
+    // Parsed on access, one snapshot at a time (devicesAt walks forward).
+    private val parsedSnapshots by lazy { evidence?.parsedSnapshots ?: MonitorEvidence.parsedOnAccess(snapshots) }
     private var inventory = emptyList<SniffedDevices.Device>()
     private var nextSnapshot = 0
     private var previousCutoff = Long.MIN_VALUE

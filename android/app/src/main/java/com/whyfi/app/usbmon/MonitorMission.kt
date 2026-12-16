@@ -39,7 +39,27 @@ object MonitorMission {
                               val channels: Map<Int, Long> = emptyMap(), val pcapTruncated: Boolean = false,
                               val status: String = "Saved")
     data class ReplayEvent(val atMs: Long, val event: String, val details: String)
-    data class DeviceSnapshot(val atMs: Long, val clockMs: Long, val tsv: String)
+    /**
+     * One periodic full device list from the log. Snapshots from
+     * [MonitorLogIndex] read their TSV from the log on every access instead
+     * of holding it: a snapshot is written every 5 s with every device seen,
+     * and keeping all of a long mission's (plus their parsed copies) ran the
+     * app out of its 256 MB heap on open (crash reports 2026-11-11 to
+     * 2026-12-16). Callers parse [tsv] and let it go.
+     */
+    class DeviceSnapshot(val atMs: Long, val clockMs: Long, private val loadTsv: () -> String) {
+        constructor(atMs: Long, clockMs: Long, tsv: String) : this(atMs, clockMs, { tsv })
+
+        val tsv: String get() = loadTsv()
+
+        fun copy(atMs: Long = this.atMs, clockMs: Long = this.clockMs, tsv: String? = null) =
+            DeviceSnapshot(atMs, clockMs, tsv?.let { text -> { text } } ?: loadTsv)
+
+        override fun equals(other: Any?) =
+            other is DeviceSnapshot && atMs == other.atMs && clockMs == other.clockMs && tsv == other.tsv
+        override fun hashCode() = java.util.Objects.hash(atMs, clockMs)
+        override fun toString() = "DeviceSnapshot(atMs=$atMs, clockMs=$clockMs)"
+    }
 
     private fun readName(directory: File): String = runCatching {
         File(directory, "mission-name.txt").takeIf { it.isFile }?.readText()?.trim()?.take(80)
@@ -223,16 +243,7 @@ object MonitorMission {
         }
     }
 
-    fun readDeviceSnapshots(log: File): List<DeviceSnapshot> = log.useLines { lines ->
-        lines.mapNotNull { line ->
-            runCatching {
-                val row = JSONObject(line)
-                if (row.optString("event") != "devices_snapshot") return@runCatching null
-                DeviceSnapshot(row.optLong("at_ms"), row.optLong("clock_ms"), row.optString("tsv"))
-                    .takeIf { it.atMs > 0 }
-            }.getOrNull()
-        }.sortedBy { it.atMs }.toList()
-    }
+    fun readDeviceSnapshots(log: File): List<DeviceSnapshot> = MonitorLogIndex.snapshots(log)
 
     fun readInitialFavorites(log: File): Set<String> = log.useLines { lines ->
         val initial = mutableSetOf<String>()
