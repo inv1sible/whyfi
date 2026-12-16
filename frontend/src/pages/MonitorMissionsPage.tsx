@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { SortableTh } from "../components/SortableTh";
 import { TableControls } from "../components/TableControls";
@@ -158,6 +159,8 @@ export function MonitorMissionsPage() {
                     <>
                       {" · "}
                       <a href={mission.pcap_url} download>PCAP ({size(mission.pcap_bytes)})</a>
+                      {" · "}
+                      <Link to={`/monitor-missions/${mission.id}/bfi`}>Beamforming</Link>
                     </>
                   )}
                 </td>

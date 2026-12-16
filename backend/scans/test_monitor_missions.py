@@ -118,3 +118,48 @@ class MonitorMissionTests(TestCase):
         self.assertEqual(self.client.get(path).status_code, 403)
         self.client.force_login(get_user_model().objects.get(username="operator"))
         self.assertEqual(self.client.get(path).status_code, 200)
+
+
+class MonitorMissionBfiTests(TestCase):
+    """GET monitor-missions/<id>/bfi/ (scans/monitor_bfi.py)."""
+
+    setUp = MonitorMissionTests.setUp
+    upload = MonitorMissionTests.upload
+
+    def _bfi_pcap(self):
+        from .test_bfi import cbf_frame, pcap_at, random_angles
+        frames = [(1000 + k * 0.1, cbf_frame(2, 1, 20, 1, random_angles(2, 1, 52, seed=k % 3), [0]))
+                  for k in range(40)]
+        return pcap_at(frames).getvalue()
+
+    def test_computes_in_background_then_serves_cache(self):
+        from unittest import mock
+
+        from . import monitor_bfi
+        data = {"id": str(self.mission_id),
+                "log": SimpleUploadedFile("mission.jsonl", b'{"event":"a"}\n', content_type="application/x-ndjson"),
+                "pcap": SimpleUploadedFile("capture.pcap", self._bfi_pcap(), content_type="application/vnd.tcpdump.pcap")}
+        self.assertEqual(self.phone.post("/api/v1/monitor-missions/upload/", data, format="multipart").status_code, 201)
+        url = f"/api/v1/monitor-missions/{self.mission_id}/bfi/"
+        with mock.patch.object(monitor_bfi.threading, "Thread") as thread:
+            response = self.operator.get(url)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "computing")
+        thread.return_value.start.assert_called_once()
+
+        monitor_bfi.analyse(MonitorMission.objects.get(id=self.mission_id))
+        monitor_bfi._running.clear()
+        body = self.operator.get(url).json()
+        self.assertEqual(body["status"], "done")
+        self.assertNotIn("key", body)
+        link = body["links"][0]
+        self.assertEqual((link["decoded"], link["pairs"]), (40, 39))
+        self.assertTrue(link["series"])
+
+    def test_no_pcap_and_auth(self):
+        self.upload(pcap=False)
+        url = f"/api/v1/monitor-missions/{self.mission_id}/bfi/"
+        self.assertEqual(self.operator.get(url).json()["status"], "no_pcap")
+        # The web view only; a phone's token does not open it.
+        self.assertIn(self.phone.get(url).status_code, (401, 403))
+        self.assertEqual(self.operator.get(f"/api/v1/monitor-missions/{uuid.uuid4()}/bfi/").status_code, 404)

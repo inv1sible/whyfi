@@ -477,7 +477,8 @@ void onFrame(const Packet &packet) {
             // is a compressed beamforming report, sent in clear text by the
             // beamformee (addr2) to its beamformer (addr1). Only counted here;
             // backend/scans/bfi.py decodes the angles from the mission PCAP.
-            // The RTL8812AU cannot demodulate HE PPDUs, so HE stays near zero.
+            // The RTL8812AU cannot demodulate HE PPDUs, but HE reports sent in a
+            // non-HE PPDU arrive (most of the reports in real captures).
             const uint8_t category = d[24], action = d[25];
             if (action == 0 && (category == 21 || category == 30)) {
                 g_stats[category == 21 ? BFI_VHT_FRAMES : BFI_HE_FRAMES]++;

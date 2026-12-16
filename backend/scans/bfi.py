@@ -13,8 +13,11 @@ Scope of this module:
 * Decodes **VHT (802.11ac)** compressed beamforming reports completely:
   MIMO control field, per-stream average SNR, every angle per subcarrier,
   and an optional reconstruction of V.
-* **HE (802.11ax)** reports are only counted. The RTL8812AU adapter used by
-  the Android Monitor cannot demodulate HE PPDUs, so they rarely appear.
+* **HE (802.11ax)** single-user reports are decoded the same way; the
+  subcarrier count is taken from the report length (see parse_report). HE
+  MU and CQI reports are counted, not decoded. The RTL8812AU cannot
+  demodulate HE PPDUs, but clients send the report itself in a non-HE PPDU
+  often enough: a real capture on 2026-11-11 held 108 HE reports and no VHT.
 * Segmented reports (remaining segments > 0) are counted, not reassembled.
 
 Pure Python like ``localization.py`` - no numpy, so the backend image keeps
@@ -73,6 +76,13 @@ class VhtMimoControl:
     remaining_segments: int
     first_segment: bool
     sounding_token: int
+    # HE only: subcarriers inferred from the report length (see parse_report),
+    # the RU span, and the CQI feedback type.
+    standard: str = "vht"
+    ns: int | None = None
+    ru_start: int = 0
+    ru_end: int = 0
+    cqi: bool = False
 
     @property
     def single_segment(self) -> bool:
@@ -85,7 +95,18 @@ class VhtMimoControl:
 
     @property
     def subcarriers(self) -> int:
-        return _NS[self.bandwidth_mhz][self.grouping]
+        return self.ns if self.ns is not None else _NS[self.bandwidth_mhz][self.grouping]
+
+    @property
+    def shape(self) -> str:
+        base = f"{self.nr}x{self.nc} {self.bandwidth_mhz}MHz Ng{self.grouping} {'MU' if self.mu else 'SU'}"
+        return f"HE {base} Ns{self.ns}" if self.standard == "he" else base
+
+    @property
+    def layout(self) -> tuple:
+        """Everything two reports must share to be compared angle by angle."""
+        return (self.standard, self.nr, self.nc, self.bandwidth_mhz, self.grouping, self.codebook, self.mu,
+                self.subcarriers)
 
 
 @dataclass
@@ -203,6 +224,29 @@ def parse_vht_mimo_control(raw: bytes) -> VhtMimoControl:
     )
 
 
+def parse_he_mimo_control(raw: bytes) -> tuple[VhtMimoControl, int]:
+    """802.11ax HE MIMO Control (5 octets, +2 with a disallowed-subchannel
+    bitmap). Returns the control and its length in octets."""
+    v = int.from_bytes(raw[:5], "little")
+    feedback = (v >> 10) & 0x3
+    mimo = VhtMimoControl(
+        nc=(v & 0x7) + 1,
+        nr=((v >> 3) & 0x7) + 1,
+        bandwidth_mhz=_WIDTHS[(v >> 6) & 0x3],
+        grouping=16 if (v >> 8) & 0x1 else 4,
+        codebook=(v >> 9) & 0x1,
+        mu=feedback == 1,
+        remaining_segments=(v >> 12) & 0x7,
+        first_segment=bool((v >> 15) & 0x1),
+        ru_start=(v >> 16) & 0x7F,
+        ru_end=(v >> 23) & 0x7F,
+        sounding_token=(v >> 30) & 0x3F,
+        standard="he",
+        cqi=feedback == 2,
+    )
+    return mimo, 7 if (v >> 36) & 0x1 else 5
+
+
 class _Bits:
     """LSB-first bit reader, the order 802.11 packs report fields in."""
 
@@ -236,19 +280,26 @@ def parse_report(frame: bytes, timestamp: float = 0.0) -> BfiReport | None:
     if standard is None:
         return None
     report = BfiReport(timestamp, _mac(frame[10:16]), _mac(frame[4:10]), standard)
-    if standard == "he":
-        report.error = "HE report counted, not decoded"
-        return report
     body = frame[26:]
-    if len(body) < 3:
+    control_len = 5 if standard == "he" else 3
+    if len(body) < control_len:
         report.error = "truncated MIMO control"
         return report
     try:
-        mimo = parse_vht_mimo_control(body[:3])
+        if standard == "he":
+            mimo, control_len = parse_he_mimo_control(body)
+        else:
+            mimo = parse_vht_mimo_control(body[:3])
     except ValueError as exc:
         report.error = str(exc)
         return report
     report.mimo = mimo
+    if mimo.cqi:
+        report.error = "HE CQI report, no angles"
+        return report
+    if standard == "he" and mimo.mu:
+        report.error = "HE MU report, not decoded"
+        return report
     if mimo.nr < 2 or mimo.nc > mimo.nr:
         report.error = f"invalid Nr x Nc {mimo.nr}x{mimo.nc}"
         return report
@@ -259,7 +310,18 @@ def parse_report(frame: bytes, timestamp: float = 0.0) -> BfiReport | None:
     b_psi, b_phi = mimo.angle_bits
     order = angle_order(mimo.nr, mimo.nc)
     bits_per_sc = sum(b_phi if k == "phi" else b_psi for k, _, _ in order)
-    payload = body[3:]
+    payload = body[control_len:]
+    if standard == "he":
+        # The HE subcarrier count follows from the RU span and Ng through
+        # tables per bandwidth; an SU report carries nothing after the angles,
+        # so the count is taken from the length instead. Reports of one link
+        # are only compared when their counts match (VhtMimoControl.layout).
+        # With fewer than 8 bits per subcarrier the octet padding can add one
+        # phantom subcarrier; it is the same in every report of a link.
+        mimo.ns = max(0, (len(payload) - mimo.nc) * 8 // bits_per_sc)
+        if mimo.ns < 4:
+            report.error = "truncated report (no subcarriers)"
+            return report
     needed = mimo.nc + math.ceil(mimo.subcarriers * bits_per_sc / 8)
     if len(payload) < needed:
         report.error = f"truncated report ({len(payload)} of {needed} bytes)"
@@ -329,7 +391,7 @@ def summarize_pcap(f: BinaryIO, keep_reports: bool = False) -> dict:
         link["last"] = ts
         if report.mimo is not None:
             m = report.mimo
-            shape = f"{m.nr}x{m.nc} {m.bandwidth_mhz}MHz Ng{m.grouping} {'MU' if m.mu else 'SU'}"
+            shape = m.shape
             link["shapes"][shape] = link["shapes"].get(shape, 0) + 1
         if report.decoded:
             summary["decoded"] += 1
@@ -338,4 +400,113 @@ def summarize_pcap(f: BinaryIO, keep_reports: bool = False) -> dict:
                 summary["reports"].append(report)
         else:
             summary["undecoded"][report.error] = summary["undecoded"].get(report.error, 0) + 1
+    return summary
+
+
+# --- motion indicator ------------------------------------------------------
+#
+# How much the channel between two radios changed from one report to the
+# next, from the angles alone: the mean circular distance of every phi and
+# psi over all subcarriers, scaled to 0..1 (phi spans 2*pi, psi pi/2). A
+# still room keeps consecutive reports close; a person moving near either
+# radio or between them makes them jump. This is an estimate of *change*,
+# not a detector of people: a moving device, a door or a fan move it too.
+
+# Consecutive reports further apart than this are not compared: the change
+# over a long gap says nothing about movement at a given moment.
+MAX_PAIR_GAP_S = 2.0
+# A link needs this many compared pairs before it gets a series.
+MIN_PAIRS = 20
+# The calm level is this quantile of a link's per-bin values.
+CALM_QUANTILE = 0.2
+MAX_POINTS = 1500
+
+
+def angle_change(prev: BfiReport, cur: BfiReport) -> float | None:
+    """0..1 change between two decoded reports of one shape; None if they
+    cannot be compared."""
+    a, b = prev.mimo, cur.mimo
+    if a is None or b is None or prev.angles is None or cur.angles is None:
+        return None
+    if a.layout != b.layout:
+        return None
+    b_psi, b_phi = a.angle_bits
+    kinds = [k for k, _, _ in angle_order(a.nr, a.nc)]
+    phi_levels, psi_levels = 2 ** b_phi, 2 ** b_psi
+    total, n = 0.0, 0
+    for row_a, row_b in zip(prev.angles, cur.angles):
+        for kind, qa, qb in zip(kinds, row_a, row_b):
+            d = abs(qa - qb)
+            if kind == "phi":
+                # phi wraps: index 0 and the last index are neighbours.
+                total += min(d, phi_levels - d) / (phi_levels / 2)
+            else:
+                total += d / (psi_levels - 1)
+            n += 1
+    return total / n if n else None
+
+
+def _quantile(values: list[float], q: float) -> float:
+    s = sorted(values)
+    return s[min(len(s) - 1, int(q * (len(s) - 1)))]
+
+
+def motion_by_link(f: BinaryIO, bin_s: float = 1.0) -> dict:
+    """One pass over a PCAP: per link, the report counts and a per-bin
+    series of the median angle change. Only the previous report per link
+    is kept, so a 200 MB capture fits in memory."""
+    summary = {"frames": 0, "vht_reports": 0, "he_reports": 0, "decoded": 0, "undecoded": {}, "links": []}
+    links: dict[str, dict] = {}
+    start = None
+    for ts, raw in iter_pcap(f):
+        summary["frames"] += 1
+        if start is None:
+            start = ts
+        report = parse_report(raw, ts)
+        if report is None:
+            continue
+        summary[f"{report.standard}_reports"] += 1
+        key = f"{report.beamformee}>{report.beamformer}"
+        link = links.get(key)
+        if link is None:
+            link = links[key] = {
+                "beamformee": report.beamformee, "beamformer": report.beamformer,
+                "reports": 0, "decoded": 0, "shapes": {}, "first": ts, "last": ts,
+                "_prev": None, "_bins": {},
+            }
+        link["reports"] += 1
+        link["last"] = ts
+        if report.mimo is not None:
+            shape = report.mimo.shape
+            link["shapes"][shape] = link["shapes"].get(shape, 0) + 1
+        if not report.decoded:
+            summary["undecoded"][report.error] = summary["undecoded"].get(report.error, 0) + 1
+            continue
+        summary["decoded"] += 1
+        link["decoded"] += 1
+        prev = link["_prev"]
+        if prev is not None and ts - prev.timestamp <= MAX_PAIR_GAP_S:
+            change = angle_change(prev, report)
+            if change is not None:
+                link["_bins"].setdefault(int((ts - start) // bin_s), []).append(change)
+        link["_prev"] = report
+
+    for link in links.values():
+        bins = link.pop("_bins")
+        link.pop("_prev")
+        pairs = sum(len(v) for v in bins.values())
+        link["pairs"] = pairs
+        link["series"] = []
+        link["calm_level"] = None
+        if pairs >= MIN_PAIRS:
+            points = [[(k * bin_s), _quantile(v, 0.5), len(v)] for k, v in sorted(bins.items())]
+            if len(points) > MAX_POINTS:  # keep the peaks when thinning
+                step = math.ceil(len(points) / MAX_POINTS)
+                points = [max(points[i:i + step], key=lambda p: p[1]) for i in range(0, len(points), step)]
+            link["series"] = [[round(t, 3), round(v, 4), c] for t, v, c in points]
+            link["calm_level"] = round(_quantile([p[1] for p in points], CALM_QUANTILE), 4)
+        summary["links"].append(link)
+    summary["links"].sort(key=lambda l: -l["decoded"])
+    summary["start"] = start
+    summary["bin_s"] = bin_s
     return summary

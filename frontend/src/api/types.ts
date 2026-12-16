@@ -38,6 +38,37 @@ export interface MonitorMission {
   import_summary: MonitorImportSummary;
 }
 
+/** One beamformee>beamformer link in a mission's PCAP (backend scans/bfi.py).
+ * series: [seconds since capture start, median angle change 0..1, compared pairs]. */
+export interface BfiLink {
+  beamformee: string;
+  beamformer: string;
+  reports: number;
+  decoded: number;
+  pairs: number;
+  shapes: Record<string, number>;
+  first: number;
+  last: number;
+  series: [number, number, number][];
+  calm_level: number | null;
+}
+
+export interface MonitorMissionBfi {
+  mission: string;
+  sensor: string;
+  uploaded_at: string;
+  status: "computing" | "done" | "failed" | "no_pcap";
+  reason?: string;
+  frames?: number;
+  vht_reports?: number;
+  he_reports?: number;
+  decoded?: number;
+  undecoded?: Record<string, number>;
+  links?: BfiLink[];
+  start?: number | null;
+  bin_s?: number;
+}
+
 /** Remote scanning control for one device.
  *
  * Split into what the device *should* be doing (set from this UI) and what it

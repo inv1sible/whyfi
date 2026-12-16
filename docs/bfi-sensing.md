@@ -1,7 +1,8 @@
 # Beamforming feedback (BFI) from monitor missions
 
-Status: first increment. The phone counts reports; the backend decodes them
-from an uploaded mission PCAP. No sensing model, no WebUI view yet.
+Status: the phone counts reports live; the backend decodes VHT and HE SU
+reports from an uploaded mission PCAP and shows a per-link change series on
+the WebUI (USB monitoring → Beamforming). No trained model.
 
 ## What BFI is
 
@@ -24,8 +25,22 @@ no firmware patch on the measured devices.
   already in the optional PCAP.
 - `backend/scans/bfi.py`: pure-Python decoder (no numpy). Full VHT decode:
   MIMO control, per-stream SNR, every angle per subcarrier, reconstruction
-  of V. HE reports are counted only; segmented reports are counted, not
-  reassembled.
+  of V. HE single-user reports are decoded the same way, with the
+  subcarrier count taken from the report length (the RU tables are not
+  implemented); on real captures every HE link came out at Ns122 for
+  40 MHz Ng4, the standard's count. HE MU/CQI and segmented reports are
+  counted, not decoded.
+- Motion indicator (`bfi.motion_by_link`): per link, the mean circular
+  distance of all angles between consecutive reports (0..1), median per
+  1 s bin; pairs more than 2 s apart are not compared; a link needs 20
+  pairs for a series. The calm level is the 20th percentile of the bins;
+  the WebUI marks bins above 3x calm. It measures channel change, not
+  people: a moved device, a door or a fan raise it as well.
+- `GET /api/v1/monitor-missions/<id>/bfi/` (`scans/monitor_bfi.py`,
+  session login only): computes in a background thread on first request
+  (202 "computing"), then serves `monitor-missions/<id>/bfi.json`, keyed by
+  PCAP name, size and analysis version. WebUI page
+  `/monitor-missions/<id>/bfi`, linked from the PCAP column.
 - `manage.py extract_bfi --mission <uuid> [--beamformee MAC] [--csv out.csv]`:
   summary per link and an optional CSV, one row per report, as input for
   feature extraction or a model.
@@ -39,8 +54,10 @@ same station.
 
 ## Limits
 
-- The RTL8812AU demodulates VHT, not HE PPDUs. Reports from 802.11ax
-  clients to 802.11ax APs are normally sent as HE PPDUs and are missed.
+- The RTL8812AU demodulates VHT, not HE PPDUs. HE reports still show up
+  when the client sends the report frame in a non-HE PPDU, which real
+  captures showed is common (108 HE, 0 VHT on 2026-11-11); reports sent as
+  HE PPDUs are missed.
 - Reports only exist while the AP sounds, i.e. while there is downlink
   traffic to beamform. An idle network produces none.
 - Channel hopping misses most reports. For BFI the capture should stay on
@@ -59,8 +76,9 @@ estimate derived from measurements and must be labelled as such.
 
 ## Next steps
 
-1. Hardware check: one fixed-channel mission next to an 802.11ac AP with an
-   active client; confirm `BFI_VHT_FRAMES` grows and `extract_bfi` decodes.
+1. Fixed-channel mission next to an AP with a client receiving traffic,
+   with a still part and a part with someone walking; check the series
+   separates them, then tune bin size and the 3x calm factor.
 2. Optional "fixed channel for BFI" preset in the Monitor channel panel.
 3. Derived feature series per link (e.g. angle variance over a window) in a
    separate worker, then a small local model. Keep raw angles and model

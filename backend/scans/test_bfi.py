@@ -119,15 +119,71 @@ class ParseTest(unittest.TestCase):
         short = cbf_frame(2, 1, 20, 1, angles, [0])[:-14]
         self.assertIn("truncated", bfi.parse_report(short).error)
 
-    def test_he_counted_other_actions_ignored(self):
-        he = cbf_frame(2, 1, 20, 1, random_angles(2, 1, 52), [0], category=30)
-        self.assertEqual(bfi.parse_report(he).standard, "he")
-        self.assertFalse(bfi.parse_report(he).decoded)
+    def test_other_actions_ignored(self):
         other = bytearray(cbf_frame(2, 1, 20, 1, random_angles(2, 1, 52), [0])[:-4])
         other[25] = 1  # VHT Group ID Management
         self.assertIsNone(bfi.parse_report(bytes(other)))
         beacon = bytes([0x80, 0]) + bytes(40)
         self.assertIsNone(bfi.parse_report(beacon))
+
+
+def he_frame(nr, nc, width, angles, snr_raw, ng=4, codebook=1, feedback=0, remaining=0, first=True,
+             ru=(0, 8), token=9, disallowed=False):
+    order = bfi.angle_order(nr, nc)
+    b_psi, b_phi = bfi._CODEBOOK_BITS[(feedback == 1, codebook)]
+    acc, pos = 0, 0
+    for row in angles:
+        for (kind, _, _), q in zip(order, row):
+            acc |= q << pos
+            pos += b_phi if kind == "phi" else b_psi
+    packed = acc.to_bytes(math.ceil(pos / 8), "little")
+    v = (nc - 1) | (nr - 1) << 3 | {20: 0, 40: 1, 80: 2, 160: 3}[width] << 6 | int(ng == 16) << 8
+    v |= codebook << 9 | feedback << 10 | remaining << 12 | int(first) << 15
+    v |= ru[0] << 16 | ru[1] << 23 | token << 30 | int(disallowed) << 36
+    control = v.to_bytes(5, "little") + (b"\x0f\x00" if disallowed else b"")
+    header = bytes([0xE0, 0, 0, 0]) + AP + STA + AP + b"\x00\x00"
+    frame = header + bytes([30, 0]) + control + bytes(s & 0xFF for s in snr_raw) + packed
+    return frame + struct.pack("<I", zlib.crc32(frame))
+
+
+class HeTest(unittest.TestCase):
+    def test_su_round_trip_ns_from_length(self):
+        # 2x2 needs 2 angles of 6+4 bits = 10 bits per subcarrier: 64 subcarriers fill whole octets.
+        angles = random_angles(2, 2, 64)
+        r = bfi.parse_report(he_frame(2, 2, 20, angles, [4, -8], ru=(0, 8)))
+        self.assertTrue(r.decoded, r.error)
+        self.assertEqual(r.standard, "he")
+        self.assertEqual((r.mimo.nr, r.mimo.nc, r.mimo.grouping, r.mimo.ns, r.mimo.ru_end, r.mimo.sounding_token),
+                         (2, 2, 4, 64, 8, 9))
+        self.assertEqual(r.snr_db, [23.0, 20.0])
+        self.assertEqual(r.angles, angles)
+        self.assertEqual(r.mimo.shape, "HE 2x2 20MHz Ng4 SU Ns64")
+
+    def test_su_with_padding_and_disallowed_bitmap(self):
+        # 4x1: 3 phi(6) + 3 psi(4) = 30 bits per subcarrier; 20 subcarriers = 600 bits = 75 octets.
+        angles = random_angles(4, 1, 20)
+        r = bfi.parse_report(he_frame(4, 1, 80, angles, [0], ng=16, disallowed=True))
+        self.assertTrue(r.decoded, r.error)
+        self.assertEqual((r.mimo.ns, r.mimo.grouping), (20, 16))
+        self.assertEqual(r.angles, angles)
+        # 30 subcarriers of 30 bits end 4 bits into an octet: the padding adds none.
+        r = bfi.parse_report(he_frame(4, 1, 80, random_angles(4, 1, 30), [0]))
+        self.assertEqual(r.mimo.ns, 30)
+
+    def test_mu_cqi_and_segmented_are_counted_only(self):
+        a = random_angles(2, 1, 16)
+        self.assertIn("MU", bfi.parse_report(he_frame(2, 1, 20, a, [0], codebook=0, feedback=1)).error)
+        self.assertIn("CQI", bfi.parse_report(he_frame(2, 1, 20, a, [0], feedback=2)).error)
+        seg = bfi.parse_report(he_frame(2, 1, 20, a, [0], remaining=1))
+        self.assertIn("segmented", seg.error)
+
+    def test_motion_compares_he_reports_of_equal_length_only(self):
+        base = random_angles(2, 1, 64, seed=1)
+        a = bfi.parse_report(he_frame(2, 1, 20, base, [0]))
+        b = bfi.parse_report(he_frame(2, 1, 20, base, [0]))
+        c = bfi.parse_report(he_frame(2, 1, 20, base[:32], [0]))
+        self.assertEqual(bfi.angle_change(a, b), 0.0)
+        self.assertIsNone(bfi.angle_change(a, c))
 
 
 class PcapTest(unittest.TestCase):
@@ -154,6 +210,61 @@ class PcapTest(unittest.TestCase):
     def test_rejects_pcapng(self):
         with self.assertRaises(bfi.PcapError):
             list(bfi.iter_pcap(io.BytesIO(b"\x0a\x0d\x0d\x0a" + bytes(40))))
+
+
+def pcap_at(frames_with_ts, linktype=105):
+    out = io.BytesIO()
+    out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, linktype))
+    for ts, f in frames_with_ts:
+        sec = int(ts)
+        out.write(struct.pack("<IIII", sec, int(round((ts - sec) * 1e6)), len(f), len(f)))
+        out.write(f)
+    out.seek(0)
+    return out
+
+
+class MotionTest(unittest.TestCase):
+    def test_change_is_zero_for_identical_and_wraps_phi(self):
+        angles = random_angles(2, 1, 52)
+        a = bfi.parse_report(cbf_frame(2, 1, 20, 1, angles, [0]))
+        self.assertEqual(bfi.angle_change(a, a), 0.0)
+        # phi index 0 vs the last index is one step apart, not the whole range.
+        lo = [[0, 0] for _ in range(52)]
+        hi = [[63, 0] for _ in range(52)]  # codebook 1 SU: b_phi = 6
+        r_lo = bfi.parse_report(cbf_frame(2, 1, 20, 1, lo, [0]))
+        r_hi = bfi.parse_report(cbf_frame(2, 1, 20, 1, hi, [0]))
+        self.assertAlmostEqual(bfi.angle_change(r_lo, r_hi), (1 / 32) / 2)
+
+    def test_different_shapes_are_not_compared(self):
+        a = bfi.parse_report(cbf_frame(2, 1, 20, 1, random_angles(2, 1, 52), [0]))
+        b = bfi.parse_report(cbf_frame(2, 1, 40, 4, random_angles(2, 1, 30), [0]))
+        self.assertIsNone(bfi.angle_change(a, b))
+
+    def test_still_then_moving(self):
+        rng = random.Random(7)
+        base = random_angles(2, 2, 52, seed=3)
+        frames = []
+        for k in range(200):  # 20 s at 10 reports/s
+            ts = 1000 + k * 0.1
+            if ts < 1010:  # still: at most one index of jitter
+                angles = [[max(0, q - rng.randrange(2)) for q in row] for row in base]
+            else:  # moving: new angles every report
+                angles = random_angles(2, 2, 52, seed=k)
+            frames.append((ts, cbf_frame(2, 2, 20, 1, angles, [0, 0])))
+        s = bfi.motion_by_link(pcap_at(frames))
+        link = s["links"][0]
+        self.assertEqual((link["decoded"], link["pairs"]), (200, 199))
+        still = [v for t, v, _ in link["series"] if t < 9]
+        moving = [v for t, v, _ in link["series"] if t >= 11]
+        self.assertLess(max(still), 0.05)
+        self.assertGreater(min(moving), 0.2)
+        self.assertLess(link["calm_level"], 0.05)
+
+    def test_long_gaps_and_sparse_links_get_no_series(self):
+        frames = [(1000 + k * 5.0, cbf_frame(2, 1, 20, 1, random_angles(2, 1, 52, seed=k), [0]))
+                  for k in range(30)]
+        link = bfi.motion_by_link(pcap_at(frames))["links"][0]
+        self.assertEqual((link["pairs"], link["series"], link["calm_level"]), (0, [], None))
 
 
 if __name__ == "__main__":

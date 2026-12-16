@@ -19,6 +19,7 @@ import { LocalizationPage } from "./pages/LocalizationPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ManageScansPage } from "./pages/ManageScansPage";
 import { MonitorMissionsPage } from "./pages/MonitorMissionsPage";
+import { MonitorMissionBfiPage } from "./pages/MonitorMissionBfiPage";
 import { NetworkDetailPage } from "./pages/NetworkDetailPage";
 import { RemoteScanPage } from "./pages/RemoteScanPage";
 import { SatelliteViewPage } from "./pages/SatelliteViewPage";
@@ -67,6 +68,7 @@ export function App() {
           <Route path="/remote" element={<RemoteScanPage />} />
           <Route path="/scans" element={<ManageScansPage />} />
           <Route path="/monitor-missions" element={<MonitorMissionsPage />} />
+          <Route path="/monitor-missions/:id/bfi" element={<MonitorMissionBfiPage />} />
           <Route path="/crash-reports" element={<CrashReportsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>

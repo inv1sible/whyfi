@@ -29,6 +29,7 @@ import type {
   LANObservation,
   MeshHypothesis,
   MonitorMission,
+  MonitorMissionBfi,
   Paginated,
   PositionComparison,
   ProbabilityGrid,
@@ -288,6 +289,7 @@ function positionQuery(opts: PositionOpts): string {
 
 export const api = {
   monitorMissions: () => get<MonitorMission[]>("/monitor-missions/"),
+  monitorMissionBfi: (id: string) => get<MonitorMissionBfi>(`/monitor-missions/${id}/bfi/`, "no-store"),
   health: () => get<{ status: string }>("/health/"),
 
   session: () => get<{ authenticated: boolean; username?: string }>("/auth/session/"),

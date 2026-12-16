@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from config.auth_views import login_view, logout_view, session_view
 from distribution.views import build_status_view, latest_release, trigger_build_view
+from scans.monitor_bfi import monitor_mission_bfi
 from scans.monitor_missions import monitor_missions, upload_monitor_mission
 from scans.views import (
     AccessPointViewSet,
@@ -63,6 +64,7 @@ urlpatterns = [
     path("mission/cell-observations/", mission_cell_observations),
     path("monitor-missions/", monitor_missions),
     path("monitor-missions/upload/", upload_monitor_mission),
+    path("monitor-missions/<uuid:mission_id>/bfi/", monitor_mission_bfi),
     path("app/latest/", latest_release),
     path("android-build/trigger/", trigger_build_view),
     path("android-build/status/", build_status_view),

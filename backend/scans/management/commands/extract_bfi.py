@@ -61,13 +61,13 @@ class Command(BaseCommand):
         shapes = {}
         for r in reports:
             m = r.mimo
-            shapes.setdefault((m.nr, m.nc, m.bandwidth_mhz, m.grouping), []).append(r)
+            shapes.setdefault(m.layout, []).append(r)
         if not shapes:
             return 0
         shape, rows = max(shapes.items(), key=lambda kv: len(kv[1]))
         if len(shapes) > 1:
             self.stderr.write(f"several report shapes; writing the most common {shape}, skipping the rest")
-        nr, nc, _, _ = shape
+        nr, nc = rows[0].mimo.nr, rows[0].mimo.nc
         names = [f"{k}{l}{i}" for k, l, i in bfi.angle_order(nr, nc)]
         ns = rows[0].mimo.subcarriers
         header = ["timestamp", "beamformee", "beamformer", "nr", "nc", "bandwidth_mhz", "grouping",
