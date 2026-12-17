@@ -621,6 +621,16 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
         std::this_thread::sleep_for(std::chrono::milliseconds(dwellMs));
     }
 
+    // Say why the session ended: only a stop request or the time limit is a
+    // normal end. An RX loop that returns by itself means the adapter stopped
+    // delivering (unplugged, USB power or transfer error) and must not be
+    // reported as "Finished".
+    if (g_stop) trace("stop requested");
+    else if (rxDone) {
+        trace("RX loop ended by itself after " + std::to_string(g_stats[TOTAL].load()) + " frames");
+        if (rxError.empty()) rxError = "adapter stopped delivering frames (unplugged or USB error)";
+    } else trace("time limit reached");
+
     g_stats[STAGE] = 6;
     trace("stopping RX");
     radio->StopRxLoop();

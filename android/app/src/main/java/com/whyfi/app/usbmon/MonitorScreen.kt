@@ -470,7 +470,7 @@ private fun MonitorWorkspace(
                         showUsb = true
                     } else try {
                         ScanForegroundService.start(context)
-                        currentService.startMonitor(connection, describe(device), selectedChannels.sorted().toIntArray(), 600_000, recordPcap)
+                        currentService.startMonitor(connection, describe(device), selectedChannels.sorted().toIntArray(), UsbMonitorNative.MAX_RUN_MS, recordPcap)
                         showUsb = false
                     } catch (e: Exception) { connection.close(); throw e }
                 }

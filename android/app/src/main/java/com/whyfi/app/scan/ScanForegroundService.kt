@@ -725,7 +725,7 @@ class ScanForegroundService : Service() {
      * the USB connection so changing tabs cannot end the capture. */
     fun startMonitor(connection: UsbDeviceConnection, device: String, channels: IntArray, durationMs: Int, recordPcap: Boolean) {
         if (_monitorState.value.running || channels.isEmpty() ||
-            channels.any { it !in UsbMonitorNative.DEFAULT_CHANNELS } || durationMs !in 1..600_000
+            channels.any { it !in UsbMonitorNative.DEFAULT_CHANNELS } || durationMs !in 1..UsbMonitorNative.MAX_RUN_MS
         ) {
             connection.close()
             return
@@ -1047,8 +1047,9 @@ class ScanForegroundService : Service() {
         }
     }
 
-    fun stopMonitor() {
+    fun stopMonitor(reason: String = "user") {
         if (_monitorState.value.running) {
+            monitorMission?.let { MonitorMission.append(it, "monitor_stop_requested", reason) }
             _monitorState.update { it.copy(status = "Stopping…") }
             UsbMonitorNative.stop()
         }
@@ -1290,7 +1291,7 @@ class ScanForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        stopMonitor()
+        stopMonitor("service_destroyed")
         serviceScope.cancel()
         super.onDestroy()
     }

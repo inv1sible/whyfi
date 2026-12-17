@@ -40,6 +40,10 @@ object UsbMonitorNative {
         "bring-up (firmware, calibration, monitor mode)", "receiving and hopping", "stopping", "finished",
     )
 
+    /** Upper bound of one capture session; it normally ends by Stop. The
+     * PCAP stops growing at 200 MB (pcapTruncated) while counting goes on. */
+    const val MAX_RUN_MS = 12 * 60 * 60 * 1000
+
     /** What to listen to and how long per channel. */
     enum class Mode(val label: String, val channels: IntArray, val dwellMs: Int) {
         SURVEY("All channels (survey)", DEFAULT_CHANNELS, 400),
