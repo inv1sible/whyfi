@@ -91,16 +91,22 @@ fun MapOverlayControls(
     layers: @Composable ColumnScope.() -> Unit,
 ) {
     var layersOpen by rememberSaveable { mutableStateOf(false) }
-    Column(modifier.padding(10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // The layers panel opens beside the buttons, not above them, and
+    // scrolls when the map is short: stacked on top it ran past the map's
+    // edge and its last entries (24 h, Latest) were cut off (user, 2026-12-20).
+    androidx.compose.foundation.layout.Row(modifier.padding(10.dp), verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(layersOpen) {
             Surface(shape = RoundedCornerShape(12.dp), tonalElevation = 6.dp, shadowElevation = 6.dp) {
-                Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), content = layers)
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), content = layers)
             }
         }
-        OverlayButton("◧", layersOpen, if (layersOpen) "Hide map layers" else "Show map layers") { layersOpen = !layersOpen }
-        OverlayButton("ⓘ", detailsOpen, if (detailsOpen) "Hide location details" else "Show location details", onDetails)
-        OverlayButton("⟳", false, "Reload readings", onRefresh)
-        OverlayButton("⌖", follow, if (follow) "Stop following my position" else "Center on my position and follow") { onFollowChange(!follow) }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OverlayButton("◧", layersOpen, if (layersOpen) "Hide map layers" else "Show map layers") { layersOpen = !layersOpen }
+            OverlayButton("ⓘ", detailsOpen, if (detailsOpen) "Hide location details" else "Show location details", onDetails)
+            OverlayButton("⟳", false, "Reload readings", onRefresh)
+            OverlayButton("⌖", follow, if (follow) "Stop following my position" else "Center on my position and follow") { onFollowChange(!follow) }
+        }
     }
 }
 

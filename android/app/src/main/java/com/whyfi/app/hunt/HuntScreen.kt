@@ -58,14 +58,12 @@ fun MapHuntToggle(hunting: Boolean, onChange: (Boolean) -> Unit, modifier: Modif
 }
 
 /** Hunt's buttons in the line above the view, where the map has its ⏱
- * filter: ↺ starts over (peak, history, direction ring), 🔊/🔇 the sound. */
+ * filter: Reset starts over (peak, history, direction ring), 🔊/🔇 the sound. */
 @Composable
 fun HuntBarActions(session: HuntSession) {
     val s by session.state.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.IconButton({ session.reset() }, Modifier.size(40.dp)) {
-            Text("↺", style = MaterialTheme.typography.titleLarge)
-        }
+        androidx.compose.material3.TextButton({ session.reset() }) { Text("Reset") }
         androidx.compose.material3.IconButton({ session.setSound(!s.soundOn) }, Modifier.size(40.dp)) {
             Text(if (s.soundOn) "🔊" else "🔇", style = MaterialTheme.typography.titleMedium)
         }

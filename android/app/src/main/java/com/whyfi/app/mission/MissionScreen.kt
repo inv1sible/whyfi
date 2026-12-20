@@ -262,12 +262,6 @@ fun MissionScreen(
                 hunt != null && huntTarget != null -> ({
                     com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on -> hunt.showing = on })
                 })
-                // The phone's Wi-Fi scan is throttled to a few a minute: too
-                // slow to hunt with. The USB adapter does it.
-                uiState.target?.kind == RadioKind.WIFI -> ({
-                    Text("Hunt: USB\nadapter only", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                })
                 else -> null
             },
         )
