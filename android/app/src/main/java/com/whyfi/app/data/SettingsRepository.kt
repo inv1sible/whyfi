@@ -20,11 +20,11 @@ enum class ThemePreference {
  * CENTROID is the default because it's the original, always-available
  * behaviour: no distance model to be wrong about, works for every radio type.
  */
-enum class PositionEstimator(val wireValue: String, val label: String) {
-    CENTROID("centroid", "Signal-weighted centroid"),
-    STRONGEST("strongest", "Strongest reading"),
-    RSSI_MULTILATERATION("rssi_multilateration", "RSSI multilateration"),
-    FTM_MULTILATERATION("ftm_multilateration", "FTM multilateration");
+enum class PositionEstimator(val wireValue: String, val label: String, val hint: String) {
+    CENTROID("centroid", "Average of readings", "weighted by signal strength"),
+    STRONGEST("strongest", "Strongest spot", "where the signal was loudest"),
+    RSSI_MULTILATERATION("rssi_multilateration", "Signal-strength fix", "distances guessed from signal strength"),
+    FTM_MULTILATERATION("ftm_multilateration", "Wi-Fi distance fix", "measured distances (FTM/RTT)");
 
     companion object {
         fun fromStored(value: String?): PositionEstimator = entries.find { it.name == value } ?: CENTROID

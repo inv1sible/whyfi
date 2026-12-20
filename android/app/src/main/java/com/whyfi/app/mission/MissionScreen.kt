@@ -208,13 +208,12 @@ fun MissionScreen(
         // from the server, so it's only offered for server readings.
         if (uiState.target != null && !uiState.fromPhone && shown.size == uiState.points.size) {
             MissionEstimatorSelector(
-                current = uiState.estimator,
+                uiState = uiState,
                 onSelect = { selected ->
                     missionController.setEstimator(selected)
                     uiState.target?.let { runTarget(it, nearRadius) }
                 },
             )
-            if (uiState.points.isNotEmpty()) EstimatorReadout(uiState)
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -471,30 +470,46 @@ private fun MissionMap(
 }
 
 /** Estimator picker, on the screen where switching it visibly moves the cone
- * apex. A dropdown rather than chips: four algorithm names don't fit across a
- * phone, and this bar is already crowded. */
+ * apex. One compact line: the method and how well the methods agree (the
+ * signal that matters — when they cluster the position is trustworthy).
+ * Each method's own distance from the selected one is listed in the menu,
+ * which replaced four always-visible lines that shrank the map. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MissionEstimatorSelector(current: PositionEstimator, onSelect: (PositionEstimator) -> Unit) {
+private fun MissionEstimatorSelector(uiState: MissionUiState, onSelect: (PositionEstimator) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val current = uiState.estimator
+    val spread = estimatorSpreadM(uiState)
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
     ) {
-        OutlinedTextField(
-            value = current.label,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Position estimator") },
-            textStyle = MaterialTheme.typography.bodySmall,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor().fillMaxWidth(),
-        )
+        Row(
+            Modifier.menuAnchor().fillMaxWidth().padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Locate by ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(current.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text(
+                spread?.let { if (it < 1) " · methods agree" else " · others within %.0f m".format(it) }.orEmpty(),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, modifier = Modifier.weight(1f),
+            )
+            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+        }
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             PositionEstimator.entries.forEach { option ->
+                val status = estimatorStatus(uiState, option)
                 DropdownMenuItem(
-                    text = { Text(option.label) },
+                    enabled = status != "not available",
+                    text = {
+                        Column {
+                            Text(option.label + if (option == current) "  ✓" else "")
+                            Text("${option.hint} · $status", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
                     onClick = {
                         onSelect(option)
                         expanded = false
@@ -505,6 +520,25 @@ private fun MissionEstimatorSelector(current: PositionEstimator, onSelect: (Posi
     }
 }
 
+/** How far [option]'s position lies from the selected one, for the menu. */
+private fun estimatorStatus(uiState: MissionUiState, option: PositionEstimator): String {
+    val estimate = uiState.estimates?.estimates?.get(option.wireValue) ?: return "no result yet"
+    if (!estimate.available) return "not available"
+    val lat = estimate.lat ?: return "no result yet"
+    val lng = estimate.lng ?: return "no result yet"
+    if (option == uiState.estimator) return "selected"
+    val apex = selectedEstimate(uiState) ?: return "has a result"
+    return "%.0f m from selected".format(Geo.haversineDistanceMeters(apex.lat, apex.lng, lat, lng))
+}
+
+/** Largest distance of any other method's position from the selected one. */
+private fun estimatorSpreadM(uiState: MissionUiState): Double? {
+    val apex = selectedEstimate(uiState) ?: return null
+    return uiState.estimates?.estimates?.values
+        ?.filter { it.available && it.lat != null && it.lng != null }
+        ?.maxOfOrNull { Geo.haversineDistanceMeters(apex.lat, apex.lng, it.lat!!, it.lng!!) }
+}
+
 /** The position from the estimator the user selected, or null when that
  * estimator didn't run (no readings, or it needs data this target lacks) —
  * callers fall back to a local centroid rather than showing nothing. */
@@ -513,47 +547,6 @@ private fun selectedEstimate(uiState: MissionUiState): LatLng? {
     val lat = estimate.lat ?: return null
     val lng = estimate.lng ?: return null
     return LatLng(lat, lng)
-}
-
-/** What each algorithm says about this target, and how far apart they land.
- * Shown in the field precisely because disagreement is the signal: when they
- * cluster the position is trustworthy, and when they don't, walking toward
- * any single one of them is a guess. */
-@Composable
-private fun EstimatorReadout(uiState: MissionUiState) {
-    val estimates = uiState.estimates ?: return
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(
-            "Position estimates (using ${uiState.estimator.label})",
-            style = MaterialTheme.typography.labelMedium,
-        )
-        PositionEstimator.entries.forEach { option ->
-            val estimate = estimates.estimates[option.wireValue]
-            val summary = when {
-                estimate == null -> "—"
-                !estimate.available -> "unavailable"
-                estimate.lat == null || estimate.lng == null -> "—"
-                else -> {
-                    val apex = selectedEstimate(uiState)
-                    val delta = if (apex != null) {
-                        Geo.haversineDistanceMeters(apex.lat, apex.lng, estimate.lat, estimate.lng)
-                    } else {
-                        0.0
-                    }
-                    if (option == uiState.estimator) "selected" else "%.0f m away".format(delta)
-                }
-            }
-            Text(
-                "${option.label}: $summary",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (option == uiState.estimator) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
-    }
 }
 
 /** Typical range of each radio, the half-width Mission zooms to. */
