@@ -370,9 +370,8 @@ fun SettingsScreen(
                 if (crashLogText == null) {
                     Text("No crash recorded.", style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    SelectionContainer {
-                        Text(crashLogText, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    }
+                    // Header and exception line first; the full trace on demand.
+                    CollapsibleLog(crashLogText, collapsedLines = 6, fromEnd = false)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         // Crash reports go to your server: hidden when standalone.
                         if (serverConfigured) Button(
@@ -422,10 +421,8 @@ fun SettingsScreen(
                 if (traceTail == null) {
                     Text("Nothing logged yet.", style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    SelectionContainer {
-                        Text(traceTail.lines().takeLast(12).joinToString("\n"),
-                            style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    }
+                    // Newest steps first matter most: collapsed shows the end.
+                    CollapsibleLog(traceTail, collapsedLines = 6, fromEnd = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (serverConfigured) Button(
                             enabled = !sendingTrace,
@@ -510,3 +507,23 @@ private fun ThemeOption(
 
 /** Lines of the step log sent with "Send scan log": several passes' worth. */
 private const val TRACE_SEND_LINES = 400
+
+/** A long log folded to [collapsedLines] lines (its start, or its end when
+ * [fromEnd]) with a toggle to show all of it. */
+@Composable
+private fun CollapsibleLog(text: String, collapsedLines: Int, fromEnd: Boolean) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val lines = remember(text) { text.lines() }
+    val hidden = lines.size - collapsedLines
+    val shown = when {
+        expanded || hidden <= 0 -> text
+        fromEnd -> "… $hidden earlier lines\n" + lines.takeLast(collapsedLines).joinToString("\n")
+        else -> lines.take(collapsedLines).joinToString("\n") + "\n… $hidden more lines"
+    }
+    SelectionContainer {
+        Text(shown, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+    if (hidden > 0) TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Show less" else "Show all ${lines.size} lines")
+    }
+}
