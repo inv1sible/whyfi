@@ -141,6 +141,11 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                         sink.log("hunt usb: tuned $tuned, locked ${locked ?: "-"}, frames $frames, with signal $withSignal" +
                             if (window.isEmpty()) "" else ", dBm min ${window.min()} max ${window.max()} last ${window.last()}")
                         window.clear()
+                        val d = UsbMonitorNative.huntDiag()
+                        fun r(lo: Long, hi: Long) = if (hi == -1000L) "-" else "$lo..$hi"
+                        if (d.size >= 12 && d[0] + d[1] > 0) sink.log(
+                            "hunt usb diag: cck ${d[0]} (agc dBm ${r(d[2], d[3])}), ofdm ${d[1]} (gain dBm ${r(d[4], d[5])}, " +
+                                "pwdb dBm ${r(d[6], d[7])}), last rate ${d[8]} agc ${d[9]} gainA ${d[10]} pwdb ${d[11]}")
                     }
                 }
                 delay(100)

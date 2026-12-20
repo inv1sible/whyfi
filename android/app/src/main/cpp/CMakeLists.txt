@@ -46,6 +46,26 @@ endif()
 string(REPLACE "  case 0x0BDA0820:\n" "  case 0x0BDA0811:\n  case 0x0BDA0820:\n"
         DVR_EEPROM_SRC "${DVR_EEPROM_SRC}")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/EepromManager.cpp "${DVR_EEPROM_SRC}")
+
+# whyfi: on 2.4 GHz every signal value read -82 dBm (user's missions,
+# 2026-12-20): devourer passes only gain_trsw from the 8812 PHY status, but
+# for CCK frames (1/2/5.5/11 Mbps) Realtek takes the power from the CCK AGC
+# report (cfosho[0]: LNA and VGA index), and pwdb_all is the OFDM total. The
+# patched copy hands both on in fields unused on Jaguar1: ppdu_type (0xff on
+# pre-AX chips) = CCK AGC report, evm[2] (rxevm_cd, 0 on 8812/8811) =
+# pwdb_all. whyfiusb.cpp's frameRssi() reads them.
+set(DVR_PARSER ${DVR}/src/jaguar1/FrameParser.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DVR_PARSER})
+file(READ ${DVR_PARSER} DVR_PARSER_SRC)
+set(DVR_PARSER_ANCHOR "      ret.back().RxAtrib.cfo_tail = driver_data.cfotail[0];\n")
+string(FIND "${DVR_PARSER_SRC}" "${DVR_PARSER_ANCHOR}" DVR_PARSER_POS)
+if(DVR_PARSER_POS EQUAL -1)
+    message(FATAL_ERROR "devourer FrameParser.cpp changed: cfo_tail anchor not found")
+endif()
+string(REPLACE "${DVR_PARSER_ANCHOR}"
+        "${DVR_PARSER_ANCHOR}      ret.back().RxAtrib.ppdu_type = static_cast<uint8_t>(driver_data.cfosho[0]);\n      ret.back().RxAtrib.evm[2] = static_cast<int8_t>(driver_data.pwdb_all);\n"
+        DVR_PARSER_SRC "${DVR_PARSER_SRC}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp "${DVR_PARSER_SRC}")
 add_library(devourer STATIC
         ${DVR}/src/HalmacCfgParam.cpp
         ${DVR}/src/ParsedRadioPacket.cpp
@@ -77,7 +97,7 @@ add_library(devourer STATIC
         ${DVR}/src/jaguar1/Iqk8812a.cpp
         ${DVR}/src/jaguar1/PhydmWatchdog.cpp
         ${DVR}/src/jaguar1/PowerTracking8812a.cpp
-        ${DVR}/src/jaguar1/FrameParser.cpp
+        ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp
         ${DVR}/src/jaguar1/BbDbgportReader.cpp)
 target_compile_features(devourer PUBLIC cxx_std_20)
 target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_JAGUAR1=1)

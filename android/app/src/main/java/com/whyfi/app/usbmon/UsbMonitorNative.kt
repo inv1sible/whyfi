@@ -33,6 +33,11 @@ object UsbMonitorNative {
      * channel, ...]; -1000 = that antenna path had no signal. */
     external fun huntReadings(): LongArray
 
+    /** Hunt diagnostics since the last call, then reset: [cck frames, ofdm
+     * frames, min/max dBm by CCK AGC, by gain_trsw, by pwdb_all, last rate
+     * code, last AGC byte, last gain_trsw A, last pwdb_all]; max -1000 = none. */
+    external fun huntDiag(): LongArray
+
     /** Mirrors the Stat enum in whyfiusb.cpp — keep in sync. */
     enum class Stat {
         TOTAL, MGMT, CTRL, DATA, BEACON, PROBE_REQ, PROBE_RESP,

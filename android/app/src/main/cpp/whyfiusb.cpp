@@ -227,10 +227,41 @@ Device *device(uint64_t k, long long t) {  // caller holds g_sets_mu
     return &it->second;
 }
 
-// Signal in dBm from the PHY status, per Realtek phydm (Jaguar series):
-// per-path power = (gain_trsw & 0x7F) - 110. Only frames that carry a PHY
-// status have one (A-MPDU subframes don't); absurd values are dropped.
-int frameRssi(const rx_pkt_attrib &a) {
+// CCK frames (rx rate codes 0-3 = 1/2/5.5/11 Mbps) carry their power in the
+// CCK AGC report, which the patched devourer FrameParser copy passes in
+// ppdu_type (see CMakeLists.txt). Realtek phydm_cck_rssi_8812a():
+// LNA index (bits 7-5) and VGA index (bits 4-0) -> dBm.
+bool isCck(const rx_pkt_attrib &a) { return a.data_rate <= 3; }
+
+int cckRssi(const rx_pkt_attrib &a) {
+    if (!a.physt) return -1000;
+    const int agc = a.ppdu_type, lna = (agc & 0xE0) >> 5, vga = agc & 0x1F;
+    int dbm;
+    switch (lna) {
+        case 7: dbm = vga <= 27 ? -94 + 2 * (27 - vga) : -94; break;
+        case 6: dbm = -42 + 2 * (2 - vga); break;
+        case 5: dbm = -36 + 2 * (7 - vga); break;
+        case 4: dbm = -30 + 2 * (7 - vga); break;
+        case 3: dbm = -18 + 2 * (7 - vga); break;
+        case 2: dbm = 2 * (5 - vga); break;
+        case 1: dbm = 14 - 2 * vga; break;
+        default: dbm = 20 - 2 * vga; break;
+    }
+    return dbm >= -100 && dbm <= -5 ? dbm : -1000;
+}
+
+// OFDM total power from pwdb_all (patched FrameParser: evm[2]), phydm's
+// "old formula": ((pwdb_all >> 1) & 0x7F) - 110. Logged for comparison.
+int pwdbRssi(const rx_pkt_attrib &a) {
+    if (!a.physt) return -1000;
+    const int dbm = ((static_cast<uint8_t>(a.evm[2]) >> 1) & 0x7F) - 110;
+    return dbm >= -100 && dbm <= -5 ? dbm : -1000;
+}
+
+// OFDM per-path power, per Realtek phydm (Jaguar series):
+// (gain_trsw & 0x7F) - 110, the stronger path. Only frames that carry a
+// PHY status have one (A-MPDU subframes don't); absurd values are dropped.
+int ofdmRssi(const rx_pkt_attrib &a) {
     if (!a.physt) return -1000;
     int best = -1000;
     for (int i = 0; i < 2; i++) {
@@ -241,9 +272,21 @@ int frameRssi(const rx_pkt_attrib &a) {
     return best;
 }
 
+// Signal in dBm: CCK frames from their AGC report, OFDM frames per path.
+int frameRssi(const rx_pkt_attrib &a) { return isCck(a) ? cckRssi(a) : ofdmRssi(a); }
+
+// Hunt diagnostics since the last huntDiag() call: frame counts and the
+// range each formula gives, to see which one follows the device.
+struct HuntDiag {
+    long long cck = 0, ofdm = 0;
+    int minCck = 0, maxCck = -1000, minGain = 0, maxGain = -1000, minPwdb = 0, maxPwdb = -1000;
+    int lastRate = -1, lastAgc = -1, lastGainA = -1, lastPwdb = -1;
+};
+HuntDiag g_hunt_diag;  // guarded by g_hunt_mu
+
 // One path's signal in dBm, or -1000 without one (same scale as frameRssi).
 int chainRssi(const rx_pkt_attrib &a, int i) {
-    if (!a.physt || a.rssi[i] == 0) return -1000;
+    if (!a.physt || a.rssi[i] == 0 || isCck(a)) return -1000;
     const int dbm = (a.rssi[i] & 0x7F) - 110;
     return dbm >= -100 && dbm <= -5 ? dbm : -1000;
 }
@@ -428,7 +471,16 @@ void onFrame(const Packet &packet) {
     const unsigned long long huntKey = g_hunt_key.load();
     const bool fromHunted = huntKey != 0 && n >= 16 &&
         (type != 1 || (subtype >= 8 && subtype <= 11)) && key(d + 10) == huntKey;
-    if (fromHunted) g_stats[HUNT_FRAMES]++;
+    if (fromHunted) {
+        g_stats[HUNT_FRAMES]++;
+        std::lock_guard<std::mutex> hl(g_hunt_mu);
+        auto &dg = g_hunt_diag;
+        auto range = [](int v, int &lo, int &hi) { if (v == -1000) return; if (hi == -1000 || v < lo) lo = v; if (v > hi) hi = v; };
+        if (isCck(a)) { dg.cck++; range(cckRssi(a), dg.minCck, dg.maxCck); }
+        else { dg.ofdm++; range(ofdmRssi(a), dg.minGain, dg.maxGain); range(pwdbRssi(a), dg.minPwdb, dg.maxPwdb); }
+        dg.lastRate = a.data_rate; dg.lastAgc = a.ppdu_type; dg.lastGainA = a.rssi[0];
+        dg.lastPwdb = static_cast<uint8_t>(a.evm[2]);
+    }
     if (fromHunted && rssi != -1000) {
         g_stats[HUNT_WITH_RSSI]++;
         std::lock_guard<std::mutex> hl(g_hunt_mu);
@@ -831,5 +883,23 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_huntReadings(JNIEnv *env, jobject) {
     }
     jlongArray arr = env->NewLongArray(static_cast<jsize>(flat.size()));
     env->SetLongArrayRegion(arr, 0, static_cast<jsize>(flat.size()), flat.data());
+    return arr;
+}
+
+// Hunt diagnostics since the last call, then reset: [cck, ofdm, minCck,
+// maxCck, minGain, maxGain, minPwdb, maxPwdb, lastRate, lastAgc, lastGainA,
+// lastPwdb] (dBm; max -1000 = none).
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_huntDiag(JNIEnv *env, jobject) {
+    HuntDiag d;
+    {
+        std::lock_guard<std::mutex> hl(g_hunt_mu);
+        d = g_hunt_diag;
+        g_hunt_diag = HuntDiag{};
+    }
+    jlong out[12] = {d.cck, d.ofdm, d.minCck, d.maxCck, d.minGain, d.maxGain, d.minPwdb, d.maxPwdb,
+                     d.lastRate, d.lastAgc, d.lastGainA, d.lastPwdb};
+    jlongArray arr = env->NewLongArray(12);
+    env->SetLongArrayRegion(arr, 0, 12, out);
     return arr;
 }
