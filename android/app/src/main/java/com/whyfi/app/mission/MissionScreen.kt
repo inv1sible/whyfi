@@ -222,19 +222,41 @@ fun MissionScreen(
         // Which algorithm decides where the target is: the comparison comes
         // from the server, so it's only offered for server readings.
         val showEstimator = !hunting && uiState.target != null && !uiState.fromPhone && shown.size == uiState.points.size
-        if (showEstimator || (hunt != null && huntTarget != null)) Row(verticalAlignment = Alignment.CenterVertically) {
-            if (showEstimator) MissionEstimatorSelector(
-                uiState = uiState,
-                onSelect = { selected ->
-                    missionController.setEstimator(selected)
-                    uiState.target?.let { runTarget(it, nearRadius) }
-                },
-                modifier = Modifier.weight(1f),
-            ) else Text(huntTarget?.let { "🧭 ${label(it)}" }.orEmpty(), style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp))
-            if (hunt != null && huntTarget != null) com.whyfi.app.hunt.MapHuntToggle(hunt.showing,
-                { on -> hunt.showing = on }, Modifier.padding(end = 8.dp))
-        }
+        // Same line as the USB adapter's Map: device, Map | Hunt, ⏱ Seen.
+        fun key(target: MissionTarget) = "${target.kind.name}:${target.identifier}"
+        MapTargetBar(
+            options = chips.map { target ->
+                MapTargetOption(key(target), "${target.kind.icon} ${label(target)}",
+                    listOfNotNull(target.identifier.takeIf { it != label(target) },
+                        if (target in targets) "favorite" else "from the results").joinToString(" · "),
+                    favorite = target in targets)
+            },
+            selectedId = uiState.target?.let(::key),
+            selectedDetail = uiState.target?.let { "${shown.size} readings" },
+            onSelect = { id -> chips.firstOrNull { key(it) == id }?.let(::selectOrRetarget) },
+            seenWithinMin = seenWithinMin,
+            seenCounts = uiState.target?.let { "${shown.size}/${uiState.points.size}" },
+            onSeenWithin = { minutes -> seenWithinMin = minutes; settings.missionSeenWithinMin = minutes },
+            emptyHint = "No favorites yet. Star a Wi‑Fi network, BLE device or cell tower in its results (Scan → Wi‑Fi/BLE/Cellular) to track it here.",
+            onToggleFavorite = { id ->
+                chips.firstOrNull { key(it) == id }?.let { target ->
+                    val favorite = target in targets
+                    favoritesRepository.toggleFavorite(target.kind, target.identifier)
+                    if (favorite && uiState.target == target) missionController.clearSelection()
+                }
+            },
+            huntSwitch = if (hunt != null && huntTarget != null) ({
+                com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on -> hunt.showing = on })
+            }) else null,
+        )
+        // Phone only: which algorithm places the target (server readings).
+        if (showEstimator) MissionEstimatorSelector(
+            uiState = uiState,
+            onSelect = { selected ->
+                missionController.setEstimator(selected)
+                uiState.target?.let { runTarget(it, nearRadius) }
+            },
+        )
 
         if (hunting && hunt != null) {
             androidx.activity.compose.BackHandler { hunt.showing = false }
@@ -333,44 +355,6 @@ fun MissionScreen(
             }
         }
 
-        // Devices to track, after the ⏱ Seen filter (as on whyfi USB).
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SeenFilterChip(seenWithinMin, uiState.target?.let { "${shown.size}/${uiState.points.size}" }) { minutes ->
-                seenWithinMin = minutes
-                settings.missionSeenWithinMin = minutes
-            }
-            if (chips.isEmpty()) Text(
-                "No favorites yet. Star a Wi‑Fi network, BLE device or cell tower in its results (Scan → Wi‑Fi/BLE/Cellular) to track it here.",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 4.dp, vertical = 8.dp),
-            )
-            chips.forEach { target ->
-                val favorite = target in targets
-                FilterChip(
-                    selected = uiState.target == target,
-                    onClick = { selectOrRetarget(target) },
-                    label = { Text("${target.kind.icon} ${label(target)}", maxLines = 1) },
-                    trailingIcon = {
-                        // Separate tap target: the × unfavorites the target;
-                        // if it was the active one, the selection is cleared
-                        // so the map doesn't keep stale data.
-                        // ☆ on a located non-favorite stars it instead.
-                        Text(
-                            if (favorite) "×" else "☆",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(start = 4.dp).clickable {
-                                favoritesRepository.toggleFavorite(target.kind, target.identifier)
-                                if (favorite && uiState.target == target) missionController.clearSelection()
-                            },
-                        )
-                    },
-                )
-            }
-        }
     }
 }
 
@@ -384,7 +368,7 @@ private fun statusBarText(uiState: MissionUiState): String {
     val where = "near your current location"
     return when {
         uiState.target == null && uiState.here == null -> "Waiting for a location fix…"
-        uiState.target == null -> "Pick a favorite below to locate it."
+        uiState.target == null -> "Pick a favorite above (Show ▾) to locate it."
         uiState.isLoading -> "Locating…"
         uiState.error != null -> uiState.error
         uiState.points.isEmpty() && uiState.fromPhone ->

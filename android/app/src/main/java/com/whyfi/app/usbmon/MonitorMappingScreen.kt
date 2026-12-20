@@ -337,10 +337,7 @@ private fun GeoDetailsContent(
         }
     }
 
-/** Which device the USB map focuses on, as one line above the map like the
- * phone Mission's "Locate by" picker: the focus and its reading count, the
- * ⏱ Seen filter at the end. Replaced the chip bar under the map
- * (user, 2026-12-20: "move the select stuff above the map in a dropdown"). */
+/** The USB map's line above the map: the shared [com.whyfi.app.mission.MapTargetBar]. */
 @Composable
 internal fun MonitorMapTargetSelector(
     targets: List<MonitorLocationTarget>,
@@ -351,54 +348,19 @@ internal fun MonitorMapTargetSelector(
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    var expanded by remember { mutableStateOf(false) }
     val current = targets.firstOrNull { it.mac == selectedMac }
-    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            Row(Modifier.fillMaxWidth().clickable { expanded = true }.padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("Show ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(current?.label ?: "All devices", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Text(current?.let { " · ${it.readings} readings" }
-                    ?: " · ${targets.size} pinned", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                Text(if (expanded) " ▴" else " ▾", style = MaterialTheme.typography.bodyMedium)
-            }
-            DropdownMenu(expanded, { expanded = false }) {
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text("All devices" + if (current == null) "  ✓" else "")
-                            Text("every estimate on the map", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    onClick = { expanded = false; onSelect(null) },
-                )
-                targets.forEach { target ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(target.label + if (target.mac == current?.mac) "  ✓" else "", maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                                Text("${target.mac} · ${if (target.readings == 0) "no readings yet" else "${target.readings} readings"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        onClick = { expanded = false; onSelect(target.mac) },
-                    )
-                }
-                if (targets.isEmpty()) DropdownMenuItem(
-                    enabled = false,
-                    text = { Text("Star an AP or station (☆) to focus it here.", style = MaterialTheme.typography.bodySmall) },
-                    onClick = {},
-                )
-            }
-        }
-        trailing?.invoke()
-        com.whyfi.app.mission.SeenFilterChip(seenWithinMin, null, onSeenWithin)
-    }
+    com.whyfi.app.mission.MapTargetBar(
+        options = targets.map { t ->
+            com.whyfi.app.mission.MapTargetOption(t.mac, t.label,
+                "${t.mac} · ${if (t.readings == 0) "no readings yet" else "${t.readings} readings"}")
+        },
+        selectedId = current?.mac,
+        selectedDetail = current?.let { "${it.readings} readings" },
+        onSelect = onSelect,
+        seenWithinMin = seenWithinMin, seenCounts = null, onSeenWithin = onSeenWithin,
+        modifier = modifier,
+        allLabel = "All devices", allDetail = "${targets.size} pinned",
+        emptyHint = "Star an AP or station (☆) to focus it here.",
+        huntSwitch = trailing,
+    )
 }
