@@ -62,6 +62,11 @@ std::string g_trace_path;
 // resetStats() so a Hunt armed before Start applies once the capture runs.
 std::atomic<unsigned long long> g_hunt_key{0};  // 0 = no hunt
 std::atomic<int> g_hunt_channel{0};             // 0 = keep hopping
+// The hunted AP's own channel, from its beacons (DS Parameter / HT
+// Operation). The channel a frame was heard on can be a neighbour on
+// 2.4 GHz (a 1 Mbps frame is heard several channels away), so a lock
+// prefers this one. 0 = not known.
+std::atomic<int> g_hunt_beacon_channel{0};
 std::mutex g_hunt_mu;
 std::vector<long long> g_hunt_buf;  // flat [bootMs, rssi, chainA, chainB, channel]
 constexpr size_t HUNT_BUF_MAX = 5 * 2000;
@@ -515,6 +520,11 @@ void onFrame(const Packet &packet) {
             const Ies ies = parseIes(d + 36, n - 36);
             if (subtype == 8 && ies.channel > 0)
                 g_stats[ies.channel == ch ? BEACON_CH_MATCH : BEACON_CH_OTHER]++;
+            // Hunt: the AP says where it really is; a lock moves there.
+            if (fromHunted && ies.channel > 0 && ies.channel < 256) {
+                g_hunt_beacon_channel = ies.channel;
+                if (g_hunt_channel.load() > 0 && g_hunt_channel.load() != ies.channel) g_hunt_channel = ies.channel;
+            }
             Device *dv = device(key(addr2), t);
             seen(dv);
             if (dv) {
@@ -864,8 +874,11 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_setHunt(JNIEnv *env, jobject, jstring
         std::lock_guard<std::mutex> hl(g_hunt_mu);
         g_hunt_buf.clear();
     }
-    if (k != g_hunt_key.load()) { g_stats[HUNT_FRAMES] = 0; g_stats[HUNT_WITH_RSSI] = 0; }
+    if (k != g_hunt_key.load()) { g_stats[HUNT_FRAMES] = 0; g_stats[HUNT_WITH_RSSI] = 0; g_hunt_beacon_channel = 0; }
     g_hunt_key = k;
+    // A lock goes to the AP's beacon channel when known (see above).
+    const int beaconCh = g_hunt_beacon_channel.load();
+    if (k != 0 && channel > 0 && beaconCh > 0) channel = beaconCh;
     g_hunt_channel = k != 0 && channel > 0 && channel < 256 ? channel : 0;
     if (g_running) trace(k != 0 ? "hunt: target " + m + (channel > 0 ? " on channel " + std::to_string(channel) : " (hopping)")
                                 : "hunt ended: hopping again");

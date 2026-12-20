@@ -80,8 +80,9 @@ class BleHuntSource(private val context: Context, private val mac: String) : Hun
  * and stays on one channel while it is heard there. The channel is found by
  * itself: it starts on [channel] (where the device was last heard); when
  * nothing comes for [SILENT_UNLOCK_MS] it hops all channels again and locks
- * onto the channel of the next frame heard. (The last-heard channel is often
- * a neighbour on 2.4 GHz, where an AP leaks into adjacent channels.) Needs a
+ * onto the channel of the next frame heard. That can be a neighbour on
+ * 2.4 GHz (1 Mbps frames are heard several channels away), so the native
+ * side moves the lock to the AP's own channel once a beacon names it. Needs a
  * running capture; armed before one starts it applies once it does. */
 class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSource {
     override val name = "USB adapter"
@@ -119,6 +120,13 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                 }
                 val stats = UsbMonitorNative.stats()
                 val receiving = stats.getOrElse(UsbMonitorNative.Stat.STAGE.ordinal) { 0L } == 5L
+                // The native side moves a lock to the AP's own channel once a
+                // beacon names it (a neighbour channel only hears 1 Mbps frames).
+                val tunedNow = stats.getOrElse(UsbMonitorNative.Stat.CURRENT_CHANNEL.ordinal) { 0L }.toInt()
+                if (receiving && locked != null && tunedNow > 0 && tunedNow != locked) {
+                    sink.log("hunt usb: moved from channel $locked to the AP's own channel $tunedNow")
+                    locked = tunedNow
+                }
                 if (!receiving) lastHeard = now  // nothing to time out before the capture runs
                 if (locked != null && now - lastHeard > SILENT_UNLOCK_MS) {
                     sink.log("hunt usb: nothing on channel $locked for ${SILENT_UNLOCK_MS / 1000} s, searching all channels")
