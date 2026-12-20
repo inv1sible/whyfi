@@ -13,6 +13,7 @@ import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -46,6 +47,7 @@ import com.whyfi.app.usbmon.MonitorEvidence
 import com.whyfi.app.usbmon.MonitorApVisibility
 import com.whyfi.app.usbmon.SniffedDevices
 import com.whyfi.app.usbmon.UsbMonitorNative
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -507,7 +509,7 @@ class ScanForegroundService : Service() {
 
     fun scanOnce(options: ScanOptions) {
         if (_uiState.value.isScanning || _uiState.value.isContinuous) return
-        serviceScope.launch {
+        oneShotJob = serviceScope.launch {
             beginRecording()
             try {
                 runOnePass(options)
@@ -581,8 +583,17 @@ class ScanForegroundService : Service() {
             gracefulStopRequested = true
             return
         }
+        com.whyfi.app.diagnostics.DiagnosticTrace.log(applicationContext,
+            "scan: stop pressed (loop ${continuousJob?.isActive == true}, single pass ${oneShotJob?.isActive == true})")
         continuousJob?.cancel()
+        oneShotJob?.cancel()
+        // Cleared here as well as in the jobs' own cleanup: whatever left the
+        // flags set, the button must always give the UI back.
+        _uiState.update { it.copy(isScanning = false, isContinuous = false, currentPhase = null, activeRadios = emptySet()) }
     }
+
+    /** The pass started by "Scan once", so Stop can cancel it too. */
+    private var oneShotJob: Job? = null
 
     /** Waits in short slices so a graceful stop doesn't have to sit through a
      * full scan interval (which can be minutes) before taking effect. */
@@ -1093,7 +1104,22 @@ class ScanForegroundService : Service() {
         // incremented here rather than inside any of them. See
         // SurveyTally.beginPass's own doc for why.
         surveyTally.beginPass()
-        val pass = scanCoordinator.runScan(
+        val passStartMs = SystemClock.elapsedRealtime()
+        scanTrace("pass start: wifi=${options.includeWifi} cell=${options.includeCellular} " +
+            "ble=${options.includeBle} gnss=${options.includeGnss}")
+        // Logs a pass that runs far longer than any healthy one, with what
+        // it is still waiting for — a hang otherwise leaves no trace at all.
+        val watchdog = serviceScope.launch {
+            while (isActive) {
+                delay(PASS_WATCHDOG_MS)
+                val state = _uiState.value
+                val main = Looper.getMainLooper().thread.stackTrace.take(8).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                scanTrace("pass still running after ${(SystemClock.elapsedRealtime() - passStartMs) / 1000} s: " +
+                    "phase=${state.currentPhase} waiting for=${state.activeRadios.joinToString()} main thread: $main")
+            }
+        }
+        val pass = try {
+            scanCoordinator.runScan(
             options,
             recordingId = recordingId,
             onPhaseChange = { phase ->
@@ -1124,9 +1150,21 @@ class ScanForegroundService : Service() {
                 }
             },
             onRadioActive = { radio, active ->
+                scanTrace("$radio ${if (active) "start" else "done"} after ${SystemClock.elapsedRealtime() - passStartMs} ms")
                 _uiState.update { it.copy(activeRadios = if (active) it.activeRadios + radio else it.activeRadios - radio) }
             },
         )
+        } catch (e: Throwable) {
+            // Cancelled (Stop) or failed: either way the pass is over, and a
+            // stuck isScanning would grey out Scan and Stop until force-stop.
+            scanTrace("pass ${if (e is CancellationException) "cancelled" else "failed: ${e.javaClass.simpleName}: ${e.message}"} " +
+                "after ${SystemClock.elapsedRealtime() - passStartMs} ms")
+            _uiState.update { it.copy(isScanning = false, currentPhase = null, activeRadios = emptySet()) }
+            throw e
+        } finally {
+            watchdog.cancel()
+        }
+        scanTrace("pass done in ${SystemClock.elapsedRealtime() - passStartMs} ms")
         // Speed for the walking/driving split, taken from a position the scan
         // already needed — never by waking the GPS just to ask.
         val lat = pass.latitude
@@ -1155,6 +1193,9 @@ class ScanForegroundService : Service() {
         refreshPublicIp()
         fetchCatalogLabels(pass)
     }
+
+    private fun scanTrace(message: String) =
+        com.whyfi.app.diagnostics.DiagnosticTrace.log(applicationContext, "scan: $message")
 
     /** Labels this pass's devices with the bundled catalog (LocalSignatures). */
     private fun fetchCatalogLabels(pass: ScanSessionUploadRequest) {
@@ -1298,6 +1339,8 @@ class ScanForegroundService : Service() {
 
     companion object {
         private const val MAX_PASS_POSITIONS = 2_000
+        /** A healthy pass takes 6–15 s (radios plus first-fix wait). */
+        private const val PASS_WATCHDOG_MS = 60_000L
         private const val CHANNEL_ID = "whyfi_scanning"
         private const val NOTIFICATION_ID = 1001
         private const val MONITOR_MOVE_CHANNEL_ID = "whyfi_monitor_move"

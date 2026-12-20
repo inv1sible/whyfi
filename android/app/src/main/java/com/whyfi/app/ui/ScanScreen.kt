@@ -323,10 +323,12 @@ fun ScanScreen(
             }
 
             Button(
-                enabled = permissionsGranted && service != null && !uiState.isScanning,
+                // Stop stays usable while a pass runs: it cancels the pass,
+                // and is the way out if one ever hangs.
+                enabled = permissionsGranted && service != null,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (uiState.isContinuous) {
+                    if (uiState.isContinuous || uiState.isScanning) {
                         // Doubles as the local kill switch while remote control is
                         // on: whoever is physically holding the phone wins.
                         if (remoteControlOn) {
@@ -341,7 +343,7 @@ fun ScanScreen(
                     }
                 },
             ) {
-                Text(if (uiState.isContinuous) "Stop" else "Start")
+                Text(if (uiState.isContinuous || uiState.isScanning) "Stop" else "Start")
             }
         }
 

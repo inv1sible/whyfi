@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.whyfi.app.diagnostics.DiagnosticTrace
 import androidx.core.content.ContextCompat
 import com.whyfi.app.ble.BleDeviceScanner
 import com.whyfi.app.cellular.CellularManager
@@ -123,6 +124,7 @@ class ScanCoordinator(private val context: Context) {
         onPhaseChange(ScanPhase.RADIOS)
         val runner = RadioRunner(onRadioActive, onPartialResult) { radio, error ->
             Log.e("ScanCoordinator", "$radio phase failed, continuing scan without it", error)
+            DiagnosticTrace.log(context, "scan: $radio failed: ${error.javaClass.simpleName}: ${error.message}")
         }
         val (wifiObservations, cellObservations, bleObservations, satelliteObservations) = coroutineScope {
             with(runner) {
@@ -146,7 +148,10 @@ class ScanCoordinator(private val context: Context) {
 
         // Resolved at the end, against the pass midpoint: the radios were
         // heard across the whole pass, and GPS has had the pass to warm up.
+        DiagnosticTrace.log(context, "scan: radios done (wifi ${wifiObservations.size}, cell ${cellObservations.size}, " +
+            "ble ${bleObservations.size}, gnss ${satelliteObservations.size}); resolving location")
         val location = resolveLocation(midpoint(passStartBootMs), waitMs = FIRST_FIX_WAIT_MS)
+        DiagnosticTrace.log(context, "scan: location ${location.primary?.let { "${it.provider} ±${it.accuracyM?.toInt()} m" } ?: "none"}; storing")
         onPhaseChange(ScanPhase.UPLOADING)
         val payload = location.toRequest(startedAt).copy(
             wifiObservations = wifiObservations,
@@ -156,6 +161,7 @@ class ScanCoordinator(private val context: Context) {
         )
 
         recordings.store(payload, recordingId, RecordingEntity.KIND_SCAN)
+        DiagnosticTrace.log(context, "scan: stored")
         onPhaseChange(ScanPhase.DONE)
         return payload
     }

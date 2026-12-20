@@ -126,4 +126,28 @@ class RadioRunnerTest {
         val gapMs = (starts.getValue(ScanPhase.BLE) - starts.getValue(ScanPhase.WIFI)) / 1_000_000
         assertTrue("gap $gapMs ms", gapMs >= RadioRunner.BLE_STAGGER_MS - 20)
     }
+
+    @Test
+    fun aRadioThatNeverAnswersIsGivenUp() = runBlocking(Dispatchers.Default) {
+        val errors = Collections.synchronizedList(mutableListOf<Pair<String, Throwable>>())
+        val results = Collections.synchronizedList(mutableListOf<PartialScanResult>())
+        val runner = RadioRunner({ _, _ -> }, { results += it }, { radio, e -> errors += radio to e })
+        val start = System.nanoTime()
+        val (hung, good) = coroutineScope {
+            with(runner) {
+                val hung = radio(true, ScanPhase.WIFI, timeoutMs = 200, block = {
+                    kotlinx.coroutines.suspendCancellableCoroutine<List<BleObservationDto>> { }
+                }) { PartialScanResult.Ble(it) }
+                val good = radio(true, ScanPhase.BLE, block = { delay(50); ble(1) }) { PartialScanResult.Ble(it) }
+                hung.await() to good.await()
+            }
+        }
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertEquals(emptyList<Any>(), hung)
+        assertEquals(1, good.size)
+        assertEquals(listOf("WIFI"), errors.map { it.first })
+        assertTrue(errors[0].second is RadioTimeoutException)
+        assertEquals(2, results.size)
+        assertTrue("took $elapsedMs ms", elapsedMs < 2000)
+    }
 }

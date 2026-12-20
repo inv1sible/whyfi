@@ -410,6 +410,49 @@ fun SettingsScreen(
                     crashLogMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
 
+                // Hangs never reach the crash log: the step log shows how far
+                // the last scan passes got and what they were waiting for.
+                Text("Scan log", style = MaterialTheme.typography.titleSmall)
+                var traceVersion by remember { mutableStateOf(0) }
+                var traceMessage by remember { mutableStateOf<String?>(null) }
+                var sendingTrace by remember { mutableStateOf(false) }
+                val traceTail = remember(traceVersion) {
+                    com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, TRACE_SEND_LINES)
+                }
+                if (traceTail == null) {
+                    Text("Nothing logged yet.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    SelectionContainer {
+                        Text(traceTail.lines().takeLast(12).joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (serverConfigured) Button(
+                            enabled = !sendingTrace,
+                            onClick = {
+                                sendingTrace = true
+                                traceMessage = null
+                                scope.launch {
+                                    try {
+                                        traceMessage = CrashReportSender.send(
+                                            backendUrl, token,
+                                            com.whyfi.app.diagnostics.DiagnosticTrace.isoUtc(java.util.Date()),
+                                            "Scan log — diagnostic report, not a crash\n\n" +
+                                                (com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, TRACE_SEND_LINES) ?: ""),
+                                        )
+                                    } finally {
+                                        sendingTrace = false
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (sendingTrace) "Sending…" else "Send scan log")
+                        }
+                        TextButton(onClick = { traceVersion++ }) { Text("Refresh") }
+                    }
+                    traceMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+
         }
     }
 }
@@ -465,3 +508,5 @@ private fun ThemeOption(
     FilterChip(selected = current == value, onClick = { onSelect(value) }, label = { Text(label) })
 }
 
+/** Lines of the step log sent with "Send scan log": several passes' worth. */
+private const val TRACE_SEND_LINES = 400
