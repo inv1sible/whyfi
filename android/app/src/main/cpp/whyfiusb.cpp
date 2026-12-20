@@ -45,6 +45,7 @@ enum Stat {
     CLIENTS_TO_AP, RSSI_MIN, RSSI_MAX, CURRENT_CHANNEL, STAGE, BAD_FCS_OR_SHORT,
     BEACON_CH_MATCH, BEACON_CH_OTHER, DEVICES, NO_RSSI, PCAP_BYTES, PCAP_TRUNCATED,
     EAPOL_KEY_FRAMES, BFI_VHT_FRAMES, BFI_HE_FRAMES, BFI_LINKS,
+    HUNT_FRAMES, HUNT_WITH_RSSI,
     STAT_COUNT
 };
 
@@ -425,8 +426,11 @@ void onFrame(const Packet &packet) {
     // Hunt target sent this frame (addr2 = transmitter; among control frames
     // only BlockAckReq, BlockAck, PS-Poll and RTS carry one).
     const unsigned long long huntKey = g_hunt_key.load();
-    if (huntKey != 0 && rssi != -1000 && n >= 16 &&
-        (type != 1 || (subtype >= 8 && subtype <= 11)) && key(d + 10) == huntKey) {
+    const bool fromHunted = huntKey != 0 && n >= 16 &&
+        (type != 1 || (subtype >= 8 && subtype <= 11)) && key(d + 10) == huntKey;
+    if (fromHunted) g_stats[HUNT_FRAMES]++;
+    if (fromHunted && rssi != -1000) {
+        g_stats[HUNT_WITH_RSSI]++;
         std::lock_guard<std::mutex> hl(g_hunt_mu);
         if (g_hunt_buf.size() >= HUNT_BUF_MAX) g_hunt_buf.erase(g_hunt_buf.begin(), g_hunt_buf.begin() + 5);
         g_hunt_buf.insert(g_hunt_buf.end(), {bootMs(), rssi, chainRssi(a, 0), chainRssi(a, 1), ch});
@@ -808,6 +812,7 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_setHunt(JNIEnv *env, jobject, jstring
         std::lock_guard<std::mutex> hl(g_hunt_mu);
         g_hunt_buf.clear();
     }
+    if (k != g_hunt_key.load()) { g_stats[HUNT_FRAMES] = 0; g_stats[HUNT_WITH_RSSI] = 0; }
     g_hunt_key = k;
     g_hunt_channel = k != 0 && channel > 0 && channel < 256 ? channel : 0;
     if (g_running) trace(k != 0 ? "hunt: target " + m + (channel > 0 ? " on channel " + std::to_string(channel) : " (hopping)")

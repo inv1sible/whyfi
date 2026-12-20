@@ -47,6 +47,8 @@ data class HuntState(
     val readings: Int = 0,
     /** Stopped by the screen's Start/Stop: nothing listens, the values shown are frozen. */
     val paused: Boolean = true,
+    /** The source's own status, e.g. "ch 6 · 120 frames, 118 with signal". */
+    val info: String? = null,
 )
 
 /** One hunt: listens to its source, smooths the signal, follows the compass
@@ -110,10 +112,15 @@ class HuntSession(private val context: Context) {
         val target = _state.value.target ?: return
         DiagnosticTrace.log(context, "hunt listening: ${target.label}")
         _state.value = _state.value.copy(paused = false, error = null)
-        source = target.source.start(scope, ::onReading) { message ->
-            _state.value = _state.value.copy(error = message)
-            DiagnosticTrace.log(context, "hunt error: $message")
-        }
+        source = target.source.start(scope, object : HuntSink {
+            override fun reading(reading: HuntReading) { onReading(reading) }
+            override fun error(message: String) {
+                _state.value = _state.value.copy(error = message)
+                DiagnosticTrace.log(context, "hunt error: $message")
+            }
+            override fun info(message: String) { _state.value = _state.value.copy(info = message) }
+            override fun log(message: String) { DiagnosticTrace.log(context, message) }
+        })
         sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
             sensors.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI)
         }

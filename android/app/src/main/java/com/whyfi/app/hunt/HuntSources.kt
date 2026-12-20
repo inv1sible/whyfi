@@ -14,13 +14,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Where a [HuntSource] reports to. */
+interface HuntSink {
+    fun reading(reading: HuntReading)
+    /** A failure, in one line, shown instead of the status. */
+    fun error(message: String)
+    /** How listening goes (channel, frames heard), for the status line. */
+    fun info(message: String) {}
+    /** A line for the scan log (Settings → Send scan log). */
+    fun log(message: String) {}
+}
+
 /** Delivers readings of one device while started. */
 interface HuntSource {
     /** Short description for the status line, e.g. "Bluetooth". */
     val name: String
 
-    /** Starts listening; [onError] explains a failure in one line. */
-    fun start(scope: CoroutineScope, onReading: (HuntReading) -> Unit, onError: (String) -> Unit): AutoCloseable
+    fun start(scope: CoroutineScope, sink: HuntSink): AutoCloseable
 }
 
 /** The phone's own Bluetooth: a continuous low-latency scan filtered to one
@@ -29,7 +39,9 @@ class BleHuntSource(private val context: Context, private val mac: String) : Hun
     override val name = "Bluetooth"
 
     @SuppressLint("MissingPermission")
-    override fun start(scope: CoroutineScope, onReading: (HuntReading) -> Unit, onError: (String) -> Unit): AutoCloseable {
+    override fun start(scope: CoroutineScope, sink: HuntSink): AutoCloseable {
+        val onReading = sink::reading
+        val onError = sink::error
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         val scanner = runCatching { adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner }.getOrNull()
         if (scanner == null) {
@@ -65,26 +77,67 @@ class BleHuntSource(private val context: Context, private val mac: String) : Hun
 }
 
 /** The USB adapter: the native capture buffers every frame the device sends
- * and, with a known [channel], stops hopping there. Needs a running capture;
- * armed before one starts it applies once it does. */
+ * and stays on one channel while it is heard there. The channel is found by
+ * itself: it starts on [channel] (where the device was last heard); when
+ * nothing comes for [SILENT_UNLOCK_MS] it hops all channels again and locks
+ * onto the channel of the next frame heard. (The last-heard channel is often
+ * a neighbour on 2.4 GHz, where an AP leaks into adjacent channels.) Needs a
+ * running capture; armed before one starts it applies once it does. */
 class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSource {
     override val name = "USB adapter"
 
-    override fun start(scope: CoroutineScope, onReading: (HuntReading) -> Unit, onError: (String) -> Unit): AutoCloseable {
+    override fun start(scope: CoroutineScope, sink: HuntSink): AutoCloseable {
         if (UsbMonitorNative.loadError != null) {
-            onError("USB capture library unavailable.")
+            sink.error("USB capture library unavailable.")
             return AutoCloseable {}
         }
-        UsbMonitorNative.setHunt(mac, channel ?: 0)
+        var locked: Int? = channel
+        UsbMonitorNative.setHunt(mac, locked ?: 0)
+        sink.log("hunt usb: $mac, ${locked?.let { "channel $it" } ?: "hopping (channel unknown)"}")
         val job = scope.launch {
+            var lastHeard = huntNowMs()
+            var lastInfo = 0L
+            var lastLog = huntNowMs()
             while (isActive) {
+                val now = huntNowMs()
                 val flat = UsbMonitorNative.huntReadings()
                 var i = 0
                 while (i + 4 < flat.size) {
                     fun path(v: Long) = v.toInt().takeIf { it > -1000 }
-                    onReading(HuntReading(flat[i], flat[i + 1].toInt(), path(flat[i + 2]), path(flat[i + 3]),
-                        flat[i + 4].toInt().takeIf { it > 0 }))
+                    val reading = HuntReading(flat[i], flat[i + 1].toInt(), path(flat[i + 2]), path(flat[i + 3]),
+                        flat[i + 4].toInt().takeIf { it > 0 })
+                    lastHeard = now
+                    if (locked == null && reading.channel != null) {
+                        locked = reading.channel
+                        UsbMonitorNative.setHunt(mac, reading.channel)
+                        sink.log("hunt usb: heard on channel ${reading.channel}, staying there")
+                    }
+                    sink.reading(reading)
                     i += 5
+                }
+                val stats = UsbMonitorNative.stats()
+                val receiving = stats.getOrElse(UsbMonitorNative.Stat.STAGE.ordinal) { 0L } == 5L
+                if (!receiving) lastHeard = now  // nothing to time out before the capture runs
+                if (locked != null && now - lastHeard > SILENT_UNLOCK_MS) {
+                    sink.log("hunt usb: nothing on channel $locked for ${SILENT_UNLOCK_MS / 1000} s, searching all channels")
+                    locked = null
+                    lastHeard = now
+                    UsbMonitorNative.setHunt(mac, 0)
+                }
+                if (now - lastInfo >= 1_000) {
+                    lastInfo = now
+                    val frames = stats.getOrElse(UsbMonitorNative.Stat.HUNT_FRAMES.ordinal) { 0L }
+                    val withSignal = stats.getOrElse(UsbMonitorNative.Stat.HUNT_WITH_RSSI.ordinal) { 0L }
+                    val tuned = stats.getOrElse(UsbMonitorNative.Stat.CURRENT_CHANNEL.ordinal) { 0L }
+                    sink.info(when {
+                        !receiving -> "capture not receiving"
+                        locked == null -> "searching channels (now $tuned) · $frames frames"
+                        else -> "ch $locked · $frames frames, $withSignal with signal"
+                    })
+                    if (now - lastLog >= 10_000) {
+                        lastLog = now
+                        sink.log("hunt usb: tuned $tuned, locked ${locked ?: "-"}, frames $frames, with signal $withSignal")
+                    }
                 }
                 delay(100)
             }
@@ -93,6 +146,10 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
             job.cancel()
             UsbMonitorNative.setHunt("", 0)
         }
+    }
+
+    private companion object {
+        const val SILENT_UNLOCK_MS = 8_000L
     }
 }
 

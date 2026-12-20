@@ -84,10 +84,10 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
     ) {
         Text(
             s.error ?: listOfNotNull(
-                s.channel?.let { "ch $it" },
+                s.channel?.takeIf { !s.lost }?.let { "ch $it" },
                 when {
                     s.paused -> "Paused · Start below"
-                    s.lost -> if (s.readings == 0) "waiting…" else "not heard"
+                    s.lost -> (if (s.readings == 0) "waiting" else "not heard") + (s.info?.let { " · $it" } ?: "…")
                     else -> "%.0f/s".format(s.perSecond)
                 },
                 if (s.chainA != null && s.chainB != null) "A ${s.chainA} · B ${s.chainB}" else null,
