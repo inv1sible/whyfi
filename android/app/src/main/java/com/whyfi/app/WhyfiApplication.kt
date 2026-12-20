@@ -19,6 +19,8 @@ class WhyfiApplication : Application() {
         // Crashes this handler can't see (native signals, ANRs) — copied from
         // Android's exit history into the same crash log on the next start.
         ExitReasonRecorder.recordMissedExits(this)
+        // Hourly background look for a newer build (notification only).
+        runCatching { com.whyfi.app.update.UpdateCheckWorker.schedule(this) }
     }
 
     /** Getting today's crash log out of this app required walking a user

@@ -16,6 +16,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,11 +60,13 @@ sealed interface UpdateState {
  * update" buttons in Settings share this state, and [AppUpdateDialog] shows it.
  */
 object AppUpdateController {
+    private const val QUIET_CHECK_INTERVAL_MS = 15 * 60 * 1000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private var job: Job? = null
     private var startCheckedFor: String? = null
+    private var lastQuietCheckMs = 0L
     /** The source of the last "Update now", for "Try again". */
     private var retrySource: UpdateSource? = null
 
@@ -77,14 +80,22 @@ object AppUpdateController {
     }
 
     /**
-     * Once per app start and set of sources ([sourcesKey]); says nothing
-     * unless a newer build is there.
+     * Whenever whyfi comes to the foreground, at most every
+     * [QUIET_CHECK_INTERVAL_MS] per set of sources ([sourcesKey]) — the
+     * scan/USB service keeps the process alive for days, so "once per start"
+     * hardly ever ran. Right away when the background check
+     * ([UpdateCheckWorker]) has announced a build. Says nothing unless a
+     * newer build is there.
      */
     fun checkOnStart(context: Context, sourcesKey: String) {
-        if (startCheckedFor == sourcesKey || _state.value != UpdateState.Idle) return
-        startCheckedFor = sourcesKey
+        if (_state.value != UpdateState.Idle) return
         val app = context.applicationContext
         val settings = SettingsRepository(app)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val announced = settings.updateNotifiedCode > BuildConfig.VERSION_CODE
+        if (startCheckedFor == sourcesKey && !announced && now - lastQuietCheckMs < QUIET_CHECK_INTERVAL_MS) return
+        startCheckedFor = sourcesKey
+        lastQuietCheckMs = now
         scope.launch {
             val release = found(AppUpdater.latestAll(app, settings)) ?: return@launch
             if (_state.value == UpdateState.Idle &&
@@ -194,7 +205,17 @@ object AppUpdateController {
 fun AppUpdateDialog(busy: Boolean) {
     val context = LocalContext.current
     val serverKey = rememberServerKey()
-    LaunchedEffect(serverKey) {
+    // Every return to the foreground, not just the first composition.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var foregroundCount by remember { mutableStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) foregroundCount++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(serverKey, foregroundCount) {
         val app = context.applicationContext
         val sources = withContext(Dispatchers.IO) { AppUpdater.sources(app, SettingsRepository(app)) }
         if (sources.isNotEmpty()) AppUpdateController.checkOnStart(app, "$serverKey|$sources")

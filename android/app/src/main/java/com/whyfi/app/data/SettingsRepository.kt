@@ -170,6 +170,11 @@ class SettingsRepository(context: Context) {
         get() = prefs.getInt("update_skipped_code", 0)
         set(value) = prefs.edit { putInt("update_skipped_code", value) }
 
+    /** The newest build the background check has put in a notification. */
+    var updateNotifiedCode: Int
+        get() = prefs.getInt("update_notified_code", 0)
+        set(value) = prefs.edit { putInt("update_notified_code", value) }
+
     /** In-app update: also ask the project's GitHub releases (a third-party call; can be switched off). */
     var updateFromGithub: Boolean
         get() = prefs.getBoolean("update_from_github", true)
