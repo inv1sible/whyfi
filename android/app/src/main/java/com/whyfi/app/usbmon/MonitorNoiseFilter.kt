@@ -22,8 +22,12 @@ internal object MonitorNoiseFilter {
         if (patterns.isEmpty()) return false
         val (device, guess) = row
         val label = SniffedDevices.displayName(device, guess)
+        // Everything a card shows: name, MAC, network, vendor, WPS name,
+        // activity, device type, and "randomized MAC" for any such address
+        // (the name says so only when nothing better is known).
         val searchable = listOf(label, device.mac, device.ssid, guess.vendor.orEmpty(),
-            device.wpsName, SniffedDevices.activity(device)).joinToString(" ")
+            device.wpsName, SniffedDevices.activity(device), guess.kind.label,
+            if (device.randomized) "randomized MAC" else "").joinToString(" ")
         return patterns.any { it.containsMatchIn(searchable) }
     }
 }

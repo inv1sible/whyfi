@@ -116,7 +116,8 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                             else -> MaterialTheme.colorScheme.onSurface
                         }
                     })
-                Text("dBm" + (s.peak?.let { " · peak %.0f".format(it) } ?: ""), style = MaterialTheme.typography.bodySmall)
+                Text("dBm" + (s.lastRaw?.let { " · last $it" } ?: "") + (s.peak?.let { " · peak %.0f".format(it) } ?: ""),
+                    style = MaterialTheme.typography.bodySmall)
             }
         }
         SignalMeter(s.smoothed, s.peak, dim)

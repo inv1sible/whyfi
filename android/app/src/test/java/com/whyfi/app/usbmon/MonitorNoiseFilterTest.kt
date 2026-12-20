@@ -31,4 +31,12 @@ class MonitorNoiseFilterTest {
         assertTrue(MonitorNoiseFilter.matches(row, MonitorNoiseFilter.compile("randomized MAC").patterns))
         assertFalse(MonitorNoiseFilter.matches(row, MonitorNoiseFilter.compile("unknown device").patterns))
     }
+
+    @Test fun randomizedAddressMatchesEvenWithANameAndSsidPatternsMatch() {
+        val named = device.copy(mac = "da:11:22:33:44:55", ssid = "UF-HME") to
+            SniffedDevices.Guess(SniffedDevices.Kind.ACCESS_POINT, null, emptyList())
+        assertEquals("UF-HME", SniffedDevices.displayName(named.first, named.second))
+        assertTrue(MonitorNoiseFilter.matches(named, MonitorNoiseFilter.compile("randomized MAC").patterns))
+        assertTrue(MonitorNoiseFilter.matches(named, MonitorNoiseFilter.compile("uf-hme").patterns))
+    }
 }

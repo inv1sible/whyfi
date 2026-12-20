@@ -163,7 +163,6 @@ private fun MonitorWorkspace(
     var coTravelIgnored by remember { mutableStateOf(settingsRepository.monitorCoTravelIgnored) }
     // 🔍 one query for Live, Net ops and the Mission map.
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    val noisePatterns = remember { MonitorNoiseFilter.compile(settingsRepository.monitorNoisePatterns).patterns }
     var focusedKind by remember { mutableStateOf<SniffedDevices.Kind?>(null) }
     var autoUpdate by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(NearbySort.RSSI.name) }
@@ -180,6 +179,9 @@ private fun MonitorWorkspace(
     // Kept in settings too, so switching to the phone and back (or
     // reopening the app) comes back to the same tab.
     var selectedName by rememberSaveable { mutableStateOf(settingsRepository.monitorTab ?: MonitorTab.NEARBY.name) }
+    // Read again whenever the tab changes, so patterns edited in Settings
+    // apply on coming back (remembered once, they waited for an app restart).
+    val noisePatterns = remember(selectedName) { MonitorNoiseFilter.compile(settingsRepository.monitorNoisePatterns).patterns }
     // Net ops reopens on the category last looked at.
     var lastCategoryName by rememberSaveable {
         mutableStateOf(settingsRepository.monitorTab?.takeIf { name -> DEVICE_CATEGORIES.any { it.name == name } } ?: MonitorTab.ACCESS_POINTS.name)

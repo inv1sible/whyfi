@@ -176,7 +176,7 @@ class HuntSession(private val context: Context) {
         if (s.target == null || s.paused) return@launch
         raw.addLast(reading)
         while (raw.size > 400) raw.removeFirst()
-        val smoothed = HuntMath.smooth(s.smoothed, raw.takeLast(5).map { it.rssi })
+        val smoothed = HuntMath.smooth(s.smoothed, raw.takeLast(5).filter { it.atMs >= reading.atMs - 2_000 }.map { it.rssi })
         val bins = s.bins
         val heading = s.headingDeg
         val newBins = if (heading == null) bins else bins.copyOf().also { b ->

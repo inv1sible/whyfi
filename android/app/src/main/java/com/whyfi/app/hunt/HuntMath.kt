@@ -39,8 +39,10 @@ object HuntMath {
     const val BIN_MAX_AGE_MS = 45_000L
 
     /** Median of the last few raw values, then an exponential average: the
-     * median removes single-frame spikes, the average steadies the number. */
-    fun smooth(previous: Float?, recentRaw: List<Int>, alpha: Float = 0.35f): Float? {
+     * median removes single-frame spikes, the average steadies the number.
+     * Callers pass only the last ~2 s, so a device heard once a second
+     * still moves the number at once. */
+    fun smooth(previous: Float?, recentRaw: List<Int>, alpha: Float = 0.5f): Float? {
         if (recentRaw.isEmpty()) return previous
         val sorted = recentRaw.takeLast(5).sorted()
         val median = sorted[sorted.size / 2].toFloat()

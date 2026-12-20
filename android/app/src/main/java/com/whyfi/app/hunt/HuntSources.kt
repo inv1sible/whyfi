@@ -98,6 +98,7 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
             var lastHeard = huntNowMs()
             var lastInfo = 0L
             var lastLog = huntNowMs()
+            val window = mutableListOf<Int>()  // signal values since the last log line
             while (isActive) {
                 val now = huntNowMs()
                 val flat = UsbMonitorNative.huntReadings()
@@ -112,6 +113,7 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                         UsbMonitorNative.setHunt(mac, reading.channel)
                         sink.log("hunt usb: heard on channel ${reading.channel}, staying there")
                     }
+                    window += reading.rssi
                     sink.reading(reading)
                     i += 5
                 }
@@ -136,7 +138,9 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                     })
                     if (now - lastLog >= 10_000) {
                         lastLog = now
-                        sink.log("hunt usb: tuned $tuned, locked ${locked ?: "-"}, frames $frames, with signal $withSignal")
+                        sink.log("hunt usb: tuned $tuned, locked ${locked ?: "-"}, frames $frames, with signal $withSignal" +
+                            if (window.isEmpty()) "" else ", dBm min ${window.min()} max ${window.max()} last ${window.last()}")
+                        window.clear()
                     }
                 }
                 delay(100)
