@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.whyfi.app.BuildConfig
@@ -332,3 +336,67 @@ private fun GeoDetailsContent(
             }
         }
     }
+
+/** Which device the USB map focuses on, as one line above the map like the
+ * phone Mission's "Locate by" picker: the focus and its reading count, the
+ * ⏱ Seen filter at the end. Replaced the chip bar under the map
+ * (user, 2026-12-20: "move the select stuff above the map in a dropdown"). */
+@Composable
+internal fun MonitorMapTargetSelector(
+    targets: List<MonitorLocationTarget>,
+    selectedMac: String?,
+    onSelect: (String?) -> Unit,
+    seenWithinMin: Int,
+    onSeenWithin: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = targets.firstOrNull { it.mac == selectedMac }
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().clickable { expanded = true }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Show ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(current?.label ?: "All devices", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(current?.let { " · ${it.readings} readings" }
+                    ?: " · ${targets.size} pinned", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(if (expanded) " ▴" else " ▾", style = MaterialTheme.typography.bodyMedium)
+            }
+            DropdownMenu(expanded, { expanded = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("All devices" + if (current == null) "  ✓" else "")
+                            Text("every estimate on the map", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    onClick = { expanded = false; onSelect(null) },
+                )
+                targets.forEach { target ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(target.label + if (target.mac == current?.mac) "  ✓" else "", maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text("${target.mac} · ${if (target.readings == 0) "no readings yet" else "${target.readings} readings"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        },
+                        onClick = { expanded = false; onSelect(target.mac) },
+                    )
+                }
+                if (targets.isEmpty()) DropdownMenuItem(
+                    enabled = false,
+                    text = { Text("Star an AP or station (☆) to focus it here.", style = MaterialTheme.typography.bodySmall) },
+                    onClick = {},
+                )
+            }
+        }
+        com.whyfi.app.mission.SeenFilterChip(seenWithinMin, null, onSeenWithin)
+    }
+}

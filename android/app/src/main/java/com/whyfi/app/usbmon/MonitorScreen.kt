@@ -689,6 +689,14 @@ private fun MonitorWorkspace(
                 }, activeLogPath = state.missionLogPath.takeIf { state.running },
                 modifier = Modifier.weight(1f))
         } else if (selected == MonitorTab.MAPPING) {
+          MonitorMapTargetSelector(
+              locationTargets.filter { searchKeep == null || it.mac in searchKeep },
+              selectedLocationMac?.takeIf { mac -> locationTargets.any { it.mac == mac } },
+              onSelect = { mac ->
+                  selectedLocationMac = mac
+                  if (mac == null) focusedKind = null else followMe = false
+              },
+              seenWithinMin, setSeenWithin)
           Box(Modifier.weight(1f).fillMaxWidth()) {
             MonitorMappingView(context, state, favorites, staleMacs +
                 (searchKeep?.let { keep -> ageBase.map { it.first.mac }.filterNot { it in keep } } ?: emptyList()) + if (replaying) emptySet() else
@@ -844,20 +852,8 @@ private fun MonitorWorkspace(
         }
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) MonitorSearchBar(searchQuery,
             searchKeep?.let { keep -> "${ageBase.count { it.first.mac in keep }}/${ageBase.size}" }) { searchQuery = it }
-        if (selected == MonitorTab.MAPPING) {
-            val selectedTarget = selectedLocationMac?.takeIf { mac -> locationTargets.any { it.mac == mac } }
-            // Devices to focus, condensed into one bar at the very bottom
-            // like the phone's Mission favorites. "All" clears the focus.
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                com.whyfi.app.mission.SeenFilterChip(seenWithinMin, null, setSeenWithin)
-                FilterChip(selectedTarget == null, { selectedLocationMac = null; focusedKind = null }, label = { Text("All") })
-                locationTargets.filter { searchKeep == null || it.mac in searchKeep }.forEach { target ->
-                    FilterChip(selectedTarget == target.mac, { selectedLocationMac = if (selectedTarget == target.mac) null else target.mac; followMe = false },
-                        label = { Text("${target.label} (${target.readings})", maxLines = 1) })
-                }
-            }
-        } else if (selected != MonitorTab.MISSIONS && selected != MonitorTab.MAPPING && selected != MonitorTab.SETUP) {
+        // MAPPING: the device focus is a dropdown above the map (MonitorMapTargetSelector).
+        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.MAPPING && selected != MonitorTab.SETUP) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 com.whyfi.app.mission.SeenFilterChip(seenWithinMin,
