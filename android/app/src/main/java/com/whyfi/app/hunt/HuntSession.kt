@@ -45,11 +45,16 @@ data class HuntState(
     val chainB: Int? = null,
     val soundOn: Boolean = false,
     val readings: Int = 0,
+    /** Stopped by the screen's Start/Stop: nothing listens, the values shown are frozen. */
+    val paused: Boolean = true,
 )
 
-/** One running hunt: listens to its source, smooths the signal, follows the
- * compass and plays the Geiger sound. Outlives the Hunt screen itself, so
- * switching to the map keeps sound and readings going; [stop] ends it. */
+/** One hunt: listens to its source, smooths the signal, follows the compass
+ * and plays the Geiger sound — only while [setRunning] (the screen's
+ * Start/Stop) is on; stopped, the last picture stays frozen (user,
+ * 2026-12-20: "if not started, do not update the map/hunt view").
+ * Outlives the Hunt screen itself, so switching to the map keeps sound and
+ * readings going; [stop] ends it. */
 class HuntSession(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(HuntState())
@@ -60,6 +65,7 @@ class HuntSession(private val context: Context) {
 
     private var source: AutoCloseable? = null
     private var ticker: Job? = null
+    private var running = false
     private val raw = ArrayDeque<HuntReading>()
     private val binAt = LongArray(HuntMath.BINS)
     private val sound = GeigerSound { _state.value.takeIf { !it.lost }?.smoothed?.let(HuntMath::level) }
@@ -82,13 +88,28 @@ class HuntSession(private val context: Context) {
 
     val active: Boolean get() = _state.value.target != null
 
-    /** Starts hunting [target]; the same target again keeps the running hunt. */
+    /** Hunts [target] from now on; the same target again keeps the hunt.
+     * Listens only while [setRunning] is on. */
     fun start(target: HuntTarget) {
-        if (_state.value.target?.id == target.id && source != null) return
+        if (_state.value.target?.id == target.id) return
         stop()
-        val soundOn = _state.value.soundOn
-        _state.value = HuntState(target = target, soundOn = soundOn)
-        DiagnosticTrace.log(context, "hunt start: ${target.label} via ${target.source.name}")
+        _state.value = HuntState(target = target, soundOn = _state.value.soundOn)
+        DiagnosticTrace.log(context, "hunt target: ${target.label} via ${target.source.name}")
+        if (running) listen()
+    }
+
+    /** The screen's Start/Stop: on listens, off freezes the picture. */
+    fun setRunning(on: Boolean) {
+        if (running == on) return
+        running = on
+        if (on && active) listen() else pause()
+    }
+
+    private fun listen() {
+        if (source != null) return
+        val target = _state.value.target ?: return
+        DiagnosticTrace.log(context, "hunt listening: ${target.label}")
+        _state.value = _state.value.copy(paused = false, error = null)
         source = target.source.start(scope, ::onReading) { message ->
             _state.value = _state.value.copy(error = message)
             DiagnosticTrace.log(context, "hunt error: $message")
@@ -97,17 +118,23 @@ class HuntSession(private val context: Context) {
             sensors.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI)
         }
         ticker = scope.launch { while (isActive) { refresh(); delay(250) } }
-        if (soundOn) sound.start(scope)
+        if (_state.value.soundOn) sound.start(scope)
     }
 
-    fun stop() {
-        if (_state.value.target != null) DiagnosticTrace.log(context, "hunt stop: ${_state.value.readings} readings")
+    private fun pause() {
+        if (source != null) DiagnosticTrace.log(context, "hunt paused: ${_state.value.readings} readings")
         source?.close()
         source = null
         ticker?.cancel()
         ticker = null
         sound.stop()
         runCatching { sensors.unregisterListener(headingListener) }
+        _state.value = _state.value.copy(paused = true)
+    }
+
+    /** Ends the hunt entirely (another device, leaving the tab, End hunt). */
+    fun stop() {
+        pause()
         raw.clear()
         binAt.fill(0)
         _state.value = HuntState(soundOn = _state.value.soundOn)
@@ -116,7 +143,7 @@ class HuntSession(private val context: Context) {
 
     fun setSound(on: Boolean) {
         _state.value = _state.value.copy(soundOn = on)
-        if (on && active) sound.start(scope) else sound.stop()
+        if (on && source != null) sound.start(scope) else sound.stop()
     }
 
     fun resetPeak() { _state.value = _state.value.copy(peak = _state.value.smoothed) }
@@ -130,7 +157,7 @@ class HuntSession(private val context: Context) {
 
     private fun onReading(reading: HuntReading) = scope.launch {
         val s = _state.value
-        if (s.target == null) return@launch
+        if (s.target == null || s.paused) return@launch
         raw.addLast(reading)
         while (raw.size > 400) raw.removeFirst()
         val smoothed = HuntMath.smooth(s.smoothed, raw.takeLast(5).map { it.rssi })

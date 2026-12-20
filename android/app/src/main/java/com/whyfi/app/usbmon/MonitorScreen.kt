@@ -509,7 +509,14 @@ private fun MonitorWorkspace(
             ?: device?.let { MonitorMission.deviceName(it.first, it.second) } ?: mac
         hunt.start(com.whyfi.app.hunt.HuntTarget(mac, label, com.whyfi.app.hunt.UsbHuntSource(mac, channel)))
         hunt.showing = true
-        if (!state.running && !starting && continuingMissionId == null && selectedDevice != null) startMonitor()
+    }
+    // Hunting follows Start/Stop (the capture): stopped, the view stays frozen.
+    LaunchedEffect(state.running) { hunt.setRunning(state.running) }
+    // The map's receiver position likewise: live while capturing, otherwise
+    // the last position from before Stop (or from opening the screen).
+    var frozenLocations by remember { mutableStateOf<List<Location>?>(null) }
+    LaunchedEffect(state.running, liveLocations) {
+        if (state.running || frozenLocations == null) frozenLocations = liveLocations.values.toList()
     }
 
     val section = sectionOf(selected)
@@ -736,15 +743,7 @@ private fun MonitorWorkspace(
               }))
           if (hunt.showing && focusMac != null && !replaying) {
               BackHandler { hunt.showing = false }
-              com.whyfi.app.hunt.HuntScreen(hunt, Modifier.weight(1f), notice = if (state.running) null else ({
-                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      Text("The capture isn't running, so nothing is heard.", style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                      Button(startMonitor, enabled = !starting && continuingMissionId == null && selectedDevice != null) {
-                          Text(if (starting) "Starting…" else "Start")
-                      }
-                  }
-              }))
+              com.whyfi.app.hunt.HuntScreen(hunt, Modifier.weight(1f))
           } else
           Box(Modifier.weight(1f).fillMaxWidth()) {
             MonitorMappingView(context, state, favorites, staleMacs +
@@ -759,7 +758,7 @@ private fun MonitorWorkspace(
                     selectedLocationMac = mac
                     followMe = false
                 }, onFavoriteAp = toggleFavorite,
-                Modifier.fillMaxSize(), onUserPan = { followMe = false }, liveLocations = liveLocations.values.toList(),
+                Modifier.fillMaxSize(), onUserPan = { followMe = false }, liveLocations = frozenLocations.orEmpty(),
                 onLocationPermissionChanged = { locationPermissionRevision++ },
                 layers = MonitorMapLayers(mapAccuracy, mapCones, mapReadings, mapPath))
             // Same buttons and layers as the phone's Mission map, on the map

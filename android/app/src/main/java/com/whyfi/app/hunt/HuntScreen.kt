@@ -73,16 +73,20 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier, notice: (@Co
             listOfNotNull(
                 target?.source?.name,
                 s.channel?.let { "channel $it" },
-                if (s.lost) (if (s.readings == 0) "waiting for the first reading" else "not heard for a few seconds")
-                else "%.0f readings/s".format(s.perSecond),
+                when {
+                    s.paused -> "Paused · press Start below to hunt"
+                    s.lost -> if (s.readings == 0) "waiting for the first reading" else "not heard for a few seconds"
+                    else -> "%.0f readings/s".format(s.perSecond)
+                },
             ).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,
-            color = if (s.lost) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (s.paused) MaterialTheme.colorScheme.primary
+                else if (s.lost) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         s.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
-        SignalMeter(s.smoothed, s.peak, s.lost)
-        Text(HuntMath.trendLabel(if (s.lost) null else s.trendDb), style = MaterialTheme.typography.titleMedium,
+        SignalMeter(s.smoothed, s.peak, s.lost || s.paused)
+        Text(HuntMath.trendLabel(if (s.lost || s.paused) null else s.trendDb), style = MaterialTheme.typography.titleMedium,
             color = when (val trend = s.trendDb) {
                 null -> MaterialTheme.colorScheme.onSurfaceVariant
                 else -> when {

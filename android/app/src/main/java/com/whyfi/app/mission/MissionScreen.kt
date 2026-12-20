@@ -142,6 +142,14 @@ fun MissionScreen(
     // escape hatch that used to disable it lived here and was removed.
     val nearRadius = MissionController.DEFAULT_NEAR_RADIUS_M
 
+    // Location keeps running so a fix is ready, but the map only follows it
+    // while tracking (Start); stopped, it keeps the position from Stop, or
+    // the first fix after opening (user, 2026-12-20).
+    var mapHere by remember { mutableStateOf<LatLng?>(null) }
+    LaunchedEffect(uiState.isTracking, uiState.here) {
+        if (uiState.isTracking || mapHere == null) mapHere = uiState.here
+    }
+
     // Re-runs [target] at [radius], keeping tracking-vs-one-shot state as it
     // is. Used by the favorite chips and by the estimator selector, which
     // needs a refetch so the new algorithm's apex arrives.
@@ -219,6 +227,9 @@ fun MissionScreen(
                 com.whyfi.app.hunt.BleHuntSource(context.applicationContext, huntTarget.identifier)))
         }
         val hunting = hunt != null && hunt.showing && huntTarget != null
+        // Start/Stop (tracking) also starts and pauses the hunt; paused, the
+        // Hunt view keeps its last picture.
+        LaunchedEffect(hunt, uiState.isTracking) { hunt?.setRunning(uiState.isTracking) }
         // Which algorithm decides where the target is: the comparison comes
         // from the server, so it's only offered for server readings.
         val showEstimator = !hunting && uiState.target != null && !uiState.fromPhone && shown.size == uiState.points.size
@@ -266,7 +277,7 @@ fun MissionScreen(
             MissionMap(
                 points = shown,
                 livePosition = uiState.livePosition,
-                here = uiState.here,
+                here = mapHere,
                 modifier = Modifier.fillMaxSize(),
                 estimatedApex = apex,
                 showAccuracy = showAccuracy,
