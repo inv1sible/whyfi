@@ -497,6 +497,20 @@ private fun MonitorWorkspace(
                 Manifest.permission.ACCESS_COARSE_LOCATION))
         } else beginMonitor()
     }
+    // Hunt: close-range finder for the device picked on the map. The adapter
+    // stays on the device's channel while it runs; leaving the Map tab or
+    // picking another device ends it, so the survey hops again.
+    val hunt = remember { com.whyfi.app.hunt.HuntSession(context.applicationContext) }
+    DisposableEffect(hunt) { onDispose { hunt.stop() } }
+    val startHunt: (String) -> Unit = { mac ->
+        val device = state.devices.firstOrNull { it.first.mac == mac }
+        val channel = device?.first?.let { it.lastRssiChannel ?: it.channels.firstOrNull() }
+        val label = locationTargets.firstOrNull { it.mac == mac }?.label
+            ?: device?.let { MonitorMission.deviceName(it.first, it.second) } ?: mac
+        hunt.start(com.whyfi.app.hunt.HuntTarget(mac, label, com.whyfi.app.hunt.UsbHuntSource(mac, channel)))
+        hunt.showing = true
+        if (!state.running && !starting && continuingMissionId == null && selectedDevice != null) startMonitor()
+    }
 
     val section = sectionOf(selected)
     val selectTab: (MonitorTab) -> Unit = { picked ->
@@ -508,6 +522,15 @@ private fun MonitorWorkspace(
         selectedName = tab.name
     }
     val currentSelectTab by rememberUpdatedState(selectTab)
+    // 🧭 on a device card.
+    val huntDevice: (String) -> Unit = { mac ->
+        selectedMissionLogPath = null
+        selectedLocationMac = mac
+        followMe = false
+        selectTab(MonitorTab.MAPPING)
+        startHunt(mac)
+    }
+    LaunchedEffect(selected) { if (selected != MonitorTab.MAPPING) hunt.stop() }
     // Swipe left/right moves between tabs like the phone workspace's pager.
     // Not on Map, where a drag pans the map. Children that scroll
     // sideways (or sliders) consume their drags first, so this only sees
@@ -598,7 +621,7 @@ private fun MonitorWorkspace(
             // Lazy: a long mission holds thousands of devices, and drawing a
             // card for each at once ran the app out of memory (crash report
             // 2026-10-27, OOM while accessibility walked the whole tree).
-            CompositionLocalProvider(LocalSeenSpans provides seenSpans) {
+            CompositionLocalProvider(LocalSeenSpans provides seenSpans, LocalHuntAction provides huntDevice) {
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
               item(key = "nearby-controls") {
@@ -689,14 +712,40 @@ private fun MonitorWorkspace(
                 }, activeLogPath = state.missionLogPath.takeIf { state.running },
                 modifier = Modifier.weight(1f))
         } else if (selected == MonitorTab.MAPPING) {
+          // The hunted device counts as a map target even while the map (which
+          // reports the targets) isn't shown, and when it isn't a favorite.
+          val huntingTarget = hunt.state.collectAsState().value.target
+          val focusMac = selectedLocationMac?.takeIf { mac -> locationTargets.any { it.mac == mac } || huntingTarget?.id == mac }
+          LaunchedEffect(focusMac, replaying) {
+              if (hunt.active && (replaying || hunt.state.value.target?.id != focusMac)) hunt.stop()
+          }
           MonitorMapTargetSelector(
-              locationTargets.filter { searchKeep == null || it.mac in searchKeep },
-              selectedLocationMac?.takeIf { mac -> locationTargets.any { it.mac == mac } },
+              locationTargets.filter { searchKeep == null || it.mac in searchKeep } +
+                  listOfNotNull(huntingTarget?.takeIf { t -> locationTargets.none { it.mac == t.id } }
+                      ?.let { MonitorLocationTarget(it.id, it.label, 0) }),
+              focusMac,
               onSelect = { mac ->
                   selectedLocationMac = mac
                   if (mac == null) focusedKind = null else followMe = false
               },
-              seenWithinMin, setSeenWithin)
+              seenWithinMin, setSeenWithin,
+              trailing = if (focusMac == null || replaying) null else ({
+                  com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on ->
+                      if (on) startHunt(focusMac) else hunt.showing = false
+                  }, Modifier.padding(end = 4.dp))
+              }))
+          if (hunt.showing && focusMac != null && !replaying) {
+              BackHandler { hunt.showing = false }
+              com.whyfi.app.hunt.HuntScreen(hunt, Modifier.weight(1f), notice = if (state.running) null else ({
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Text("The capture isn't running, so nothing is heard.", style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                      Button(startMonitor, enabled = !starting && continuingMissionId == null && selectedDevice != null) {
+                          Text(if (starting) "Starting…" else "Start")
+                      }
+                  }
+              }))
+          } else
           Box(Modifier.weight(1f).fillMaxWidth()) {
             MonitorMappingView(context, state, favorites, staleMacs +
                 (searchKeep?.let { keep -> ageBase.map { it.first.mac }.filterNot { it in keep } } ?: emptyList()) + if (replaying) emptySet() else
@@ -1100,6 +1149,9 @@ private fun relativeSeen(ageMs: Long): String = when {
 /** Wall-clock first/last seen for the Live cards (MonitorSeenClock), keyed by MAC. */
 private val LocalSeenSpans = staticCompositionLocalOf<Map<String, MonitorSeenClock.Span>> { emptyMap() }
 
+/** 🧭 on a device card: open Hunt for that device (null hides the button). */
+private val LocalHuntAction = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 private fun nearbyOrder(
     sort: NearbySort, seen: Map<String, MonitorSeenClock.Span> = emptyMap(),
 ): Comparator<Pair<SniffedDevices.Device, SniffedDevices.Guess>> =
@@ -1250,6 +1302,12 @@ private fun DeviceCard(
                 if (onLocate != null) IconButton({ onLocate(device.mac) },
                     modifier = Modifier.size(40.dp).semantics { contentDescription = "Show on Mission map" }) {
                     Text("📍", style = MaterialTheme.typography.titleMedium)
+                }
+                LocalHuntAction.current?.let { hunt ->
+                    IconButton({ hunt(device.mac) },
+                        modifier = Modifier.size(40.dp).semantics { contentDescription = "Hunt this device" }) {
+                        Text("🧭", style = MaterialTheme.typography.titleMedium)
+                    }
                 }
                 if (device.isAp && onHideAp != null) IconButton({ onHideAp(device) },
                     modifier = Modifier.size(40.dp).semantics {

@@ -107,6 +107,8 @@ fun ScanDetailScreen(
     service: ScanForegroundService? = null,
     /** 📍 on a row: show that device on the Mission tab's map. */
     onLocate: ((MissionTarget) -> Unit)? = null,
+    /** 🧭 on a Bluetooth row: hunt that device (Mission tab, Hunt view). */
+    onHunt: ((MissionTarget) -> Unit)? = null,
 ) {
     val rows = remember(kind, uiState.latestPass, uiState.previousPass) {
         ScanDiff.rowsFor(kind, uiState.latestPass, uiState.previousPass)
@@ -291,6 +293,7 @@ fun ScanDetailScreen(
                         rangeStatus = rangeStatus[row.key],
                     ).copy(
                         onLocate = if (id != null && onLocate != null) ({ onLocate(MissionTarget(kind, id)) }) else null,
+                        onHunt = if (id != null && onHunt != null && kind == RadioKind.BLE) ({ onHunt(MissionTarget(kind, id)) }) else null,
                         onHideToggle = hideKey(raw)?.let { key -> { favoritesRepository.toggleHidden(kind, key) } },
                     )
                 }.sortedByDescending { it.isFavorite }, // favorites to top; stable within each group

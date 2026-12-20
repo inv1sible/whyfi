@@ -62,6 +62,8 @@ data class DataTableRow(
     val onClick: (() -> Unit)? = null,
     /** 📍 show this row's device on the Mission map; null renders nothing. */
     val onLocate: (() -> Unit)? = null,
+    /** 🧭 hunt this row's device up close; null renders nothing. */
+    val onHunt: (() -> Unit)? = null,
     /** ⊘ hide the row (blacklist); see FavoritesRepository.hidden. */
     val isHidden: Boolean = false,
     val onHideToggle: (() -> Unit)? = null,
@@ -122,6 +124,7 @@ fun DataTable(
     // Locate and hide sit left of the star, the same order as the USB
     // adapter's device cards (📍 ⊘ ★).
     val showLocateColumn = rows.any { it.onLocate != null }
+    val showHuntColumn = rows.any { it.onHunt != null }
     val showHideColumn = rows.any { it.onHideToggle != null }
     val showRangeColumn = rows.any { it.onRange != null }
     val rangeWidth = if (showRangeColumn) RANGE_COLUMN_WIDTH else 0.dp
@@ -161,6 +164,7 @@ fun DataTable(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showLocateColumn) Box(Modifier.width(ACTION_COLUMN_WIDTH))
+            if (showHuntColumn) Box(Modifier.width(ACTION_COLUMN_WIDTH))
             if (showHideColumn) Box(Modifier.width(ACTION_COLUMN_WIDTH))
             if (showFavoriteColumn) Box(Modifier.width(favoriteWidth))
             if (showRangeColumn) Box(Modifier.width(rangeWidth))
@@ -214,6 +218,11 @@ fun DataTable(
                     if (showLocateColumn) {
                         Box(Modifier.width(ACTION_COLUMN_WIDTH), contentAlignment = Alignment.Center) {
                             row.onLocate?.let { ActionGlyph("📍", "Show on Mission map", it) }
+                        }
+                    }
+                    if (showHuntColumn) {
+                        Box(Modifier.width(ACTION_COLUMN_WIDTH), contentAlignment = Alignment.Center) {
+                            row.onHunt?.let { ActionGlyph("🧭", "Hunt this device", it) }
                         }
                     }
                     if (showHideColumn) {

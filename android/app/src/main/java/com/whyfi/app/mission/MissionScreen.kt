@@ -86,6 +86,7 @@ fun MissionScreen(
     missionController: MissionController,
     service: ScanForegroundService?,
     onBack: (() -> Unit)? = null,
+    hunt: com.whyfi.app.hunt.HuntSession? = null,
 ) {
     val uiState by missionController.uiState.collectAsState()
     val wifiFavorites by favoritesRepository.favorites(RadioKind.WIFI).collectAsState()
@@ -204,18 +205,41 @@ fun MissionScreen(
             TextButton(onClick = onBack) { Text("← Back") }
             Text("Mission", style = MaterialTheme.typography.titleMedium)
         }
+        // Hunt (Bluetooth targets only: the phone's Wi-Fi scan is throttled
+        // far too much for it; Wi-Fi hunting is the USB adapter's job).
+        val huntTarget = uiState.target?.takeIf { it.kind == RadioKind.BLE }
+        LaunchedEffect(huntTarget, hunt?.showing) {
+            if (hunt == null) return@LaunchedEffect
+            val huntingId = hunt.state.value.target?.id
+            // No Bluetooth target (yet: a 🧭 from the results is still loading
+            // it) leaves the switch alone; another device ends the old hunt.
+            if (huntTarget == null) { if (huntingId != null) hunt.stop() }
+            else if (!hunt.showing) { if (huntingId != null && huntingId != huntTarget.identifier) hunt.stop() }
+            else hunt.start(com.whyfi.app.hunt.HuntTarget(huntTarget.identifier, label(huntTarget),
+                com.whyfi.app.hunt.BleHuntSource(context.applicationContext, huntTarget.identifier)))
+        }
+        val hunting = hunt != null && hunt.showing && huntTarget != null
         // Which algorithm decides where the target is: the comparison comes
         // from the server, so it's only offered for server readings.
-        if (uiState.target != null && !uiState.fromPhone && shown.size == uiState.points.size) {
-            MissionEstimatorSelector(
+        val showEstimator = !hunting && uiState.target != null && !uiState.fromPhone && shown.size == uiState.points.size
+        if (showEstimator || (hunt != null && huntTarget != null)) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showEstimator) MissionEstimatorSelector(
                 uiState = uiState,
                 onSelect = { selected ->
                     missionController.setEstimator(selected)
                     uiState.target?.let { runTarget(it, nearRadius) }
                 },
-            )
+                modifier = Modifier.weight(1f),
+            ) else Text(huntTarget?.let { "🧭 ${label(it)}" }.orEmpty(), style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp))
+            if (hunt != null && huntTarget != null) com.whyfi.app.hunt.MapHuntToggle(hunt.showing,
+                { on -> hunt.showing = on }, Modifier.padding(end = 8.dp))
         }
 
+        if (hunting && hunt != null) {
+            androidx.activity.compose.BackHandler { hunt.showing = false }
+            com.whyfi.app.hunt.HuntScreen(hunt, Modifier.weight(1f))
+        } else
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             MissionMap(
                 points = shown,
@@ -476,14 +500,14 @@ private fun MissionMap(
  * which replaced four always-visible lines that shrank the map. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MissionEstimatorSelector(uiState: MissionUiState, onSelect: (PositionEstimator) -> Unit) {
+private fun MissionEstimatorSelector(uiState: MissionUiState, onSelect: (PositionEstimator) -> Unit, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
     val current = uiState.estimator
     val spread = estimatorSpreadM(uiState)
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
     ) {
         Row(
             Modifier.menuAnchor().fillMaxWidth().padding(vertical = 6.dp),

@@ -256,6 +256,18 @@ private fun WhyfiApp(
         else coroutineScope.launch { missionController.selectTarget(target) }
         goToTab(MISSION_TAB)
     }
+    // Hunt (close-range finder) for Bluetooth targets; lives here so the
+    // Mission tab's Map | Hunt switch keeps it while the map is shown.
+    // Leaving the Mission tab ends it.
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val phoneHunt = remember { com.whyfi.app.hunt.HuntSession(appContext) }
+    androidx.compose.runtime.DisposableEffect(phoneHunt) { onDispose { phoneHunt.stop() } }
+    LaunchedEffect(pagerState.settledPage) { if (pagerState.settledPage != MISSION_TAB) phoneHunt.stop() }
+    // 🧭 on a Bluetooth results row: that device in Mission, Hunt view.
+    val hunt: (MissionTarget) -> Unit = { target ->
+        locate(target)
+        phoneHunt.showing = true
+    }
 
     // Standalone recordings are offered for upload once a server is set up.
     ConnectUploadPrompt()
@@ -303,6 +315,7 @@ private fun WhyfiApp(
                     favoritesRepository = favoritesRepository,
                     service = service,
                     onLocate = locate,
+                    onHunt = hunt,
                 )
                 else if (showRecordings) RecordingsScreen(uiState = uiState, onBack = { showRecordings = false },
                     track = service?.locationTrack?.value.orEmpty())
@@ -316,6 +329,7 @@ private fun WhyfiApp(
                     missionController = missionController,
                     service = service,
                     onBack = null,
+                    hunt = phoneHunt,
                 )
                 3 -> SettingsScreen(
                     settingsRepository = settingsRepository,

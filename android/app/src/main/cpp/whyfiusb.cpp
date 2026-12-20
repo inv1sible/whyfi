@@ -55,6 +55,15 @@ std::mutex g_sets_mu;
 std::set<std::string> g_probe_sources, g_clients, g_bfi_links;
 std::vector<long long> g_per_channel(256);
 std::string g_trace_path;
+// Hunt: one transmitter whose every frame's signal is buffered for the Hunt
+// screen (several readings a second instead of the device table's last
+// value), and an optional channel to stay on instead of hopping. Survives
+// resetStats() so a Hunt armed before Start applies once the capture runs.
+std::atomic<unsigned long long> g_hunt_key{0};  // 0 = no hunt
+std::atomic<int> g_hunt_channel{0};             // 0 = keep hopping
+std::mutex g_hunt_mu;
+std::vector<long long> g_hunt_buf;  // flat [bootMs, rssi, chainA, chainB, channel]
+constexpr size_t HUNT_BUF_MAX = 5 * 2000;
 std::mutex g_pcap_mu;
 FILE *g_pcap = nullptr;
 long long g_pcap_bytes = 0;
@@ -231,6 +240,13 @@ int frameRssi(const rx_pkt_attrib &a) {
     return best;
 }
 
+// One path's signal in dBm, or -1000 without one (same scale as frameRssi).
+int chainRssi(const rx_pkt_attrib &a, int i) {
+    if (!a.physt || a.rssi[i] == 0) return -1000;
+    const int dbm = (a.rssi[i] & 0x7F) - 110;
+    return dbm >= -100 && dbm <= -5 ? dbm : -1000;
+}
+
 struct Ies {
     std::string ssid;
     bool hasSsid = false, wildcard = false;
@@ -405,6 +421,16 @@ void onFrame(const Packet &packet) {
 
     const uint8_t fc0 = d[0], fc1 = d[1];
     const int type = (fc0 >> 2) & 0x3, subtype = (fc0 >> 4) & 0xF;
+
+    // Hunt target sent this frame (addr2 = transmitter; among control frames
+    // only BlockAckReq, BlockAck, PS-Poll and RTS carry one).
+    const unsigned long long huntKey = g_hunt_key.load();
+    if (huntKey != 0 && rssi != -1000 && n >= 16 &&
+        (type != 1 || (subtype >= 8 && subtype <= 11)) && key(d + 10) == huntKey) {
+        std::lock_guard<std::mutex> hl(g_hunt_mu);
+        if (g_hunt_buf.size() >= HUNT_BUF_MAX) g_hunt_buf.erase(g_hunt_buf.begin(), g_hunt_buf.begin() + 5);
+        g_hunt_buf.insert(g_hunt_buf.end(), {bootMs(), rssi, chainRssi(a, 0), chainRssi(a, 1), ch});
+    }
     const long long t = nowMs() - g_start_ms;
 
     std::lock_guard<std::mutex> lock(g_sets_mu);
@@ -612,13 +638,26 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     size_t i = 0;
     while (!g_stop && !rxDone &&
            std::chrono::steady_clock::now() - start < std::chrono::milliseconds(totalMs)) {
+        // Hunt: stay on the target's channel until the hunt ends.
+        const int huntCh = g_hunt_channel.load();
+        if (huntCh > 0) {
+            if (g_stats[CURRENT_CHANNEL] != huntCh) {
+                trace("hunt: staying on channel " + std::to_string(huntCh));
+                radio->FastRetune(static_cast<uint8_t>(huntCh), true);
+                g_stats[CURRENT_CHANNEL] = huntCh;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
         const int ch = channels[i++ % channels.size()];
-        if (i > 1) {
+        if (i > 1 || g_stats[CURRENT_CHANNEL] != ch) {
             radio->FastRetune(static_cast<uint8_t>(ch), true);
             g_stats[CURRENT_CHANNEL] = ch;
         }
         if (i <= channels.size()) trace("first visit to channel " + std::to_string(ch));
-        std::this_thread::sleep_for(std::chrono::milliseconds(dwellMs));
+        // In short steps, so a hunt's channel lock applies at once.
+        for (int slept = 0; slept < dwellMs && !g_stop && g_hunt_channel.load() == 0; slept += 50)
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::min(50, dwellMs - slept)));
     }
 
     // Say why the session ended: only a stop request or the time limit is a
@@ -751,4 +790,41 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_devices(JNIEnv *env, jobject) {
     env->DeleteLocalRef(charset);
     env->DeleteLocalRef(strClass);
     return result;
+}
+
+// Hunt target as "aa:bb:cc:dd:ee:ff" (empty ends the hunt) and the channel
+// to stay on (0 = keep hopping). Clears the reading buffer.
+extern "C" JNIEXPORT void JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_setHunt(JNIEnv *env, jobject, jstring macStr, jint channel) {
+    const std::string m = jstr(env, macStr);
+    uint8_t b[6] = {0};
+    unsigned v[6];
+    unsigned long long k = 0;
+    if (m.size() >= 17 && std::sscanf(m.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
+        for (int i = 0; i < 6; i++) b[i] = static_cast<uint8_t>(v[i]);
+        k = key(b);
+    }
+    {
+        std::lock_guard<std::mutex> hl(g_hunt_mu);
+        g_hunt_buf.clear();
+    }
+    g_hunt_key = k;
+    g_hunt_channel = k != 0 && channel > 0 && channel < 256 ? channel : 0;
+    if (g_running) trace(k != 0 ? "hunt: target " + m + (channel > 0 ? " on channel " + std::to_string(channel) : " (hopping)")
+                                : "hunt ended: hopping again");
+}
+
+// Readings since the last call, flat [bootMs, rssi, chainA, chainB, channel, ...]
+// (-1000 = that path had no signal).
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_huntReadings(JNIEnv *env, jobject) {
+    std::vector<jlong> flat;
+    {
+        std::lock_guard<std::mutex> hl(g_hunt_mu);
+        flat.assign(g_hunt_buf.begin(), g_hunt_buf.end());
+        g_hunt_buf.clear();
+    }
+    jlongArray arr = env->NewLongArray(static_cast<jsize>(flat.size()));
+    env->SetLongArrayRegion(arr, 0, static_cast<jsize>(flat.size()), flat.data());
+    return arr;
 }

@@ -349,6 +349,7 @@ internal fun MonitorMapTargetSelector(
     seenWithinMin: Int,
     onSeenWithin: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val current = targets.firstOrNull { it.mac == selectedMac }
@@ -397,6 +398,7 @@ internal fun MonitorMapTargetSelector(
                 )
             }
         }
+        trailing?.invoke()
         com.whyfi.app.mission.SeenFilterChip(seenWithinMin, null, onSeenWithin)
     }
 }

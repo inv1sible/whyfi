@@ -25,6 +25,14 @@ object UsbMonitorNative {
     /** Per-device TSV, parsed by [SniffedDevices.parse]. */
     external fun devices(): String
 
+    /** Hunt: buffer every frame [mac] sends and stay on [channel] (0 = keep
+     * hopping). An empty [mac] ends the hunt. Works before and during a run. */
+    external fun setHunt(mac: String, channel: Int)
+
+    /** Hunt readings since the last call: flat [bootMs, rssi, chainA, chainB,
+     * channel, ...]; -1000 = that antenna path had no signal. */
+    external fun huntReadings(): LongArray
+
     /** Mirrors the Stat enum in whyfiusb.cpp — keep in sync. */
     enum class Stat {
         TOTAL, MGMT, CTRL, DATA, BEACON, PROBE_REQ, PROBE_RESP,
