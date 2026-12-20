@@ -27,7 +27,7 @@
 #include <time.h>
 #include <vector>
 
-#include "IRtlDevice.h"
+#include "IRadio.h"
 #include "RxPacket.h"
 #include "SelectedChannel.h"
 #include "UsbOpen.h"
@@ -667,12 +667,12 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     g_stats[STAGE] = 3;
     trace("creating devourer radio");
     WiFiDriver driver(logger);
-    std::unique_ptr<IRtlDevice> radio = driver.CreateRtlDevice(handle, ctx, lock);
+    std::unique_ptr<IRadio> radio = driver.CreateRadio(handle, ctx, lock);
     if (!radio) {
         libusb_release_interface(handle, 0);
         libusb_close(handle);
         libusb_exit(ctx);
-        return "devourer has no driver for this chip (Jaguar1 = 8812AU/8811AU/8821AU only in this build)";
+        return "devourer has no driver for this chip (this build: Jaguar1 = 8812AU/8811AU/8821AU/8814AU)";
     }
 
     g_stats[STAGE] = 4;
