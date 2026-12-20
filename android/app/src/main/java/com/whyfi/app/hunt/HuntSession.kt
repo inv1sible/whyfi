@@ -146,6 +146,15 @@ class HuntSession(private val context: Context) {
         if (on && source != null) sound.start(scope) else sound.stop()
     }
 
+    /** Start over at a new spot: peak, history and direction ring. */
+    fun reset() {
+        raw.clear()
+        binAt.fill(0)
+        val empty = FloatArray(HuntMath.BINS) { Float.NaN }
+        _state.value = _state.value.copy(peak = _state.value.smoothed, history = emptyList(), trendDb = null,
+            bins = empty, direction = HuntMath.direction(empty))
+    }
+
     fun resetPeak() { _state.value = _state.value.copy(peak = _state.value.smoothed) }
 
     /** Forget the direction ring, e.g. after walking to a new spot. */

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -55,65 +57,75 @@ fun MapHuntToggle(hunting: Boolean, onChange: (Boolean) -> Unit, modifier: Modif
     }
 }
 
-/** The close-range finder: signal meter with peak, warmer/colder, a minute
- * of history, a compass ring of signal per heading with the suggested
- * direction, and the Geiger sound. [notice] shows above everything, e.g.
- * "capture not running" with a Start button. */
+/** Hunt's buttons in the line above the view, where the map has its ⏱
+ * filter: ↺ starts over (peak, history, direction ring), 🔊/🔇 the sound. */
 @Composable
-fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier, notice: (@Composable () -> Unit)? = null) {
+fun HuntBarActions(session: HuntSession) {
+    val s by session.state.collectAsState()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.IconButton({ session.reset() }, Modifier.size(40.dp)) {
+            Text("↺", style = MaterialTheme.typography.titleLarge)
+        }
+        androidx.compose.material3.IconButton({ session.setSound(!s.soundOn) }, Modifier.size(40.dp)) {
+            Text(if (s.soundOn) "🔊" else "🔇", style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+/** The close-range finder, sized to fit without scrolling: one status
+ * line, the number with trend and peak, the meter bar, a minute of
+ * history, and the compass ring filling the rest. Buttons live in the line
+ * above (HuntBarActions). */
+@Composable
+fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
     val s by session.state.collectAsState()
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        notice?.invoke()
-        val target = s.target
         Text(
-            listOfNotNull(
-                target?.source?.name,
-                s.channel?.let { "channel $it" },
+            s.error ?: listOfNotNull(
+                s.channel?.let { "ch $it" },
                 when {
-                    s.paused -> "Paused · press Start below to hunt"
-                    s.lost -> if (s.readings == 0) "waiting for the first reading" else "not heard for a few seconds"
-                    else -> "%.0f readings/s".format(s.perSecond)
+                    s.paused -> "Paused · Start below"
+                    s.lost -> if (s.readings == 0) "waiting…" else "not heard"
+                    else -> "%.0f/s".format(s.perSecond)
                 },
+                if (s.chainA != null && s.chainB != null) "A ${s.chainA} · B ${s.chainB}" else null,
             ).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (s.paused) MaterialTheme.colorScheme.primary
-                else if (s.lost) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall, maxLines = 1,
+            color = when {
+                s.error != null -> MaterialTheme.colorScheme.error
+                s.paused -> MaterialTheme.colorScheme.primary
+                s.lost -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
-        s.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-
-        SignalMeter(s.smoothed, s.peak, s.lost || s.paused)
-        Text(HuntMath.trendLabel(if (s.lost || s.paused) null else s.trendDb), style = MaterialTheme.typography.titleMedium,
-            color = when (val trend = s.trendDb) {
-                null -> MaterialTheme.colorScheme.onSurfaceVariant
-                else -> when {
-                    s.lost -> MaterialTheme.colorScheme.onSurfaceVariant
-                    trend >= 2f -> Color(0xFFE65100)
-                    trend <= -2f -> Color(0xFF1565C0)
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-            })
-        Sparkline(s.history, Modifier.fillMaxWidth().height(56.dp))
-
-        DirectionRing(s, Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f))
-        Text(s.direction.hint, style = MaterialTheme.typography.bodyMedium)
-        if (s.headingDeg == null) Text("No compass on this phone: the direction ring stays empty.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton({ session.setSound(!s.soundOn) }) { Text(if (s.soundOn) "🔊 Sound on" else "🔇 Sound off") }
-            OutlinedButton({ session.resetPeak() }) { Text("Reset peak") }
-            OutlinedButton({ session.resetDirection() }) { Text("New spot") }
+        val dim = s.lost || s.paused
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(s.smoothed?.let { "%.0f".format(it) } ?: "—", fontSize = 52.sp, fontWeight = FontWeight.Bold,
+                color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            Column {
+                Text(HuntMath.trendLabel(if (dim) null else s.trendDb).replace("Listening…", "—"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = when (val trend = s.trendDb) {
+                        null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> when {
+                            dim -> MaterialTheme.colorScheme.onSurfaceVariant
+                            trend >= 2f -> Color(0xFFE65100)
+                            trend <= -2f -> Color(0xFF1565C0)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    })
+                Text("dBm" + (s.peak?.let { " · peak %.0f".format(it) } ?: ""), style = MaterialTheme.typography.bodySmall)
+            }
         }
-        androidx.compose.material3.TextButton({ session.stop() }) { Text("End hunt") }
-        if (s.chainA != null && s.chainB != null) Text(
-            "Antenna paths: A ${s.chainA} dBm · B ${s.chainB} dBm",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("For your own devices and premises, and for finding unknown trackers, cameras or rogue access points.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SignalMeter(s.smoothed, s.peak, dim)
+        Sparkline(s.history, Modifier.fillMaxWidth().height(36.dp))
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            DirectionRing(s, Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
+        }
     }
 }
 
@@ -121,23 +133,18 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier, notice: (@Co
 private fun SignalMeter(dbm: Float?, peak: Float?, lost: Boolean) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     val onSurface = MaterialTheme.colorScheme.onSurface
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(dbm?.let { "%.0f".format(it) } ?: "—", fontSize = 64.sp, fontWeight = FontWeight.Bold,
-            color = if (lost) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-        Text("dBm" + (peak?.let { " · peak %.0f".format(it) } ?: ""), style = MaterialTheme.typography.bodySmall)
-        Canvas(Modifier.fillMaxWidth().height(22.dp).padding(top = 6.dp)) {
-            val r = size.height / 2
-            drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
-            dbm?.let {
-                val w = size.width * HuntMath.level(it)
-                drawRoundRect(Color(SignalColor.signalStrengthColorArgb(it.toDouble())).copy(alpha = if (lost) 0.35f else 1f),
-                    size = Size(w.coerceAtLeast(size.height), size.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
-            }
-            peak?.let {
-                val x = size.width * HuntMath.level(it)
-                drawLine(onSurface, Offset(x, -4f), Offset(x, size.height + 4f), strokeWidth = 3f)
-            }
+    Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+        val r = size.height / 2
+        drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+        dbm?.let {
+            val w = size.width * HuntMath.level(it)
+            drawRoundRect(Color(SignalColor.signalStrengthColorArgb(it.toDouble())).copy(alpha = if (lost) 0.35f else 1f),
+                size = Size(w.coerceAtLeast(size.height), size.height),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+        }
+        peak?.let {
+            val x = size.width * HuntMath.level(it)
+            drawLine(onSurface, Offset(x, -4f), Offset(x, size.height + 4f), strokeWidth = 3f)
         }
     }
 }
@@ -215,7 +222,8 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
             drawCircle(text, 8f, c)
         }
         Text(
-            s.direction.bearingDeg?.let { "%.0f°".format(it) } ?: "${s.direction.coverageDeg}° of 360°",
+            s.direction.bearingDeg?.let { "%.0f°".format(it) }
+                ?: if (s.direction.coverageDeg < 180) "turn around · ${s.direction.coverageDeg}°" else "no clear direction",
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.align(Alignment.BottomCenter),
         )

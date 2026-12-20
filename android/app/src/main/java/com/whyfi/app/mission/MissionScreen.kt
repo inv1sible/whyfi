@@ -237,17 +237,19 @@ fun MissionScreen(
         fun key(target: MissionTarget) = "${target.kind.name}:${target.identifier}"
         MapTargetBar(
             options = chips.map { target ->
-                MapTargetOption(key(target), "${target.kind.icon} ${label(target)}",
+                MapTargetOption(key(target), label(target),
                     listOfNotNull(target.identifier.takeIf { it != label(target) },
                         if (target in targets) "favorite" else "from the results").joinToString(" · "),
-                    favorite = target in targets)
+                    favorite = target in targets, icon = KindIcons.of(target.kind))
             },
             selectedId = uiState.target?.let(::key),
             selectedDetail = uiState.target?.let { "${shown.size} readings" },
             onSelect = { id -> chips.firstOrNull { key(it) == id }?.let(::selectOrRetarget) },
             seenWithinMin = seenWithinMin,
             seenCounts = uiState.target?.let { "${shown.size}/${uiState.points.size}" },
-            onSeenWithin = { minutes -> seenWithinMin = minutes; settings.missionSeenWithinMin = minutes },
+            // Hunt is live by nature: no time range there, its buttons instead.
+            onSeenWithin = if (hunting) null else ({ minutes -> seenWithinMin = minutes; settings.missionSeenWithinMin = minutes }),
+            trailing = if (hunting && hunt != null) ({ com.whyfi.app.hunt.HuntBarActions(hunt) }) else null,
             emptyHint = "No favorites yet. Star a Wi‑Fi network, BLE device or cell tower in its results (Scan → Wi‑Fi/BLE/Cellular) to track it here.",
             onToggleFavorite = { id ->
                 chips.firstOrNull { key(it) == id }?.let { target ->
@@ -256,9 +258,18 @@ fun MissionScreen(
                     if (favorite && uiState.target == target) missionController.clearSelection()
                 }
             },
-            huntSwitch = if (hunt != null && huntTarget != null) ({
-                com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on -> hunt.showing = on })
-            }) else null,
+            huntSwitch = when {
+                hunt != null && huntTarget != null -> ({
+                    com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on -> hunt.showing = on })
+                })
+                // The phone's Wi-Fi scan is throttled to a few a minute: too
+                // slow to hunt with. The USB adapter does it.
+                uiState.target?.kind == RadioKind.WIFI -> ({
+                    Text("Hunt: USB\nadapter only", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                })
+                else -> null
+            },
         )
         // Phone only: which algorithm places the target (server readings).
         if (showEstimator) MissionEstimatorSelector(
@@ -318,8 +329,9 @@ fun MissionScreen(
                 MapLayerChip("Cones", showCones) { showCones = !showCones }
                 MapLayerChip("Close", showClose) { showClose = !showClose }
                 MapLayerChip("Readings", showReadings) { showReadings = !showReadings }
-                MapLayerChip("24 h", last24h) { last24h = !last24h }
-                MapLayerChip("Latest", latest) { latest = !latest }
+                // One or the other: the latest session, or the last 24 h.
+                MapLayerChip("24 h", last24h) { last24h = !last24h; if (last24h) latest = false }
+                MapLayerChip("Latest", latest) { latest = !latest; if (latest) last24h = false }
             }
         }
 
@@ -344,7 +356,6 @@ fun MissionScreen(
                                     when {
                                         uiState.target == null -> ""
                                         seenWithinMin > 0 -> " (last $seenWithinMin min)"
-                                        latest && last24h -> " (latest session, last 24 h)"
                                         latest -> " (latest session)"
                                         last24h -> " (last 24 h)"
                                         else -> ""

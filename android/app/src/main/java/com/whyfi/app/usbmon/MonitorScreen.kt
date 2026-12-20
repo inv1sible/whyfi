@@ -740,7 +740,8 @@ private fun MonitorWorkspace(
                   com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on ->
                       if (on) startHunt(focusMac) else hunt.showing = false
                   }, Modifier.padding(end = 4.dp))
-              }))
+              }),
+              huntActions = if (hunt.showing && focusMac != null && !replaying) ({ com.whyfi.app.hunt.HuntBarActions(hunt) }) else null)
           if (hunt.showing && focusMac != null && !replaying) {
               BackHandler { hunt.showing = false }
               com.whyfi.app.hunt.HuntScreen(hunt, Modifier.weight(1f))

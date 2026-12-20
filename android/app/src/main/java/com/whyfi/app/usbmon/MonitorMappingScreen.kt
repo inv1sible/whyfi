@@ -347,20 +347,24 @@ internal fun MonitorMapTargetSelector(
     onSeenWithin: (Int) -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    /** Hunt view: its buttons replace the ⏱ filter. */
+    huntActions: (@Composable () -> Unit)? = null,
 ) {
     val current = targets.firstOrNull { it.mac == selectedMac }
     com.whyfi.app.mission.MapTargetBar(
         options = targets.map { t ->
             com.whyfi.app.mission.MapTargetOption(t.mac, t.label,
-                "${t.mac} · ${if (t.readings == 0) "no readings yet" else "${t.readings} readings"}")
+                "${t.mac} · ${if (t.readings == 0) "no readings yet" else "${t.readings} readings"}",
+                icon = com.whyfi.app.mission.KindIcons.WIFI)
         },
         selectedId = current?.mac,
         selectedDetail = current?.let { "${it.readings} readings" },
         onSelect = onSelect,
-        seenWithinMin = seenWithinMin, seenCounts = null, onSeenWithin = onSeenWithin,
+        seenWithinMin = seenWithinMin, seenCounts = null, onSeenWithin = onSeenWithin.takeIf { huntActions == null },
         modifier = modifier,
         allLabel = "All devices", allDetail = "${targets.size} pinned",
         emptyHint = "Star an AP or station (☆) to focus it here.",
         huntSwitch = trailing,
+        trailing = huntActions,
     )
 }
