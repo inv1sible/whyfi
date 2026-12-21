@@ -67,6 +67,10 @@ data class HuntState(
     /** Heading from gyro and accelerometer only (no compass): up is still
      * the way the operator faces, but 0° is wherever the hunt began. */
     val headingRelative: Boolean = false,
+    /** Steps of the walk going on now (0 = standing). */
+    val walkSteps: Int = 0,
+    /** The last walk check's result (HuntMath.walkVerdict), shown a while. */
+    val walkNote: String? = null,
 )
 
 /** One hunt: listens to its source, smooths the signal, follows the compass
@@ -93,6 +97,35 @@ class HuntSession(private val context: Context) {
     /** Aim: directional minus omni of single frames both antennas heard. */
     private val pairRaw = ArrayDeque<Pair<Long, Float>>()
     private var lastAimLog = 0L
+    // Walk check: steps from linear acceleration; a walk ends 1.5 s after
+    // its last step, is judged, and starts a fresh ring (a new spot).
+    private val steps = StepDetector()
+    private var walkSteps = 0
+    private var lastStepAt = 0L
+    private var walkStartDbm: Float? = null
+    private var walkStartArrow: Float? = null
+    private val walkHeadings = mutableListOf<Float>()
+    private var walkNoteAt = 0L
+    private val stepListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val (x, y, z) = Triple(event.values[0], event.values[1], event.values[2])
+            val now = huntNowMs()
+            if (!steps.feed(now, kotlin.math.sqrt(x * x + y * y + z * z))) return
+            val s = _state.value
+            if (now - lastStepAt > 2_000) {
+                walkSteps = 0
+                walkStartDbm = s.smoothed
+                walkStartArrow = s.direction.bearingDeg
+                walkHeadings.clear()
+            }
+            walkSteps++
+            lastStepAt = now
+            s.headingDeg?.let(walkHeadings::add)
+            _state.value = s.copy(walkSteps = walkSteps)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
     private val prefs = context.getSharedPreferences("hunt", Context.MODE_PRIVATE)
     private val binAt = LongArray(HuntMath.BINS)
     /** Each sector's running mean (HuntMath.binMean) and reading count;
@@ -188,6 +221,9 @@ class HuntSession(private val context: Context) {
         heading?.let { sensors.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI) }
         if (game != null || _state.value.headingRelative) resetDirection()  // a new zero
         _state.value = _state.value.copy(headingRelative = game != null)
+        sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let {
+            sensors.registerListener(stepListener, it, SensorManager.SENSOR_DELAY_GAME)
+        }
         ticker = scope.launch { while (isActive) { refresh(); delay(250) } }
         if (_state.value.soundOn) sound.start(scope)
     }
@@ -200,6 +236,8 @@ class HuntSession(private val context: Context) {
         ticker = null
         sound.stop()
         runCatching { sensors.unregisterListener(headingListener) }
+        runCatching { sensors.unregisterListener(stepListener) }
+        walkSteps = 0
         _state.value = _state.value.copy(paused = true)
     }
 
@@ -235,6 +273,26 @@ class HuntSession(private val context: Context) {
         clearBins()
         val empty = FloatArray(HuntMath.BINS) { Float.NaN }
         _state.value = _state.value.copy(bins = empty, direction = HuntMath.direction(empty))
+    }
+
+    /** A walk that ended (no step for 1.5 s): long enough, it is judged
+     * against the signal before it and the ring starts over, since the
+     * old one was taken at another spot. */
+    private fun endWalk(now: Long) {
+        val s = _state.value
+        if (s.walkNote != null && now - walkNoteAt > 30_000) _state.value = s.copy(walkNote = null)
+        if (walkSteps == 0 || now - lastStepAt < 1_500) return
+        val start = walkStartDbm
+        val end = _state.value.smoothed
+        if (walkSteps >= HuntMath.WALK_MIN_STEPS && start != null && end != null) {
+            val note = HuntMath.walkVerdict(walkSteps, end - start, HuntMath.meanDeg(walkHeadings), walkStartArrow)
+            DiagnosticTrace.log(context, "hunt walk: $note (%.0f → %.0f dBm)".format(start, end))
+            resetDirection()
+            walkNoteAt = now
+            _state.value = _state.value.copy(walkNote = note)
+        }
+        walkSteps = 0
+        _state.value = _state.value.copy(walkSteps = 0)
     }
 
     private fun clearBins() {
@@ -298,10 +356,12 @@ class HuntSession(private val context: Context) {
     }
 
     private fun refresh() {
-        val s = _state.value
         val now = huntNowMs()
+        endWalk(now)
+        val s = _state.value
         val bins = s.bins.copyOf()
-        for (i in bins.indices) if (binCount[i] > 0 && now - binAt[i] > HuntMath.BIN_MAX_AGE_MS) {
+        val maxAge = if (s.aim != AimAntenna.OFF) HuntMath.AIM_BIN_MAX_AGE_MS else HuntMath.BIN_MAX_AGE_MS
+        for (i in bins.indices) if (binCount[i] > 0 && now - binAt[i] > maxAge) {
             bins[i] = Float.NaN; binMean[i] = Float.NaN; binCount[i] = 0
         }
         val aimStale = dirRaw.lastOrNull()?.let { now - it.first > HuntMath.LOST_AFTER_MS } ?: true

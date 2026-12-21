@@ -24,6 +24,9 @@ data class HuntDirection(
     /** How much of the circle has readings, in degrees. */
     val coverageDeg: Int,
     val hint: String,
+    /** Aim: a second, weaker lobe at least 60° away, often the real device
+     * when the first is a reflection off a wall; null = none. */
+    val secondDeg: Float? = null,
 )
 
 /** Which USB antenna port has the directional antenna (the other one has
@@ -41,6 +44,13 @@ object HuntMath {
     /** Heading readings older than this drop out of the direction ring:
      * the operator moved on, the old picture no longer applies. */
     const val BIN_MAX_AGE_MS = 45_000L
+
+    /** Aiming, sectors age out sooner: pointing at a wall's reflection
+     * for a while must not hold the arrow there (user, 2026-12-21). */
+    const val AIM_BIN_MAX_AGE_MS = 20_000L
+
+    /** A walk check needs at least this many steps. */
+    const val WALK_MIN_STEPS = 5
 
     /** Median of the last few raw values, then an exponential average: the
      * median removes single-frame spikes, the average steadies the number.
@@ -165,8 +175,36 @@ object HuntMath {
             x += w * kotlin.math.cos(a); y += w * kotlin.math.sin(a)
         }
         val bearing = normalize(Math.toDegrees(kotlin.math.atan2(y, x)).toFloat())
+        // Strongest sector outside the main lobe, if it also stands out.
+        val second = smoothed.filter { (i, _) ->
+            kotlin.math.abs(((i - peakBin + BINS + BINS / 2) % BINS) - BINS / 2) > reach
+        }.maxByOrNull { it.value }?.takeIf { it.value - median >= AIM_MIN_LIFT_DB }?.key
         return HuntDirection(bearing, null, centre(peakBin), coverage,
-            "Antenna gains most toward the arrow (+%.0f dB).".format(lift))
+            "Antenna gains most toward the arrow (+%.0f dB).".format(lift), second?.let(::centre))
+    }
+
+    /** Circular mean of headings in degrees, null for none. */
+    fun meanDeg(degs: List<Float>): Float? {
+        if (degs.isEmpty()) return null
+        val x = degs.sumOf { kotlin.math.cos(Math.toRadians(it.toDouble())) }
+        val y = degs.sumOf { kotlin.math.sin(Math.toRadians(it.toDouble())) }
+        return normalize(Math.toDegrees(kotlin.math.atan2(y, x)).toFloat())
+    }
+
+    /** What a short walk says (walk check): the signal change over the
+     * walk, and whether it went the arrow's way. Walking toward the device
+     * raises the signal; toward a reflection on a wall it often falls. */
+    fun walkVerdict(steps: Int, deltaDb: Float, walkDeg: Float?, arrowDeg: Float?): String {
+        val towardArrow = walkDeg != null && arrowDeg != null && kotlin.math.abs(turn(arrowDeg, walkDeg)) <= 45f
+        val change = "%+.0f dB".format(deltaDb)
+        return when {
+            towardArrow && deltaDb >= 3f -> "$steps steps toward the arrow: $change, on track"
+            towardArrow && deltaDb <= -3f -> "$steps steps toward the arrow: $change, probably a reflection; try the other arrow"
+            towardArrow -> "$steps steps toward the arrow: $change, no change; walk further"
+            deltaDb >= 3f -> "$steps steps: $change, warmer this way"
+            deltaDb <= -3f -> "$steps steps: $change, colder this way"
+            else -> "$steps steps: $change, no change"
+        }
     }
 
     /** Aim values need a ring median this much below the peak to point. */
@@ -209,3 +247,23 @@ object HuntMath {
     /** 0 (−100 dBm) … 1 (−35 dBm and stronger): drives meter and sound. */
     fun level(dbm: Float): Float = ((dbm + 100f) / 65f).coerceIn(0f, 1f)
 }
+
+/** Steps from the phone's own acceleration (TYPE_LINEAR_ACCELERATION, no
+ * activity-recognition permission needed): a step is a rise above
+ * [threshold] m/s², at most one per [refractoryMs]. Unit-tested. */
+class StepDetector(private val threshold: Float = 1.6f, private val refractoryMs: Long = 320L) {
+    private var above = false
+    private var lastStep = -1_000_000L
+
+    /** Feeds one sample; true when it completes a step. */
+    fun feed(atMs: Long, magnitude: Float): Boolean {
+        if (!above && magnitude > threshold && atMs - lastStep >= refractoryMs) {
+            above = true
+            lastStep = atMs
+            return true
+        }
+        if (magnitude < threshold * 0.5f) above = false
+        return false
+    }
+}
+

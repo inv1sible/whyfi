@@ -108,6 +108,13 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
+        // Walk check: steps while walking, then what the walk showed.
+        (if (s.walkSteps > 0 && !s.paused) "🚶 walking · ${s.walkSteps} steps" else s.walkNote)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                color = if (it.contains("reflection") || it.contains("colder")) Color(0xFF1565C0)
+                        else if (it.contains("on track") || it.contains("warmer")) Color(0xFFE65100)
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         val dim = s.lost || s.paused
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(s.smoothed?.let { "%.0f".format(it) } ?: "—", fontSize = 52.sp, fontWeight = FontWeight.Bold,
@@ -160,10 +167,12 @@ private fun TargetCard(target: HuntTarget) {
                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
                 }
                 val facts = if (open) target.details else target.details.take(2)
-                if (facts.isNotEmpty()) Text(facts.joinToString(if (open) "\n" else " · "),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (open) Int.MAX_VALUE else 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (facts.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(facts.joinToString(if (open) "\n" else " · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (open) Int.MAX_VALUE else 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
             }
             com.whyfi.app.ui.SendScanLogButton("📤 Log")
         }
@@ -271,6 +280,18 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
                     val p = Offset(c.x + (radius - band / 2) * cos(a).toFloat(), c.y + (radius - band / 2) * sin(a).toFloat())
                     drawCircle(Color.Black, band * 0.42f, p, style = Stroke(4f))
                 }
+                // The second lobe: thinner, half transparent (maybe the real one).
+                s.direction.secondDeg?.let { deg ->
+                    val a = Math.toRadians((deg - 90f).toDouble())
+                    val tip = Offset(c.x + (radius - band - 12f) * cos(a).toFloat(), c.y + (radius - band - 12f) * sin(a).toFloat())
+                    val second = arrow.copy(alpha = 0.45f)
+                    drawLine(second, c, tip, strokeWidth = 7f, cap = StrokeCap.Round)
+                    for (sgn in listOf(-1, 1)) {
+                        val b = a + sgn * Math.toRadians(150.0)
+                        drawLine(second, tip, Offset(tip.x + 30f * cos(b).toFloat(), tip.y + 30f * sin(b).toFloat()),
+                            strokeWidth = 7f, cap = StrokeCap.Round)
+                    }
+                }
                 s.direction.bearingDeg?.let { deg ->
                     val a = Math.toRadians((deg - 90f).toDouble())
                     val tip = Offset(c.x + (radius - band - 12f) * cos(a).toFloat(), c.y + (radius - band - 12f) * sin(a).toFloat())
@@ -291,7 +312,8 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
         Text(
             when {
                 bearing != null && s.headingDeg != null -> HuntMath.turnLabel(HuntMath.turn(bearing, s.headingDeg)) +
-                    (if (close) " · very close" else "")
+                    (if (close) " · very close" else "") +
+                    (s.direction.secondDeg?.let { "\nthin arrow: " + HuntMath.turnLabel(HuntMath.turn(it, s.headingDeg)) } ?: "")
                 close -> "very close: walk and follow the number"
                 s.direction.coverageDeg < (if (s.aim != AimAntenna.OFF) 90 else 180) -> "turn slowly · ${s.direction.coverageDeg}° so far"
                 else -> "no clear direction: move a few metres"

@@ -120,5 +120,33 @@ class HuntMathTest {
         assertEquals(100f, d.bearingDeg!!, 8f)
         assertEquals(0f, HuntMath.aimCentre(bins), 0.01f)
     }
+
+    @Test
+    fun aimFindsASecondLobeAwayFromTheFirst() {
+        val bins = FloatArray(HuntMath.BINS) { 0f }
+        for (i in 8..10) bins[i] = 9f      // reflection off a wall, ~95°
+        for (i in 26..28) bins[i] = 6f     // the device, ~275°
+        val d = HuntMath.aimDirection(bins)
+        assertEquals(95f, d.bearingDeg!!, 6f)
+        assertEquals(275f, d.secondDeg!!, 11f)
+        for (i in 26..28) bins[i] = 0f
+        assertNull(HuntMath.aimDirection(bins).secondDeg)
+    }
+
+    @Test
+    fun walkVerdictCallsOutAReflection() {
+        assertEquals("8 steps toward the arrow: +5 dB, on track", HuntMath.walkVerdict(8, 5f, 100f, 90f))
+        assert(HuntMath.walkVerdict(8, -4f, 80f, 90f).contains("reflection"))
+        assertEquals("8 steps: +4 dB, warmer this way", HuntMath.walkVerdict(8, 4f, 270f, 90f))
+        assertEquals(355f, HuntMath.meanDeg(listOf(340f, 10f))!!, 0.5f)
+    }
+
+    @Test
+    fun stepDetectorCountsRisesOnce() {
+        val d = StepDetector()
+        val samples = listOf(0L to 0.2f, 20L to 2.5f, 40L to 3f, 60L to 0.3f, 100L to 2.6f, // second rise too soon
+            400L to 0.2f, 420L to 2.8f, 460L to 0.1f)
+        assertEquals(2, samples.count { (t, m) -> d.feed(t, m) })
+    }
 }
 
