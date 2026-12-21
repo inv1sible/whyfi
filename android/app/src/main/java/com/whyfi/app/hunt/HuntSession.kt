@@ -23,7 +23,14 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /** What is being hunted and how it is heard. */
-data class HuntTarget(val id: String, val label: String, val source: HuntSource)
+data class HuntTarget(
+    val id: String,
+    val label: String,
+    val source: HuntSource,
+    /** Shown above the Hunt view to verify the target: full MAC, vendor,
+     * model, security, … one fact per entry. */
+    val details: List<String> = emptyList(),
+)
 
 data class HuntState(
     val target: HuntTarget? = null,
@@ -55,6 +62,11 @@ data class HuntState(
     val aimDb: Float? = null,
     /** The meter shows the omni antenna alone (aim with both antennas heard). */
     val meterOmni: Boolean = false,
+    /** The aim value that means "level" (HuntMath.aimCentre). */
+    val aimCentre: Float = 0f,
+    /** Heading from gyro and accelerometer only (no compass): up is still
+     * the way the operator faces, but 0° is wherever the hunt began. */
+    val headingRelative: Boolean = false,
 )
 
 /** One hunt: listens to its source, smooths the signal, follows the compass
@@ -78,12 +90,19 @@ class HuntSession(private val context: Context) {
     /** Aim: (time, dBm) per antenna, the last few seconds. */
     private val dirRaw = ArrayDeque<Pair<Long, Int>>()
     private val omniRaw = ArrayDeque<Pair<Long, Int>>()
+    /** Aim: directional minus omni of single frames both antennas heard. */
+    private val pairRaw = ArrayDeque<Pair<Long, Float>>()
+    private var lastAimLog = 0L
     private val prefs = context.getSharedPreferences("hunt", Context.MODE_PRIVATE)
     private val binAt = LongArray(HuntMath.BINS)
+    /** Each sector's running mean (HuntMath.binMean) and reading count;
+     * the ring shows a sector once it has MIN_BIN_READINGS. */
+    private val binMean = FloatArray(HuntMath.BINS) { Float.NaN }
+    private val binCount = IntArray(HuntMath.BINS)
     // Aiming, the sound follows the aim (pointing at it = fast); otherwise the signal.
     private val sound = GeigerSound {
         _state.value.takeIf { !it.lost }?.let { s ->
-            s.aimDb?.takeIf { s.aim != AimAntenna.OFF }?.let(HuntMath::aimLevel) ?: s.smoothed?.let(HuntMath::level)
+            s.aimDb?.takeIf { s.aim != AimAntenna.OFF }?.let { HuntMath.aimLevel(it - s.aimCentre) } ?: s.smoothed?.let(HuntMath::level)
         }
     }
     private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -124,6 +143,7 @@ class HuntSession(private val context: Context) {
     private fun clearAim() {
         dirRaw.clear()
         omniRaw.clear()
+        pairRaw.clear()
         _state.value = _state.value.copy(aimDb = null, meterOmni = false)
     }
 
@@ -159,9 +179,15 @@ class HuntSession(private val context: Context) {
             override fun log(message: String) { DiagnosticTrace.log(context, message) }
         })
         target.source.setAim(_state.value.aim != AimAntenna.OFF)
-        sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
-            sensors.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI)
-        }
+        // Gyro + accelerometer first: the compass is thrown off by the
+        // adapter, its antennas and the cable held right next to the phone
+        // (field test 2026-12-21), and the ring only needs angles relative
+        // to each other. The compass is the fallback.
+        val game = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        val heading = game ?: sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        heading?.let { sensors.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI) }
+        if (game != null || _state.value.headingRelative) resetDirection()  // a new zero
+        _state.value = _state.value.copy(headingRelative = game != null)
         ticker = scope.launch { while (isActive) { refresh(); delay(250) } }
         if (_state.value.soundOn) sound.start(scope)
     }
@@ -181,9 +207,8 @@ class HuntSession(private val context: Context) {
     fun stop() {
         pause()
         raw.clear()
-        dirRaw.clear()
-        omniRaw.clear()
-        binAt.fill(0)
+        clearAim()
+        clearBins()
         _state.value = HuntState(soundOn = _state.value.soundOn, aim = _state.value.aim)
         showing = false
     }
@@ -197,7 +222,7 @@ class HuntSession(private val context: Context) {
     fun reset() {
         raw.clear()
         clearAim()
-        binAt.fill(0)
+        clearBins()
         val empty = FloatArray(HuntMath.BINS) { Float.NaN }
         _state.value = _state.value.copy(peak = _state.value.smoothed, history = emptyList(), trendDb = null,
             bins = empty, direction = HuntMath.direction(empty))
@@ -207,9 +232,15 @@ class HuntSession(private val context: Context) {
 
     /** Forget the direction ring, e.g. after walking to a new spot. */
     fun resetDirection() {
-        binAt.fill(0)
+        clearBins()
         val empty = FloatArray(HuntMath.BINS) { Float.NaN }
         _state.value = _state.value.copy(bins = empty, direction = HuntMath.direction(empty))
+    }
+
+    private fun clearBins() {
+        binAt.fill(0)
+        binMean.fill(Float.NaN)
+        binCount.fill(0)
     }
 
     private fun onReading(reading: HuntReading) = scope.launch {
@@ -223,9 +254,16 @@ class HuntSession(private val context: Context) {
             val (dir, omni) = if (s.aim == AimAntenna.A) reading.chainA to reading.chainB else reading.chainB to reading.chainA
             dir?.let { dirRaw.addLast(reading.atMs to it) }
             omni?.let { omniRaw.addLast(reading.atMs to it) }
-            for (q in listOf(dirRaw, omniRaw)) while (q.isNotEmpty() && q.first().first < reading.atMs - AIM_WINDOW_MS) q.removeFirst()
+            if (dir != null && omni != null) pairRaw.addLast(reading.atMs to (dir - omni).toFloat())
+            for (q in listOf(dirRaw, omniRaw, pairRaw)) while (q.isNotEmpty() && q.first().first < reading.atMs - AIM_WINDOW_MS) q.removeFirst()
         }
-        val aimDb = if (aiming) HuntMath.aimDb(dirRaw.map { it.second }, omniRaw.map { it.second }) else null
+        // Both antennas in one frame (5 GHz) compare frame by frame; taking
+        // turns (2.4 GHz) compares each antenna's recent median.
+        val aimDb = when {
+            !aiming -> null
+            pairRaw.isNotEmpty() -> HuntMath.aimDbPaired(pairRaw.map { it.second })
+            else -> HuntMath.aimDb(dirRaw.map { it.second }, omniRaw.map { it.second }, last = 9)
+        }
         // The meter: the omni antenna alone while aiming (the directional one
         // swings with where it points), else every reading.
         val meterOmni = aiming && omniRaw.isNotEmpty()
@@ -238,8 +276,10 @@ class HuntSession(private val context: Context) {
         val binValue = if (aiming) aimDb else reading.rssi.toFloat()
         val newBins = if (heading == null || binValue == null) bins else bins.copyOf().also { b ->
             val i = HuntMath.bin(heading)
-            b[i] = if (b[i].isNaN()) binValue else b[i] + 0.4f * (binValue - b[i])
+            binMean[i] = HuntMath.binMean(binMean[i], binCount[i], binValue)
+            binCount[i]++
             binAt[i] = reading.atMs
+            if (binCount[i] >= MIN_BIN_READINGS) b[i] = binMean[i]
         }
         _state.value = s.copy(
             lastRaw = reading.rssi,
@@ -261,15 +301,36 @@ class HuntSession(private val context: Context) {
         val s = _state.value
         val now = huntNowMs()
         val bins = s.bins.copyOf()
-        for (i in bins.indices) if (!bins[i].isNaN() && now - binAt[i] > HuntMath.BIN_MAX_AGE_MS) bins[i] = Float.NaN
+        for (i in bins.indices) if (binCount[i] > 0 && now - binAt[i] > HuntMath.BIN_MAX_AGE_MS) {
+            bins[i] = Float.NaN; binMean[i] = Float.NaN; binCount[i] = 0
+        }
         val aimStale = dirRaw.lastOrNull()?.let { now - it.first > HuntMath.LOST_AFTER_MS } ?: true
+        val aiming = s.aim != AimAntenna.OFF
+        val direction = if (aiming) HuntMath.aimDirection(bins) else HuntMath.direction(bins)
+        val aimCentre = if (aiming) HuntMath.aimCentre(bins) else 0f
+        // Every 10 s a line for the scan log: what aim saw and concluded.
+        if (aiming && now - lastAimLog >= 10_000 && raw.isNotEmpty()) {
+            lastAimLog = now
+            val filled = bins.filter { !it.isNaN() }
+            DiagnosticTrace.log(context, "hunt aim: now %s dB (%s), ring %d° filled, %s, centre %.1f, peak %s, arrow %s, heading %s%s".format(
+                s.aimDb?.let { "%+.1f".format(it) } ?: "-",
+                if (pairRaw.isNotEmpty()) "per frame, ${pairRaw.size} pairs" else "in turns, ${dirRaw.size}/${omniRaw.size}",
+                direction.coverageDeg,
+                if (filled.isEmpty()) "no sectors" else "sectors %+.1f..%+.1f".format(filled.min(), filled.max()),
+                aimCentre,
+                direction.peakDeg?.let { "%.0f°".format(it) } ?: "-",
+                direction.bearingDeg?.let { "%.0f°".format(it) } ?: "none",
+                s.headingDeg?.let { "%.0f°".format(it) } ?: "-",
+                if (s.headingRelative) " (gyro)" else " (compass)"))
+        }
         _state.value = s.copy(
             aimDb = s.aimDb.takeIf { !aimStale },
             lost = raw.lastOrNull()?.let { now - it.atMs > HuntMath.LOST_AFTER_MS } ?: true,
             perSecond = raw.count { it.atMs > now - 2_000 } / 2f,
             trendDb = HuntMath.trendDb(s.history, now),
             bins = bins,
-            direction = if (s.aim != AimAntenna.OFF) HuntMath.aimDirection(bins) else HuntMath.direction(bins),
+            direction = direction,
+            aimCentre = aimCentre,
         )
     }
 
@@ -277,6 +338,8 @@ class HuntSession(private val context: Context) {
         const val AIM_PREF = "aim_antenna"
         /** Aim compares readings of the last this many ms per antenna. */
         const val AIM_WINDOW_MS = 1_500L
+        /** A direction sector counts once this many readings averaged in it. */
+        const val MIN_BIN_READINGS = 3
     }
 }
 

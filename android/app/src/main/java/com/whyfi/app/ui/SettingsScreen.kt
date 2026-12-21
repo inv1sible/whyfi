@@ -506,12 +506,12 @@ private fun ThemeOption(
 }
 
 /** Lines of the step log sent with "Send scan log": several passes' worth. */
-private const val TRACE_SEND_LINES = 400
+private const val TRACE_SEND_LINES = SCAN_LOG_SEND_LINES
 
 /** A long log folded to [collapsedLines] lines (its start, or its end when
  * [fromEnd]) with a toggle to show all of it. */
 @Composable
-private fun CollapsibleLog(text: String, collapsedLines: Int, fromEnd: Boolean) {
+internal fun CollapsibleLog(text: String, collapsedLines: Int, fromEnd: Boolean) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val lines = remember(text) { text.lines() }
     val hidden = lines.size - collapsedLines

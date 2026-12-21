@@ -114,9 +114,19 @@ object HuntMath {
      * hear the same device at the same distance, so this does not depend on
      * how far away it is or how strongly it sends: positive = pointing at
      * it (the directional antenna's gain), negative = pointing away. */
-    fun aimDb(directional: List<Int>, omni: List<Int>): Float? {
+    fun aimDb(directional: List<Int>, omni: List<Int>, last: Int = 5): Float? {
         if (directional.isEmpty() || omni.isEmpty()) return null
-        return median(directional.takeLast(5)) - median(omni.takeLast(5))
+        return median(directional.takeLast(last)) - median(omni.takeLast(last))
+    }
+
+    /** Aim from per-frame differences (both antennas measured the same
+     * frame, as on 5 GHz): their median. Fading and the sender's power
+     * changes hit both antennas alike and cancel. */
+    fun aimDbPaired(differences: List<Float>, last: Int = 9): Float? {
+        if (differences.isEmpty()) return null
+        val sorted = differences.takeLast(last).sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2f
     }
 
     private fun median(values: List<Int>): Float {
@@ -125,9 +135,11 @@ object HuntMath {
         return if (sorted.size % 2 == 1) sorted[mid].toFloat() else (sorted[mid - 1] + sorted[mid]) / 2f
     }
 
-    /** Direction from the ring of per-heading aim values (NaN = none): the
-     * heading where the directional antenna gained the most. A quarter
-     * turn suffices, the antenna's beam is narrow. */
+    /** Direction from the ring of per-heading aim values (NaN = none): where
+     * the directional antenna gained the most. Not just the single best
+     * sector, which frame-to-frame fading makes jumpy: the sectors within
+     * 60° of it, weighted by how far each rises above the ring's median,
+     * averaged as angles. A quarter turn suffices, the beam is narrow. */
     fun aimDirection(bins: FloatArray): HuntDirection {
         val filled = bins.indices.filter { !bins[it].isNaN() }
         val coverage = (filled.size * BIN_DEG).roundToInt()
@@ -139,14 +151,57 @@ object HuntMath {
         }
         val median = smoothed.values.sorted()[smoothed.size / 2]
         val (peakBin, peakValue) = smoothed.maxBy { it.value }
-        val peakDeg = centre(peakBin)
         val lift = peakValue - median
-        return if (lift >= 3f) {
-            HuntDirection(peakDeg, null, peakDeg, coverage, "Antenna gains most toward the arrow (+%.0f dB).".format(lift))
-        } else {
-            HuntDirection(null, null, peakDeg, coverage, "No clear direction: turn further, or move a few metres.")
+        if (lift < AIM_MIN_LIFT_DB) {
+            return HuntDirection(null, null, centre(peakBin), coverage, "No clear direction: turn further, or move a few metres.")
         }
+        val reach = (60f / BIN_DEG).roundToInt()
+        var x = 0.0; var y = 0.0
+        for ((i, v) in smoothed) {
+            val off = ((i - peakBin + BINS + BINS / 2) % BINS) - BINS / 2
+            if (kotlin.math.abs(off) > reach) continue
+            val w = (v - median).coerceAtLeast(0f).toDouble()
+            val a = Math.toRadians(centre(i).toDouble())
+            x += w * kotlin.math.cos(a); y += w * kotlin.math.sin(a)
+        }
+        val bearing = normalize(Math.toDegrees(kotlin.math.atan2(y, x)).toFloat())
+        return HuntDirection(bearing, null, centre(peakBin), coverage,
+            "Antenna gains most toward the arrow (+%.0f dB).".format(lift))
     }
+
+    /** Aim values need a ring median this much below the peak to point. */
+    const val AIM_MIN_LIFT_DB = 3f
+
+    /** The aim reading that means "level": the median of the ring once a
+     * quarter of it is filled (the two antennas and ports never match
+     * exactly), else 0. */
+    fun aimCentre(bins: FloatArray): Float {
+        val filled = bins.filter { !it.isNaN() }
+        if (filled.size < BINS / 4) return 0f
+        return filled.sorted()[filled.size / 2]
+    }
+
+    /** Running mean of a direction sector: every reading counts while the
+     * sector has few, later ones weigh 1/[cap] (the last ~[cap] readings),
+     * so a sector settles on the average of many frames instead of the
+     * last frame's fading. */
+    fun binMean(mean: Float, count: Int, value: Float, cap: Int = 30): Float =
+        if (mean.isNaN() || count <= 0) value else mean + (value - mean) / minOf(count + 1, cap)
+
+    /** Signed turn from [headingDeg] to [bearingDeg], −180 … +180, positive = right. */
+    fun turn(bearingDeg: Float, headingDeg: Float): Float = ((bearingDeg - headingDeg + 540f) % 360f) - 180f
+
+    fun turnLabel(turnDeg: Float): String = when {
+        kotlin.math.abs(turnDeg) <= 15f -> "↑ straight ahead"
+        kotlin.math.abs(turnDeg) >= 165f -> "↓ behind you"
+        turnDeg > 0 -> "↻ turn %.0f° right".format(turnDeg)
+        else -> "↺ turn %.0f° left".format(-turnDeg)
+    }
+
+    /** Stronger than this the receiver saturates (the adapter's reports top
+     * out near −6 dBm) and reflections dominate: direction no longer works,
+     * walking and the number do. */
+    const val CLOSE_DBM = -25f
 
     /** Aim for the Geiger sound: 0 at −10 dB (pointing away) … 1 at +8 dB. */
     fun aimLevel(db: Float): Float = ((db + 10f) / 18f).coerceIn(0f, 1f)

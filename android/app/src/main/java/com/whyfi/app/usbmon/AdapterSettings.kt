@@ -86,4 +86,19 @@ fun AdapterSettings(settingsRepository: SettingsRepository) {
             Switch(autoUpload, { autoUpload = it; settingsRepository.monitorAutoUpload = it })
         }
     }
+
+    // The scan log right here, so a hunt or capture can be reported
+    // without switching to the phone workspace (user, 2026-12-21).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    SettingsSection("Scan log", "Send the log to the server") {
+        var version by remember { mutableStateOf(0) }
+        val tail = remember(version) { com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, com.whyfi.app.ui.SCAN_LOG_SEND_LINES) }
+        if (tail == null) Text("Nothing logged yet.", style = MaterialTheme.typography.bodyMedium)
+        else com.whyfi.app.ui.CollapsibleLog(tail, collapsedLines = 6, fromEnd = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            com.whyfi.app.ui.SendScanLogButton("Send scan log")
+            androidx.compose.material3.TextButton({ version++ }) { Text("Refresh") }
+        }
+        if (!settingsRepository.isConfigured) Text("Connect a server (phone Settings) to send it.", style = MaterialTheme.typography.bodySmall)
+    }
 }

@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -88,6 +89,7 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        s.target?.let { TargetCard(it) }
         Text(
             s.error ?: listOfNotNull(
                 s.channel?.takeIf { !s.lost }?.let { "ch $it" },
@@ -128,10 +130,42 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
             }
         }
         SignalMeter(s.smoothed, s.peak, dim)
-        if (s.aim != AimAntenna.OFF) AimMeter(s.aimDb.takeIf { !s.paused })
+        if (s.aim != AimAntenna.OFF) AimMeter(s.aimDb?.takeIf { !s.paused }?.let { it - s.aimCentre })
         Sparkline(s.history, Modifier.fillMaxWidth().height(36.dp))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             DirectionRing(s, Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
+        }
+    }
+}
+
+/** Who is hunted, in full: name and kind, the whole MAC (selectable to
+ * copy), vendor and model; tap for every known fact. The bar's chip cuts
+ * the label off (user, 2026-12-21: "MAC addresses that are cut off where it
+ * gets interesting"). */
+@Composable
+private fun TargetCard(target: HuntTarget) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable(target.id) { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.Surface(
+        onClick = { open = !open },
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(target.label, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(target.id.uppercase(), style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+                val facts = if (open) target.details else target.details.take(2)
+                if (facts.isNotEmpty()) Text(facts.joinToString(if (open) "\n" else " · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (open) Int.MAX_VALUE else 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            com.whyfi.app.ui.SendScanLogButton("📤 Log")
         }
     }
 }
@@ -252,10 +286,16 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
             // You face up.
             drawCircle(text, 8f, c)
         }
+        val close = (s.smoothed ?: -100f) >= HuntMath.CLOSE_DBM && !s.lost
+        val bearing = s.direction.bearingDeg
         Text(
-            s.direction.bearingDeg?.let { "%.0f°".format(it) }
-                ?: if (s.direction.coverageDeg < (if (s.aim != AimAntenna.OFF) 90 else 180)) "turn around · ${s.direction.coverageDeg}°"
-                   else "no clear direction",
+            when {
+                bearing != null && s.headingDeg != null -> HuntMath.turnLabel(HuntMath.turn(bearing, s.headingDeg)) +
+                    (if (close) " · very close" else "")
+                close -> "very close: walk and follow the number"
+                s.direction.coverageDeg < (if (s.aim != AimAntenna.OFF) 90 else 180) -> "turn slowly · ${s.direction.coverageDeg}° so far"
+                else -> "no clear direction: move a few metres"
+            },
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.align(Alignment.BottomCenter),
         )

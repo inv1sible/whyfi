@@ -73,7 +73,7 @@ class HuntMathTest {
         for (i in 0..9) bins[i] = -8f
         bins[4] = 6f; bins[5] = 7f; bins[6] = 5f
         val d = HuntMath.aimDirection(bins)
-        assertEquals(55f, d.bearingDeg!!, 0.01f)
+        assertEquals(55f, d.bearingDeg!!, 2f)
         assertNull(d.nullDeg)
         // Flat everywhere: no answer.
         for (i in 0..9) bins[i] = 0f
@@ -86,4 +86,39 @@ class HuntMathTest {
         assertEquals(1f, HuntMath.aimLevel(12f), 0f)
         assertEquals(0.5f, HuntMath.aimLevel(-1f), 0.01f)
     }
+
+    @Test
+    fun pairedAimIsTheMedianOfPerFrameDifferences() {
+        assertNull(HuntMath.aimDbPaired(emptyList()))
+        assertEquals(6f, HuntMath.aimDbPaired(listOf(5f, 6f, 30f, 7f, -20f))!!, 0.01f)
+    }
+
+    @Test
+    fun sectorMeanSettlesOnTheAverageNotTheLastFrame() {
+        var m = Float.NaN
+        var n = 0
+        for (v in listOf(-40f, -60f, -40f, -60f, -40f, -60f)) { m = HuntMath.binMean(m, n, v); n++ }
+        assertEquals(-50f, m, 1.5f)
+    }
+
+    @Test
+    fun turnIsSignedAndLabelled() {
+        assertEquals(40f, HuntMath.turn(130f, 90f), 0.01f)
+        assertEquals(-20f, HuntMath.turn(350f, 10f), 0.01f)
+        assertEquals("↑ straight ahead", HuntMath.turnLabel(5f))
+        assertEquals("↻ turn 40° right", HuntMath.turnLabel(40f))
+        assertEquals("↺ turn 20° left", HuntMath.turnLabel(-20f))
+    }
+
+    @Test
+    fun aimArrowAveragesTheBeamNotTheSingleBestSector() {
+        val bins = FloatArray(HuntMath.BINS) { 0f }
+        // A broad beam 80°..120° with one lucky spike at 80°: the arrow sits in the beam's middle.
+        for (i in 8..12) bins[i] = 6f
+        bins[8] = 9f
+        val d = HuntMath.aimDirection(bins)
+        assertEquals(100f, d.bearingDeg!!, 8f)
+        assertEquals(0f, HuntMath.aimCentre(bins), 0.01f)
+    }
 }
+

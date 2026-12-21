@@ -509,7 +509,8 @@ private fun MonitorWorkspace(
         val channel = device?.first?.let { it.lastRssiChannel ?: it.channels.firstOrNull() }
         val label = locationTargets.firstOrNull { it.mac == mac }?.label
             ?: device?.let { MonitorMission.deviceName(it.first, it.second) } ?: mac
-        hunt.start(com.whyfi.app.hunt.HuntTarget(mac, label, com.whyfi.app.hunt.UsbHuntSource(mac, channel)))
+        hunt.start(com.whyfi.app.hunt.HuntTarget(mac, label, com.whyfi.app.hunt.UsbHuntSource(mac, channel),
+            device?.let { (d, g) -> huntDetails(d, g) }.orEmpty()))
         hunt.showing = true
     }
     // Hunting follows Start/Stop (the capture): stopped, the view stays frozen.
@@ -1457,3 +1458,22 @@ private fun seenLine(span: MonitorSeenClock.Span, nowMs: Long = System.currentTi
     }
     return "first ${at(span.firstMs)} · last ${at(span.lastMs)} (${MonitorSeenClock.ago((nowMs - span.lastMs).coerceAtLeast(0))})"
 }
+
+/** The Hunt card's facts about a target, most telling first: kind and
+ * vendor, then what it announces (WPS maker, model, number), security,
+ * channels, the APs it talks to, how much was heard. */
+internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): List<String> = listOfNotNull(
+    listOfNotNull(g.kind.label, g.vendor ?: if (d.randomized) "randomized MAC (no vendor)" else "vendor unknown").joinToString(" · "),
+    listOf(d.wpsManufacturer, d.wpsModel, d.wpsModelNumber.takeIf { it.isNotBlank() }?.let { "#$it" } ?: "", d.wpsName)
+        .filter { it.isNotBlank() }.distinct().joinToString(" ").takeIf { it.isNotBlank() },
+    d.ssid.takeIf { it.isNotBlank() }?.let { "SSID $it" },
+    d.securityDetails.takeIf { it.isNotBlank() },
+    d.channels.takeIf { it.isNotEmpty() }?.let { "channels ${it.sorted().joinToString(",")}" },
+    d.bssids.filter { !it.equals(d.mac, ignoreCase = true) }.takeIf { it.isNotEmpty() }
+        ?.let { "with AP ${it.take(3).joinToString(", ") { b -> b.uppercase() }}" },
+    d.probed.takeIf { it.isNotEmpty() }?.let { "probes ${it.take(4).joinToString(", ")}" },
+    "${d.frames} frames" + (d.bestRssi?.let { " · best $it dBm" } ?: ""),
+    d.wpsDetails.takeIf { it.isNotBlank() }?.let { "WPS $it" },
+    g.reasons.takeIf { it.isNotEmpty() }?.let { "why: ${it.joinToString("; ")}" },
+)
+
