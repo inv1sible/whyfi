@@ -329,13 +329,15 @@ private fun MonitorWorkspace(
         ?.let { if (it == MonitorTab.NET_OPS) DEVICE_CATEGORIES.firstOrNull { c -> c.name == lastCategoryName } ?: MonitorTab.NET_OPS else it }
         ?: MonitorTab.NEARBY
     val newestHeardMs = displayDevices.maxOfOrNull { it.first.lastMs } ?: 0L
+    // "latest session" (the slider's left end) as a plain window in minutes.
+    val seenWindowMin = MonitorAgeFilter.effectiveMinutes(seenWithinMin) { displayDevices.map { it.first.lastMs } }
     val searchKeep = remember(displayDevices, replayDevices, searchQuery, favorites, resolvedHiddenAps, deviceStatus) {
         MonitorSearch.keep((displayDevices + replayDevices).distinctBy { it.first.mac }, searchQuery, deviceStatus, favorites) {
             MonitorApVisibility.isHidden(it, resolvedHiddenAps)
         }
     }
     val recentDevices = displayDevices.filter {
-        MonitorAgeFilter.keep(it.first, newestHeardMs, seenWithinMin, it.first.mac in favorites) &&
+        MonitorAgeFilter.keep(it.first, newestHeardMs, seenWindowMin, it.first.mac in favorites) &&
             (searchKeep == null || it.first.mac in searchKeep)
     }
     val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter {
@@ -347,7 +349,9 @@ private fun MonitorWorkspace(
     }
     // ⏱ Seen: one setting for Scan, Net ops and the Mission map.
     val ageBase = if (replaying) replayDevices else displayDevices
-    val staleMacs = remember(ageBase, seenWithinMin, favorites) { MonitorAgeFilter.staleMacs(ageBase, seenWithinMin, favorites) }
+    val staleMacs = remember(ageBase, seenWithinMin, favorites) {
+        MonitorAgeFilter.staleMacs(ageBase, MonitorAgeFilter.effectiveMinutes(seenWithinMin) { ageBase.map { it.first.lastMs } }, favorites)
+    }
     val categoryDevices = (if (replaying) replayDevices else displayDevices)
         .filter { it.first.mac !in staleMacs && (searchKeep == null || it.first.mac in searchKeep) }
         .filter { (focusedKind == null || sectionOf(selected) == MonitorSection.NET_OPS || it.second.kind == focusedKind) && (replaying || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps)) }

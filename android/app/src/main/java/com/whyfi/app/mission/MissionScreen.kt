@@ -169,7 +169,7 @@ fun MissionScreen(
     var showCones by rememberSaveable { mutableStateOf(true) }
     var showClose by rememberSaveable { mutableStateOf(true) }
     var showReadings by rememberSaveable { mutableStateOf(true) }
-    // ⏱ time slider: only readings from the last 1 min … 30 d, or all.
+    // ⏱ time slider: the latest session, the last 1 min … 30 d, or all.
     val settings = remember { com.whyfi.app.data.SettingsRepository(context) }
     var seenWithinMin by remember { mutableIntStateOf(settings.missionSeenWithinMin) }
     var wallNow by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -178,8 +178,11 @@ fun MissionScreen(
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
     val shown = remember(uiState.points, seenWithinMin, wallNow) {
-        val session = uiState.points
-        if (seenWithinMin <= 0) session else session.filter { (it.atMs ?: 0L) >= wallNow - seenWithinMin * 60_000L }
+        when {
+            seenWithinMin == com.whyfi.app.usbmon.MonitorAgeFilter.LATEST -> LocalMissionPoints.latestSession(uiState.points)
+            seenWithinMin <= 0 -> uiState.points
+            else -> uiState.points.filter { (it.atMs ?: 0L) >= wallNow - seenWithinMin * 60_000L }
+        }
     }
     // The server's estimate covers every reading; once filtered, the cone
     // points from the filtered readings' own centroid instead.

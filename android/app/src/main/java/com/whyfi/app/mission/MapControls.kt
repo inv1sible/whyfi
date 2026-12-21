@@ -57,13 +57,13 @@ import androidx.core.content.ContextCompat
 fun SeenFilterChip(minutes: Int, counts: String?, onChange: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        FilterChip(minutes > 0, { open = true }, label = {
-            Text(com.whyfi.app.usbmon.MonitorAgeFilter.label(minutes) + (counts?.takeIf { minutes > 0 }?.let { " ($it)" } ?: ""), maxLines = 1)
+        FilterChip(minutes != 0, { open = true }, label = {
+            Text(com.whyfi.app.usbmon.MonitorAgeFilter.label(minutes) + (counts?.takeIf { minutes != 0 }?.let { " ($it)" } ?: ""), maxLines = 1)
         })
         DropdownMenu(open, { open = false }) {
             com.whyfi.app.usbmon.MonitorAgeFilter.OPTIONS.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(if (option == 0) "Any time" else "Seen in the last ${com.whyfi.app.usbmon.MonitorAgeFilter.span(option)}") },
+                    text = { Text(when { option == 0 -> "Any time"; option < 0 -> "Latest session"; else -> "Seen in the last ${com.whyfi.app.usbmon.MonitorAgeFilter.span(option)}" }) },
                     onClick = { open = false; onChange(option) },
                 )
             }
@@ -85,10 +85,10 @@ fun TimeRangeSlider(minutes: Int, counts: String?, onChange: (Int) -> Unit, modi
     }
     val showing = steps[kotlin.math.round(index).toInt().coerceIn(0, steps.lastIndex)]
     androidx.compose.foundation.layout.Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(64.dp)) {
+        Column(Modifier.width(76.dp)) {
             Text("⏱ " + com.whyfi.app.usbmon.MonitorAgeFilter.span(showing),
                 style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            counts?.takeIf { showing > 0 }?.let {
+            counts?.takeIf { showing != 0 }?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
