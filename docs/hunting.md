@@ -84,6 +84,24 @@ can tell them apart. What helps:
 - **Tilt the panel 90°** (vertical ↔ horizontal): reflections often change
   polarisation, the direct path usually does not.
 
+## Report and walk on the map
+
+**📄 Report** in the Hunt bar writes a PDF of the hunt so far. It works during the hunt, while paused, and after the hunt ends, until the next hunt starts. It contains:
+
+- target and key figures, plus a written summary;
+- the signal over time, with walks shaded;
+- the walked path, sketched from steps and gyro;
+- the direction rings;
+- the walk checks, a timeline, and method and limits.
+
+**Walk on the map.** Switch from Hunt to Map while a hunt is running. The **🚶 Walk** panel at the top left pins your walk to the map:
+
+1. **📍 Start**, then tap the map where the hunt began.
+2. Walk. Then tap **🎯 I'm here**, then tap the map where you are now. The path turns and scales so its end lands there. This also measures your step length.
+3. Optional: **🧭** turns the path to north from one compass reading. Keep the phone away from the USB adapter while you tap it. The **Turn** slider and **Step** −/+ fine-tune by hand.
+
+Each step is a dot coloured by signal: S is the start, ★ the strongest step, and ● where you are. It is dead reckoning from steps, so it drifts over long walks. Tap 🎯 again to line it up.
+
 ## Reading the screen
 
 | Part | Meaning |
