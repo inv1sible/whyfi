@@ -99,7 +99,18 @@ class HuntSession(private val context: Context) {
     /** The walk on the map: where it starts, its turn and step length. */
     val walkMap = WalkMapState()
     /** Drawn on whichever map shows (Mission or USB). */
-    val walkOverlay by lazy { WalkOverlay(this) }
+    val walkOverlay by lazy { WalkOverlay(walkMap, { record?.steps.orEmpty() }, { !_state.value.paused }) }
+    private var lastSaveAt = 0L
+
+    /** Keeps the hunt on the phone (HuntStore) with the walk's alignment,
+     * so it can be lined up on the map later (Hunts archive). */
+    private fun save() {
+        val r = record ?: return
+        val copy = r.snapshot(ringShot().takeIf { _state.value.target != null })
+        val walk = walkMap.alignment().takeIf { it.anchorLat != null }
+        val app = context.applicationContext
+        scope.launch(Dispatchers.IO) { runCatching { HuntStore.save(app, copy, walk) } }
+    }
 
     private var source: AutoCloseable? = null
     private var ticker: Job? = null
@@ -252,8 +263,15 @@ class HuntSession(private val context: Context) {
         stop()
         _state.value = HuntState(target = target, soundOn = _state.value.soundOn, aim = _state.value.aim)
         DiagnosticTrace.log(context, "hunt target: ${target.label} via ${target.source.name}")
+        // A new walk: the pin and turn belonged to the last one; the step length was measured.
+        val stepM = walkMap.stepM
+        walkMap.clear()
+        walkMap.stepM = stepM
         record = HuntRecord(target.label, target.id, target.source.name, target.details).also {
             it.aimLabel = _state.value.aim.label
+            com.whyfi.app.scan.LocationSnapshot.lastKnownCandidates(context).maxByOrNull { l -> l.time }?.let { l ->
+                it.startLat = l.latitude; it.startLng = l.longitude
+            }
             it.event("Target chosen: ${target.label} via ${target.source.name}")
         }
         if (running) listen()
@@ -307,6 +325,7 @@ class HuntSession(private val context: Context) {
         if (source != null) {
             DiagnosticTrace.log(context, "hunt paused: ${_state.value.readings} readings")
             record?.event("Paused after ${_state.value.readings} readings")
+            save()
         }
         source?.close()
         source = null
@@ -322,6 +341,7 @@ class HuntSession(private val context: Context) {
     /** Ends the hunt entirely (another device, leaving the tab, End hunt). */
     fun stop() {
         if (_state.value.target != null) keepRing("Hunt ended")
+        if (source == null && record != null && _state.value.target != null) save()
         pause()
         raw.clear()
         clearAim()
@@ -493,6 +513,7 @@ class HuntSession(private val context: Context) {
                 s.headingDeg?.let { "%.0f°".format(it) } ?: "-",
                 if (s.headingRelative) " (gyro)" else " (compass)"))
         }
+        if (now - lastSaveAt >= 60_000) { lastSaveAt = now; save() }
         if (now - lastSampleAt >= 1_000) {
             lastSampleAt = now
             record?.sample(HuntSample(now, s.smoothed, s.headingDeg, s.aimDb.takeIf { !aimStale && aiming },

@@ -48,9 +48,12 @@ class HuntRecord(
     val id: String,
     val sourceName: String,
     val details: List<String>,
-    private val startedMs: Long = huntNowMs(),
-    private val startedWallMs: Long = System.currentTimeMillis(),
+    val startedMs: Long = huntNowMs(),
+    val startedWallMs: Long = System.currentTimeMillis(),
 ) {
+    /** The phone's last known fix when the hunt began: where the map opens. */
+    var startLat: Double? = null
+    var startLng: Double? = null
     val samples = ArrayList<HuntSample>()
     val steps = ArrayList<HuntStep>()
     val walks = ArrayList<HuntWalkRecord>()
@@ -85,6 +88,8 @@ class HuntRecord(
         it.antennas = antennas
         it.aimLabel = aimLabel
         it.headingRelative = headingRelative
+        it.startLat = startLat
+        it.startLng = startLng
     }
 
     private companion object {

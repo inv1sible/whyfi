@@ -104,10 +104,15 @@ object PhoneReports {
     }
 
     /** Hunt report from a [com.whyfi.app.hunt.HuntRecord] snapshot (HuntSession.reportRecord). */
-    suspend fun hunt(context: Context, record: com.whyfi.app.hunt.HuntRecord): File = withContext(Dispatchers.IO) {
+    suspend fun hunt(context: Context, record: com.whyfi.app.hunt.HuntRecord, walk: com.whyfi.app.hunt.WalkAlignment? = null): File = withContext(Dispatchers.IO) {
         val generated = now()
         val doc = ReportPdf("Hunt report", record.label, "whyfi · Hunt · ${record.id.uppercase()} · generated $generated")
-        HuntReport.build(doc, record, generated)
+        HuntReport.build(doc, record, generated, walk?.takeIf { it.anchorLat != null }?.let { a ->
+            { canvas: android.graphics.Canvas, area: android.graphics.RectF, pts: List<Triple<Double, Double, Int>>, strongest: Int? ->
+                com.whyfi.app.usbmon.MonitorTileMap.drawWalk(context, canvas, area, pts, strongest)
+                Unit
+            } to a
+        })
         write(doc, file(context, "hunt"))
     }
 

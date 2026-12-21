@@ -69,8 +69,14 @@ fun HuntBarActions(session: HuntSession) {
         val context = androidx.compose.ui.platform.LocalContext.current
         com.whyfi.app.ui.ReportButton(enabled = s.readings > 0) {
             val record = session.reportRecord() ?: throw IllegalStateException("No hunt recorded yet")
-            com.whyfi.app.report.PhoneReports.hunt(context, record)
+            com.whyfi.app.report.PhoneReports.hunt(context, record, session.walkMap.alignment())
         }
+        // Saved hunts: line their walks up on the map afterwards.
+        var archive by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.material3.IconButton({ archive = true }, Modifier.size(40.dp)) {
+            Text("🗂", style = MaterialTheme.typography.titleMedium)
+        }
+        if (archive) HuntArchiveDialog { archive = false }
         // Aim: which port has the directional antenna, tap to cycle off → A → B.
         // Only with two antennas that both deliver (s.antennas, found by the source).
         if (s.target?.source?.supportsAim == true && s.antennas != 1) {

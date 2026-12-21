@@ -31,7 +31,8 @@ object HuntReport {
     private val ORANGE = Color.rgb(230, 81, 0)
     private val BLUE = Color.rgb(21, 101, 192)
 
-    fun build(doc: ReportPdf, r: HuntRecord, generated: String) {
+    fun build(doc: ReportPdf, r: HuntRecord, generated: String,
+              onMap: Pair<(Canvas, RectF, List<Triple<Double, Double, Int>>, Int?) -> Unit, com.whyfi.app.hunt.WalkAlignment>? = null) {
         val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
         fun at(ms: Long) = clock.format(Date(r.wallAt(ms)))
         val heard = r.samples.filter { it.heard && it.dbm != null }
@@ -84,6 +85,18 @@ object HuntReport {
             (if (r.headingRelative) "gyro (up = the way you faced when the hunt began, not north). " else "compass (up = north). ") +
             "Dots: steps coloured by signal. S start, E end, ★ strongest step. A sketch, not a map.") { c, a ->
             drawPath(c, a, path)
+        }
+
+        if (onMap != null && r.steps.size >= 5) {
+            val (draw, a) = onMap
+            val state = com.whyfi.app.hunt.WalkMapState().also { it.apply(a) }
+            val geo = state.geoPath(r.steps)
+            val pts = geo.map { (lat, lng, dbm) -> Triple(lat, lng, dbm?.let { SignalColor.signalStrengthColorArgb(it.toDouble()) } ?: Color.GRAY) }
+            val strongest = geo.indices.filter { geo[it].third != null }.maxByOrNull { geo[it].third!! }
+            doc.figure(320f, "The same walk on the map, lined up by hand: turned %.0f°, step %.2f m. ".format(a.turnDeg, a.stepM) +
+                "S start, E end, ★ strongest step; dots coloured by signal. Map © OpenStreetMap contributors.") { c, area ->
+                draw(c, area, pts, strongest)
+            }
         }
 
         doc.heading("4", "Direction rings")
