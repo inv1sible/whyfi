@@ -1,29 +1,26 @@
 # whyfi
 
-A self-hosted, open-source wireless survey and authorized pentesting tool in
-development. The Android app scans WiFi, cellular, Bluetooth, GNSS, and your
-local LAN and reports to a Dockerized Django backend; an installable PWA
-visualizes the results (dashboards, signal history, channel congestion, and maps/heatmaps)
-on any device, including iOS.
+**Find, track, locate and infiltrate** the radios around you, for authorized
+assessments. whyfi is an Android app that sees Wi-Fi, Bluetooth, cellular,
+GNSS and your local LAN, puts every device on a map, and walks you to it with
+a signal-strength **Hunt** view. With a supported USB Wi-Fi adapter it also
+captures 802.11 frames in monitor mode: access points, clients, probe
+requests, handshakes, as evidence you can take home as PDF, log and PCAP.
 
-With a supported USB WiFi adapter, the Android app can also receive 802.11
-frames in monitor mode and show nearby APs and clients locally. The Monitor
-tab is always visible and becomes usable after a successful USB monitor test
-in Settings. See [current capabilities and next steps](docs/roadmap.md).
+The app works on its own. An optional self-hosted server (Docker) collects
+scans from several phones, shows dashboards, heatmaps and AP localization in
+a web app (PWA, also on iOS), and builds and distributes the app for your
+team.
 
-See [`docs/architecture.md`](docs/architecture.md) for the design and
-[`DISCLAIMER.md`](DISCLAIMER.md) for authorized-use requirements.
-
-## Why a native Android app at all, if there's a PWA?
-
-No mobile browser (iOS or Android) exposes an API to enumerate nearby WiFi
-networks, cellular cells, or Bluetooth devices — that capability simply
-doesn't exist for web content, on either platform. iOS additionally never
-exposes it to *native* apps either. So the PWA is a viewer everywhere, and the
-Android app is the only thing that can actually scan. See
-[`docs/architecture.md`](docs/architecture.md) for the full breakdown.
+Use it only on networks and devices you are authorized to assess: see
+[`DISCLAIMER.md`](DISCLAIMER.md).
 
 ## Screenshots
+
+> 🚧 **TODO (screenshots):** all screenshots date from 2026-08-03 and predate
+> Monitor, Mission map and Hunt. Planned set for this table: app Mission map,
+> app Hunt, app Monitor Nearby, web dashboard. Shot list:
+> [`docs/dev/docs-plan.md`](docs/dev/docs-plan.md#screenshots).
 
 <table>
 <tr>
@@ -37,63 +34,94 @@ Android app is the only thing that can actually scan. See
 <td align="center" valign="top">WiFi<br/><img src="screenshots/20260803054951-desktop_wifi.png" width="400"/></td>
 <td align="center" valign="top">Heatmap<br/><img src="screenshots/20260803055214-desktop_heatmap.png" width="400"/></td>
 </tr>
-<tr>
-<td align="center" valign="top">Download APK<br/><img src="screenshots/20260803055313-desktop-download-apk.png" width="400"/></td>
-<td align="center" valign="top">Remote devices<br/><img src="screenshots/20260803055520-desktop_remote-devices.png" width="400"/></td>
-</tr>
 </table>
 
-More screenshots (mobile PWA, desktop PWA, and the native Android app) in
-[`docs/screenshots.md`](docs/screenshots.md).
+More in [`docs/screenshots.md`](docs/screenshots.md).
 
-## Quickstart
+## Choose your setup
+
+| | **A · App only** | **B · App + your own server** |
+|---|---|---|
+| You need | An Android phone (Android 9 or newer) | The phone, plus a machine with Docker |
+| Install time | About 5 minutes | About 30–60 minutes (first build downloads the Android SDK) |
+| You get | Scanning, map, Hunt, USB monitor mode, recordings and missions on the phone | All of A, plus multi-phone collection, web dashboards, heatmaps, AP localization, mission upload, remote control, your own app builds |
+| Guide | [App guide](docs/app-guide.md) | [Server setup](docs/server-setup.md), then the [app guide](docs/app-guide.md) |
+
+**A · App only.** Download the newest `whyfi-<version>.apk` from
+[GitHub Releases](https://github.com/inv1sible/whyfi/releases/latest), allow
+your browser to install apps, open it, grant location and Bluetooth. That's
+it: details in the [app guide](docs/app-guide.md).
+
+> 🚧 **TODO (release):** the newest GitHub release is v119 (2026-11-11). A
+> fresh release is planned before the install party.
+
+**B · App + your own server.**
 
 ```bash
 git clone --recurse-submodules https://github.com/inv1sible/whyfi.git
 cd whyfi
-cp .env.example .env
-docker compose up
+cp .env.example .env      # change the passwords
+docker compose up -d
 ```
 
-The Android app's native USB monitor-mode library builds from two git
-submodules (`devourer`, `libusb` under `android/app/src/main/cpp/`). Without
-them the Android build fails. If you already cloned without
-`--recurse-submodules`, fetch them with:
+Open `http://localhost:8000`, log in with the admin account from `.env`, then
+follow [server setup](docs/server-setup.md): create a signing key, build the
+app on the **Download** page, and pair each phone by scanning its sensor's
+setup QR code.
 
-```bash
-git submodule update --init
-```
+> ⚠️ **One key per install.** Android installs an update only if it is signed
+> with the same key. An app from GitHub Releases and an app built by your own
+> server have different keys: switching between them means uninstalling first
+> (your phone's recordings are lost unless uploaded). Pick one source per
+> phone.
 
-Then open `http://localhost:8000` (or wherever you point your own reverse
-proxy) and log in with the credentials from `.env`
-(`DJANGO_SUPERUSER_USERNAME`/`PASSWORD` — same account as `/admin/`). From
-the **Download** page, click **Build Android App** — this builds a real APK
-in the already-running `android-builder` container (Gradle + Android SDK,
-no Android Studio, no terminal) and registers it automatically once it
-finishes, typically a few minutes. Then download/sideload it onto your
-phone, create a `Sensor` in `/admin/` for its token, and paste the backend
-URL + token into the app's Settings screen to start scanning.
+## What you can do
 
-## Layout
+> 🚧 **TODO (feature tour):** one line and one small screenshot per feature
+> once the new screenshots exist.
 
-- `backend/` — Django + DRF + Postgres API, serves the built PWA and hosts
-  APK downloads.
-- `frontend/` — React + Vite PWA, built into the backend's Docker image.
-- `android/` — native Kotlin scanning app, built via Docker (no emulator
-  needed to produce an APK; a physical device is needed to exercise real
-  radios).
-- `mockloc/` — dev-only Android app for emulator testing. Spoofs GPS
-  location along a configurable walk path and models a directional RSSI
-  antenna pattern, so the scanner can be exercised without a physical
-  device. Standalone — not part of the main build or docker-compose. See
-  [`mockloc/README.md`](mockloc/README.md).
-- `docs/` — architecture, API reference, deployment, and roadmap notes.
+- **Scan:** Wi-Fi, Bluetooth LE, cellular cells, GNSS, labeled by device type
+  (routers, drones, trackers, hacking gadgets, …).
+- **Mission map:** where each device was heard, its estimated position with
+  uncertainty, and the route you walked.
+- **Hunt:** pick a device and follow the signal: a meter, warmer/colder, a
+  compass ring pointing toward it, and a Geiger sound. Bluetooth with the
+  phone itself, Wi-Fi with the USB adapter.
+- **USB monitor mode:** see APs, clients, probe requests and EAPOL handshakes
+  with an external adapter; record missions as PDF report, event log and
+  PCAP. See [supported adapters](docs/usb-adapters.md).
+- **LAN:** discover devices and open ports on the network you are connected
+  to.
+- **Server (optional):** dashboards, signal history, heatmaps, floor plans,
+  AP localization with four estimators, mission downloads, app distribution.
+
+## Documentation
+
+| For | Read |
+|---|---|
+| Using the app | [App guide](docs/app-guide.md) |
+| Running a server | [Server setup](docs/server-setup.md) |
+| USB adapters | [Supported adapters](docs/usb-adapters.md) |
+| What is done and what is next | [Roadmap](docs/roadmap.md) |
+| Developers | [Architecture](docs/architecture.md), [API](docs/api.md), [Android build](docs/android-setup.md), [test checklist](docs/test-checklist.md) |
+
+## Repository layout
+
+- `android/`: the Kotlin app, including the native USB monitor-mode library
+  (built from the `devourer` and `libusb` submodules under
+  `android/app/src/main/cpp/`; clone with `--recurse-submodules` or run
+  `git submodule update --init`).
+- `backend/`: Django + DRF + Postgres API; serves the PWA and hosts APK
+  downloads.
+- `frontend/`: React + Vite PWA, built into the backend image.
+- `mockloc/`: dev-only Android app that fakes GPS walks for emulator
+  testing ([`mockloc/README.md`](mockloc/README.md)).
+- `docs/`: user and developer documentation; design notes and plans live in
+  `docs/dev/`.
 
 ## Status
 
-The existing survey features and USB Monitor tab support reconnaissance for
-an authorized assessment. Monitor keeps its live device view on the phone;
-completed missions retain a PDF, event log, and optional PCAP for explicit
-upload to the private backend. The PWA lists uploaded files for download,
-while packet injection, deauthentication, and packet crafting remain
-unimplemented. The roadmap separates current capabilities from future work.
+Receive-only today: whyfi listens, records and locates. Packet injection,
+deauthentication and other active Wi-Fi tests are on the
+[roadmap](docs/roadmap.md) as separately armed, scoped actions and are not
+implemented.

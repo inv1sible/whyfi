@@ -1,5 +1,72 @@
 # Roadmap
 
+## Timeline: install party, January 2027
+
+The maintainer rolls whyfi out to colleagues at a hackathon / install party
+in mid-January 2027: some install the GitHub release only (app standalone),
+some run their own server. **Everything stable and ready by 2027-01-08.**
+
+| By | What | Status |
+|---|---|---|
+| 2026-12-27 | Docs rework: README "choose your setup", app guide, server setup, USB adapters, test checklist, dev notes moved to `docs/dev/` | 🟡 drafted (branch `docs-rework`) |
+| after the field test | devourer update (v140) and Hunt aim (v141): merge into `main` or drop | 🧪 waiting for test |
+| ≈ 2027-01-03 | New screenshots (shot list in [`dev/docs-plan.md`](dev/docs-plan.md#screenshots)) | ⚪ |
+| ≈ 2027-01-05 | Dry run of both install paths from scratch; fill in times and disk figures | ⚪ |
+| 2027-01-06/07 | Fresh GitHub release (empty `WHYFI_PUBLIC_URL`), install-party cheat sheet | ⚪ |
+| **2027-01-08** | **Freeze**: bug fixes only until the event | ⚪ |
+
+## Find, track, locate track
+
+whyfi's purpose (maintainer, 2026-12-21): answer why a radio cannot be
+found, tracked, located or infiltrated, and then do it.
+
+Shipped:
+
+- **Mission map** with selectable position estimators, uncertainty and the
+  operator's route; map and estimates update only while Start is pressed.
+- **Hunt** (v131–v139): close-range finder for one device, Bluetooth with the
+  phone, Wi-Fi with the USB adapter. Signal meter, warmer/colder, compass
+  ring using the body-shadow null, Geiger sound on media volume. The USB side
+  finds the device's channel by itself and moves to the AP's own beacon
+  channel.
+- **2.4 GHz signal from CCK frames** (v138): Jaguar1 reported a constant
+  −82 dBm for 1 Mbps frames; whyfi reads the CCK AGC report instead. Reported
+  upstream as [OpenIPC/devourer#623](https://github.com/OpenIPC/devourer/issues/623).
+
+In testing (branch `devourer-update`):
+
+- **devourer update** to upstream master (195 commits, `std::jthread` via
+  `-fexperimental-library`), adds **RTL8814AU** (4 antennas). Test APK v140.
+- **Hunt aim** (v141): directional + omni antenna on the adapter's two
+  sockets; aim = directional minus omni from the same frames, independent of
+  distance and transmit power. On 2.4 GHz the adapter alternates antennas
+  (RX path mask) because CCK beacons report no per-antenna value; whether the
+  RTL8812AU honours that for CCK is the open question of the test.
+
+Next:
+
+- More adapter families once a test adapter is at hand: Jaguar2 (Archer
+  T3U), Jaguar3 (RTL8812CU/EU), MediaTek MT7610U (receive-only), then Wi-Fi 6
+  / 6 GHz (RTL8852BU, RTL8832CU; adds ≈ 4–5 MB to the APK). See
+  [`usb-adapters.md`](usb-adapters.md).
+
+Ideas, not scheduled:
+
+- **USB Bluetooth adapter for Hunt:** a Bluetooth stick with removable
+  antennas, driven by the app over HCI (Android does not use external
+  Bluetooth sticks itself; Realtek sticks need their firmware loaded). Gains
+  range, every advertisement without Android's scan limits, and aim for
+  Bluetooth targets. Wi-Fi + Bluetooth combo sticks bring no advantage for
+  Wi-Fi and share their antennas between both radios.
+- **Non-Wi-Fi transmitter finder:** Hunt driven by the adapter's measured
+  channel energy instead of frames, to locate video senders or analog cameras
+  on 2.4 / 5.8 GHz.
+
+Dropped:
+
+- Interference / airtime view in the app (2026-12-21): diagnoses bad Wi-Fi,
+  does not help find anything.
+
 ## Current survey and assessment foundation
 
 - WiFi scanning (WifiManager) + visualization (dashboard, per-network signal
@@ -41,8 +108,9 @@
 - USB monitor-mode reception through a supported external WiFi adapter on
   Android: a bounded, explicitly started session with channel selection,
   nearby AP/client list, probe activity, and tentative device-type grouping.
-  The Monitor tab requires a successful adapter test and Advanced mode opt-in.
-  Its observations currently remain on the phone for the app session.
+  The 🔌 USB adapter workspace unlocks after a successful adapter test.
+  Captures are missions (PDF, event log, optional PCAP) kept on the phone and
+  uploadable to the server.
 - The LAN scanner's TCP-connect probes are active network traffic. WiFi
   packet injection, deauthentication, and packet crafting are not implemented.
 
@@ -100,7 +168,7 @@ increments should be independently verifiable:
    vulnerable PIN method. Active PIN validation or other WPS attacks require
    a separately scoped test and verified USB transmit/receive behavior; the
    current Android monitor path is receive-only. See
-   [monitor operations plan](monitor-operations-plan.md).
+   [monitor operations plan](dev/monitor-operations-plan.md).
 
 ## AP localization track (see `ap-localization-design.md`)
 
@@ -137,7 +205,7 @@ Mission view shows the same comparison in the field.
 Started instead of CSI: **beamforming feedback (BFI)** from monitor-mission
 PCAPs. The phone counts compressed beamforming reports, the backend decodes
 them (`backend/scans/bfi.py`, `manage.py extract_bfi`). See
-[`bfi-sensing.md`](bfi-sensing.md).
+[`dev/bfi-sensing.md`](dev/bfi-sensing.md).
 
 Not done: **V10** (ESP32 CSI sensors) — needs real hardware and firmware to
 develop against, and the design doc itself scopes CSI out of the first
@@ -172,7 +240,7 @@ implementation.
   only the newest N sessions rather than the whole area.
 
 - **Walls and obstacles from floor plans** — designed, not built. See
-  `docs/walls-obstacles-design.md`. Would replace the single path-loss
+  `docs/dev/walls-obstacles-design.md`. Would replace the single path-loss
   exponent with a multi-wall model, enabling predicted (not just interpolated)
   coverage and a wall-aware estimator. Includes browser-side auto-detection of
   wall candidates from the plan image, since hand-drawing 20-40 segments is
@@ -189,7 +257,7 @@ implementation.
   directly onto whyfi's existing WiFi observation schema. Researched but not
   built; open question is whether the forwarder lives in the backend (one
   config, every sensor) or the app (per-device config). See
-  `docs/kismet-export-outlook.md`.
+  `docs/dev/kismet-export-outlook.md`.
 - Matter/smart-home device discovery (BLE commissioning adverts + mDNS
   service records) — schema left open, not designed yet.
 - Watch a *specific* WiFi/BLE/LAN device and alert when it comes online or

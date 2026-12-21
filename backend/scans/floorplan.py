@@ -346,7 +346,7 @@ def predict_coverage(plan, placed_aps, points, fallback_model, steps=40, outline
     model output, not an observation. Straight-line path loss with no walls in
     it will be optimistic through masonry and pessimistic nowhere. The caller
     is expected to label it as modelled and keep it visually distinct from
-    measured data — see docs/walls-obstacles-design.md, which exists because
+    measured data — see docs/dev/walls-obstacles-design.md, which exists because
     modelling the walls is what would make this trustworthy rather than
     merely useful.
 
