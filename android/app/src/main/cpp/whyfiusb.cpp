@@ -77,6 +77,8 @@ std::atomic<int> g_hunt_beacon_channel{0};
 std::atomic<bool> g_hunt_split{false};
 std::atomic<int> g_hunt_path{-1};             // -1 = all paths (normal); 0 = A only; 1 = B only
 std::atomic<long long> g_hunt_path_at{0};     // bootMs of the last switch
+std::atomic<int> g_rx_chains{-1};             // RX chains of the running adapter (-1 = none running)
+std::atomic<bool> g_path_switchable{false};   // Jaguar1 with 2+ chains: aim can alternate paths on 2.4 GHz
 constexpr long long HUNT_PATH_DWELL_MS = 300;
 // Frames already in the USB pipeline at a switch were received on the
 // previous antenna: not attributed for this long.
@@ -750,6 +752,8 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
             trace(std::string("aim: both antennas again (RX path mask ") + m + ")");
         }
     };
+    g_rx_chains = rxChains;
+    g_path_switchable = jaguar && rxChains >= 2;
     trace(jaguar && rxChains >= 2 ? "aim: " + std::to_string(rxChains) + " RX chains, per-antenna 2.4 GHz available"
                                   : "aim: per-antenna 2.4 GHz not available on this adapter");
     const auto start = std::chrono::steady_clock::now();
@@ -795,6 +799,8 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
 
     g_stats[STAGE] = 6;
     if (g_hunt_path.load() >= 0) setPath(-1);
+    g_rx_chains = -1;
+    g_path_switchable = false;
     trace("stopping RX");
     radio->StopRxLoop();
     rx.join();
@@ -942,6 +948,10 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_setHunt(JNIEnv *env, jobject, jstring
                                 : "hunt ended: hopping again");
 }
 
+// RX chains of the running adapter, -1 while none runs.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_rxChains(JNIEnv *, jobject) { return g_rx_chains.load(); }
+
 // Aim: per-antenna readings (directional + omni antenna pair) on or off.
 extern "C" JNIEXPORT void JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_setHuntSplit(JNIEnv *, jobject, jboolean on) {
@@ -966,7 +976,8 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_huntReadings(JNIEnv *env, jobject) {
 
 // Hunt diagnostics since the last call, then reset: [cck, ofdm, minCck,
 // maxCck, minGain, maxGain, minPwdb, maxPwdb, lastRate, lastAgc, lastGainA,
-// lastPwdb, pathA, minA, maxA, pathB, minB, maxB, switches] (dBm; max -1000 = none).
+// lastPwdb, pathA, minA, maxA, pathB, minB, maxB, switches, split on, path
+// now, rx chains, path switchable] (dBm; max -1000 = none).
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_huntDiag(JNIEnv *env, jobject) {
     HuntDiag d;
@@ -975,10 +986,11 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_huntDiag(JNIEnv *env, jobject) {
         d = g_hunt_diag;
         g_hunt_diag = HuntDiag{};
     }
-    jlong out[19] = {d.cck, d.ofdm, d.minCck, d.maxCck, d.minGain, d.maxGain, d.minPwdb, d.maxPwdb,
+    jlong out[23] = {d.cck, d.ofdm, d.minCck, d.maxCck, d.minGain, d.maxGain, d.minPwdb, d.maxPwdb,
                      d.lastRate, d.lastAgc, d.lastGainA, d.lastPwdb,
-                     d.pathA, d.minA, d.maxA, d.pathB, d.minB, d.maxB, d.switches};
-    jlongArray arr = env->NewLongArray(19);
-    env->SetLongArrayRegion(arr, 0, 19, out);
+                     d.pathA, d.minA, d.maxA, d.pathB, d.minB, d.maxB, d.switches,
+                     g_hunt_split.load() ? 1 : 0, g_hunt_path.load(), g_rx_chains.load(), g_path_switchable.load() ? 1 : 0};
+    jlongArray arr = env->NewLongArray(23);
+    env->SetLongArrayRegion(arr, 0, 23, out);
     return arr;
 }

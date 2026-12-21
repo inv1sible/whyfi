@@ -23,12 +23,27 @@ import androidx.compose.ui.unit.dp
 import com.whyfi.app.BuildConfig
 import com.whyfi.app.data.SettingsRepository
 import com.whyfi.app.ui.SettingsSection
+import com.whyfi.app.ui.SettingsHeader
+import com.whyfi.app.ui.ServerConnectionSection
+import com.whyfi.app.ui.CrashLogSection
+import com.whyfi.app.ui.ScanLogSection
 import com.whyfi.app.update.AppUpdateSettings
 
 /** Settings that only concern the external USB adapter, shown in the
  * adapter workspace's Settings tab, folded like the phone's (SettingsSection). */
 @Composable
-fun AdapterSettings(settingsRepository: SettingsRepository) {
+fun AdapterSettings(
+    settingsRepository: SettingsRepository,
+    themePreference: com.whyfi.app.data.ThemePreference,
+    onThemePreferenceChange: (com.whyfi.app.data.ThemePreference) -> Unit,
+) {
+    // Same frame as the phone's Settings (user, 2026-12-21: harmonize):
+    // version and theme, app update, server; then the adapter's own
+    // sections; crash log and scan log last.
+    SettingsHeader(themePreference, onThemePreferenceChange)
+    AppUpdateSettings(settingsRepository)
+    ServerConnectionSection(settingsRepository)
+
     var monitorTestPassed by remember { mutableStateOf(settingsRepository.monitorTestPassed) }
     var noisePatterns by remember { mutableStateOf(settingsRepository.monitorNoisePatterns) }
     var noiseMessage by remember { mutableStateOf<String?>(null) }
@@ -75,8 +90,6 @@ fun AdapterSettings(settingsRepository: SettingsRepository) {
         }
     }
 
-    AppUpdateSettings(settingsRepository)
-
     var autoUpload by remember { mutableStateOf(settingsRepository.monitorAutoUpload) }
     SettingsSection("Mission upload", if (!settingsRepository.isConfigured) "No server set" else if (autoUpload) "After every Stop" else "Manual") {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -87,18 +100,6 @@ fun AdapterSettings(settingsRepository: SettingsRepository) {
         }
     }
 
-    // The scan log right here, so a hunt or capture can be reported
-    // without switching to the phone workspace (user, 2026-12-21).
-    val context = androidx.compose.ui.platform.LocalContext.current
-    SettingsSection("Scan log", "Send the log to the server") {
-        var version by remember { mutableStateOf(0) }
-        val tail = remember(version) { com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, com.whyfi.app.ui.SCAN_LOG_SEND_LINES) }
-        if (tail == null) Text("Nothing logged yet.", style = MaterialTheme.typography.bodyMedium)
-        else com.whyfi.app.ui.CollapsibleLog(tail, collapsedLines = 6, fromEnd = true)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            com.whyfi.app.ui.SendScanLogButton("Send scan log")
-            androidx.compose.material3.TextButton({ version++ }) { Text("Refresh") }
-        }
-        if (!settingsRepository.isConfigured) Text("Connect a server (phone Settings) to send it.", style = MaterialTheme.typography.bodySmall)
-    }
+    CrashLogSection()
+    ScanLogSection()
 }

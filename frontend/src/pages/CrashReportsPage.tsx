@@ -34,15 +34,18 @@ export function CrashReportsPage() {
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  // Real crashes and the app's diagnostic logs (scan log, USB test) arrive
+  // through the same endpoint; shown apart (user, 2026-12-21).
+  const [kind, setKind] = useState<"crash" | "log">("crash");
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedQuery]);
+  }, [debouncedQuery, kind]);
 
   const { data, error, loading } = usePolling(
-    () => api.crashReports(`?limit=${PAGE_SIZE}&page=${page}${searchQueryPart(debouncedQuery)}`),
+    () => api.crashReports(`?limit=${PAGE_SIZE}&page=${page}&kind=${kind}${searchQueryPart(debouncedQuery)}`),
     15000,
-    [page, debouncedQuery, refreshKey],
+    [page, debouncedQuery, refreshKey, kind],
   );
   const reports = data?.results ?? [];
 
@@ -68,11 +71,22 @@ export function CrashReportsPage() {
 
   return (
     <section>
-      <h1>Crash reports</h1>
+      <h1>Crash reports &amp; logs</h1>
+      <div className="band-selector">
+        <button className={kind === "crash" ? "active" : ""} onClick={() => setKind("crash")}>
+          Crashes
+        </button>
+        <button className={kind === "log" ? "active" : ""} onClick={() => setKind("log")}>
+          Scan logs
+        </button>
+      </div>
       <p className="page-hint">
-        Sent from the Android app's Settings → Diagnostics screen after a crash. Each report carries the exact
-        stack trace and device info needed to diagnose it — copy it as-is to read, or copy it as a ready-to-paste
-        prompt for fixing the underlying bug.
+        {kind === "crash"
+          ? "Sent from the Android app's Settings → Diagnostics screen after a crash. Each report carries the exact " +
+            "stack trace and device info needed to diagnose it — copy it as-is to read, or copy it as a ready-to-paste " +
+            "prompt for fixing the underlying bug."
+          : "Diagnostic logs sent with \"Send scan log\" or 📤 Log (phone Settings, USB adapter Settings, Hunt): " +
+            "what scanning, the USB capture and Hunt did, step by step. Not crashes."}
       </p>
 
       <TableControls searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search device, sensor, app version…" />
@@ -84,7 +98,9 @@ export function CrashReportsPage() {
 
       {data && data.count === 0 && (
         <p className="empty-state">
-          {debouncedQuery.trim() ? "No crash reports match your search." : "No crash reports received yet."}
+          {debouncedQuery.trim()
+            ? `No ${kind === "crash" ? "crash reports" : "logs"} match your search.`
+            : `No ${kind === "crash" ? "crash reports" : "logs"} received yet.`}
         </p>
       )}
 
@@ -124,12 +140,14 @@ export function CrashReportsPage() {
                         <td colSpan={5}>
                           <pre className="build-log">{report.stack_trace}</pre>
                           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", margin: "0.5rem 0" }}>
-                            <button onClick={() => copyText("Raw crash log", `${report.occurred_at}\n${report.stack_trace}`)}>
-                              Copy raw crash log
+                            <button onClick={() => copyText(kind === "crash" ? "Raw crash log" : "Log", `${report.occurred_at}\n${report.stack_trace}`)}>
+                              {kind === "crash" ? "Copy raw crash log" : "Copy log"}
                             </button>
-                            <button onClick={() => copyText("Claude Code prompt", buildClaudeCodePrompt(report))}>
-                              Copy as Claude Code prompt
-                            </button>
+                            {kind === "crash" && (
+                              <button onClick={() => copyText("Claude Code prompt", buildClaudeCodePrompt(report))}>
+                                Copy as Claude Code prompt
+                              </button>
+                            )}
                             <button onClick={() => handleDelete(report.id)} className="danger-button">
                               Delete
                             </button>
@@ -142,7 +160,7 @@ export function CrashReportsPage() {
               })}
             </tbody>
           </table>
-          <Pager page={page} pageSize={PAGE_SIZE} total={data.count} onPageChange={setPage} noun="crash reports" />
+          <Pager page={page} pageSize={PAGE_SIZE} total={data.count} onPageChange={setPage} noun={kind === "crash" ? "crash reports" : "logs"} />
         </>
       )}
     </section>

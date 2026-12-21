@@ -148,5 +148,16 @@ class HuntMathTest {
             400L to 0.2f, 420L to 2.8f, 460L to 0.1f)
         assertEquals(2, samples.count { (t, m) -> d.feed(t, m) })
     }
+
+    @Test
+    fun walkGradientPointsWhereWalksGotWarmer() {
+        assertNull(HuntMath.walkGradient(emptyList()))
+        // East +6 dB, north -2 dB (colder north): mostly east, a little south.
+        val g = HuntMath.walkGradient(listOf(HuntWalk(0, 90f, 6f, 8), HuntWalk(1, 0f, -2f, 8)))!!
+        assertEquals(108f, g.first, 1f)
+        // A single colder walk points back the way you came.
+        assertEquals(180f, HuntMath.walkGradient(listOf(HuntWalk(0, 0f, -8f, 6)))!!.first, 0.5f)
+        assertNull(HuntMath.walkGradient(listOf(HuntWalk(0, 0f, 1f, 6))))
+    }
 }
 

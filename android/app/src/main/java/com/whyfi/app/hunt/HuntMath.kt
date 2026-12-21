@@ -29,6 +29,9 @@ data class HuntDirection(
     val secondDeg: Float? = null,
 )
 
+/** One finished walk of the walk check: which way, how far, what changed. */
+data class HuntWalk(val atMs: Long, val headingDeg: Float, val deltaDb: Float, val steps: Int)
+
 /** Which USB antenna port has the directional antenna (the other one has
  * the omni), for Hunt's aim: OFF = no directional antenna. */
 enum class AimAntenna(val label: String) { OFF("off"), A("A"), B("B") }
@@ -206,6 +209,26 @@ object HuntMath {
             else -> "$steps steps: $change, no change"
         }
     }
+
+    /** Where the signal rises according to [walks]: each walk pulls toward
+     * its heading by how much it gained (a loss pulls the other way), the
+     * sum's direction is the answer. Works with any one antenna and with
+     * Bluetooth, where turning on the spot shows little. Null below
+     * [WALK_MIN_DB]; else bearing to strength in dB. */
+    fun walkGradient(walks: Collection<HuntWalk>): Pair<Float, Float>? {
+        if (walks.isEmpty()) return null
+        var x = 0.0; var y = 0.0
+        for (w in walks) {
+            val a = Math.toRadians(w.headingDeg.toDouble())
+            x += w.deltaDb * kotlin.math.cos(a); y += w.deltaDb * kotlin.math.sin(a)
+        }
+        val strength = kotlin.math.hypot(x, y).toFloat()
+        if (strength < WALK_MIN_DB) return null
+        return normalize(Math.toDegrees(kotlin.math.atan2(y, x)).toFloat()) to strength
+    }
+
+    /** A walk arrow needs the walks to add up to at least this many dB. */
+    const val WALK_MIN_DB = 3f
 
     /** Aim values need a ring median this much below the peak to point. */
     const val AIM_MIN_LIFT_DB = 3f

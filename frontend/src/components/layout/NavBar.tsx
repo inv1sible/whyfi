@@ -16,7 +16,7 @@ const LINKS = [
   { to: "/remote", label: "Remote", icon: "remote" as const },
   { to: "/scans", label: "Manage Scans", icon: "scans" as const },
   { to: "/monitor-missions", label: "USB Monitoring", icon: "scans" as const },
-  { to: "/crash-reports", label: "Crash Reports", icon: "crash" as const },
+  { to: "/crash-reports", label: "Crashes & logs", icon: "crash" as const },
   { to: "/settings", label: "Settings", icon: "settings" as const },
 ];
 

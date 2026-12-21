@@ -195,7 +195,15 @@ class CrashReportViewSet(
         # load time (scans.views already imports sensors.authentication).
         from scans.views import apply_search
 
+        from .serializers import LOG_MARKER
+
         qs = CrashReport.objects.select_related("sensor").all()
+        # ?kind=crash|log separates real crashes from diagnostic logs.
+        kind = self.request.query_params.get("kind")
+        if kind == "log":
+            qs = qs.filter(stack_trace__contains=LOG_MARKER)
+        elif kind == "crash":
+            qs = qs.exclude(stack_trace__contains=LOG_MARKER)
         return apply_search(
             qs,
             self.request,

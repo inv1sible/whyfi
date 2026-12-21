@@ -283,7 +283,7 @@ private fun WhyfiApp(
                         service = service,
                         settingsRepository = settingsRepository,
                         toggle = { WorkspaceToggle(workspace, switchWorkspace) },
-                        setup = { AdapterSettings(settingsRepository) },
+                        setup = { AdapterSettings(settingsRepository, themePreference, onThemePreferenceChange) },
                     )
                 }
             }

@@ -37,7 +37,7 @@ object ScanLogSend {
 }
 
 /** Lines of the step log sent with "Send scan log": several passes' worth. */
-const val SCAN_LOG_SEND_LINES = 400
+const val SCAN_LOG_SEND_LINES = 1500
 
 /** A "Send log" button with its result below; hidden without a server. */
 @Composable

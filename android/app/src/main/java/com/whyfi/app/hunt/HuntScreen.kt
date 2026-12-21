@@ -66,7 +66,8 @@ fun HuntBarActions(session: HuntSession) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.material3.TextButton({ session.reset() }) { Text("Reset") }
         // Aim: which port has the directional antenna, tap to cycle off → A → B.
-        if (s.target?.source?.supportsAim == true) {
+        // Only with two antennas that both deliver (s.antennas, found by the source).
+        if (s.target?.source?.supportsAim == true && s.antennas != 1) {
             androidx.compose.material3.TextButton({
                 session.setAim(AimAntenna.entries[(s.aim.ordinal + 1) % AimAntenna.entries.size])
             }) { Text("Aim ${s.aim.label}") }
@@ -98,7 +99,7 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                     s.lost -> (if (s.readings == 0) "waiting" else "not heard") + (s.info?.let { " · $it" } ?: "…")
                     else -> "%.0f/s".format(s.perSecond)
                 },
-                if (s.chainA != null && s.chainB != null) "A ${s.chainA} · B ${s.chainB}" else null,
+                if (s.antennas == 1) "1 antenna" else if (s.chainA != null && s.chainB != null) "A ${s.chainA} · B ${s.chainB}" else null,
             ).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, maxLines = 1,
             color = when {
@@ -137,7 +138,7 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
             }
         }
         SignalMeter(s.smoothed, s.peak, dim)
-        if (s.aim != AimAntenna.OFF) AimMeter(s.aimDb?.takeIf { !s.paused }?.let { it - s.aimCentre })
+        if (s.aiming) AimMeter(s.aimDb?.takeIf { !s.paused }?.let { it - s.aimCentre })
         Sparkline(s.history, Modifier.fillMaxWidth().height(36.dp))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             DirectionRing(s, Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
@@ -280,6 +281,26 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
                     val p = Offset(c.x + (radius - band / 2) * cos(a).toFloat(), c.y + (radius - band / 2) * sin(a).toFloat())
                     drawCircle(Color.Black, band * 0.42f, p, style = Stroke(4f))
                 }
+                // Walk arrow: where the last walks say it gets warmer. A full
+                // arrow (dashed look: tertiary colour) when the ring has none,
+                // else just a marker outside the ring.
+                s.walkBearing?.let { deg ->
+                    val a = Math.toRadians((deg - 90f).toDouble())
+                    val walkColor = Color(0xFF26A69A)
+                    if (s.direction.bearingDeg == null) {
+                        val tip = Offset(c.x + (radius - band - 12f) * cos(a).toFloat(), c.y + (radius - band - 12f) * sin(a).toFloat())
+                        drawLine(walkColor, c, tip, strokeWidth = 10f, cap = StrokeCap.Round,
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(28f, 18f)))
+                        for (sgn in listOf(-1, 1)) {
+                            val b = a + sgn * Math.toRadians(150.0)
+                            drawLine(walkColor, tip, Offset(tip.x + 38f * cos(b).toFloat(), tip.y + 38f * sin(b).toFloat()),
+                                strokeWidth = 10f, cap = StrokeCap.Round)
+                        }
+                    } else {
+                        val p = Offset(c.x + (radius + 14f) * cos(a).toFloat(), c.y + (radius + 14f) * sin(a).toFloat())
+                        drawCircle(walkColor, 9f, p)
+                    }
+                }
                 // The second lobe: thinner, half transparent (maybe the real one).
                 s.direction.secondDeg?.let { deg ->
                     val a = Math.toRadians((deg - 90f).toDouble())
@@ -315,7 +336,8 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
                     (if (close) " · very close" else "") +
                     (s.direction.secondDeg?.let { "\nthin arrow: " + HuntMath.turnLabel(HuntMath.turn(it, s.headingDeg)) } ?: "")
                 close -> "very close: walk and follow the number"
-                s.direction.coverageDeg < (if (s.aim != AimAntenna.OFF) 90 else 180) -> "turn slowly · ${s.direction.coverageDeg}° so far"
+                s.walkBearing != null && s.headingDeg != null -> "🚶 from your walks: " + HuntMath.turnLabel(HuntMath.turn(s.walkBearing, s.headingDeg))
+                s.direction.coverageDeg < (if (s.aiming) 90 else 180) -> "turn slowly · ${s.direction.coverageDeg}° so far, or walk a few steps"
                 else -> "no clear direction: move a few metres"
             },
             style = MaterialTheme.typography.labelLarge,

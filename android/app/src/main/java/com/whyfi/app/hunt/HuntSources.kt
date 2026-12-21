@@ -23,6 +23,9 @@ interface HuntSink {
     fun info(message: String) {}
     /** A line for the scan log (Settings → Send scan log). */
     fun log(message: String) {}
+    /** How many antennas actually deliver signal (USB adapter: 1 or 2),
+     * with a short note, e.g. "antenna B silent". */
+    fun antennas(count: Int, note: String) {}
 }
 
 /** Delivers readings of one device while started. */
@@ -94,7 +97,10 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
     override val name = "USB adapter"
     override val supportsAim = true
 
+    @Volatile private var aimOn = false
+
     override fun setAim(on: Boolean) {
+        aimOn = on
         if (UsbMonitorNative.loadError == null) UsbMonitorNative.setHuntSplit(on)
     }
 
@@ -111,6 +117,16 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
             var lastInfo = 0L
             var lastLog = huntNowMs()
             val window = mutableListOf<Int>()  // signal values since the last log line
+            // Antennas: frames with each path's own value while both paths
+            // listen (aim not alternating them). One path silent = no antenna.
+            var withPath = 0; var withA = 0; var withB = 0
+            var reported = -1
+            fun judge(count: Int, note: String) {
+                if (count == reported) return
+                reported = count
+                sink.log("hunt usb antennas: $count connected ($note)")
+                sink.antennas(count, note)
+            }
             while (isActive) {
                 val now = huntNowMs()
                 val flat = UsbMonitorNative.huntReadings()
@@ -126,6 +142,19 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                         sink.log("hunt usb: heard on channel ${reading.channel}, staying there")
                     }
                     window += reading.rssi
+                    if (!aimOn && (reading.chainA != null || reading.chainB != null)) {
+                        withPath++
+                        if (reading.chainA != null) withA++
+                        if (reading.chainB != null) withB++
+                        if (withPath >= ANTENNA_SAMPLE) {
+                            when {
+                                withA >= withPath * 3 / 10 && withB >= withPath * 3 / 10 -> judge(2, "both antennas heard")
+                                withB <= withPath / 20 -> judge(1, "antenna B silent")
+                                withA <= withPath / 20 -> judge(1, "antenna A silent")
+                            }
+                            withPath = 0; withA = 0; withB = 0
+                        }
+                    }
                     sink.reading(reading)
                     i += 5
                 }
@@ -150,6 +179,7 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                     val frames = stats.getOrElse(UsbMonitorNative.Stat.HUNT_FRAMES.ordinal) { 0L }
                     val withSignal = stats.getOrElse(UsbMonitorNative.Stat.HUNT_WITH_RSSI.ordinal) { 0L }
                     val tuned = stats.getOrElse(UsbMonitorNative.Stat.CURRENT_CHANNEL.ordinal) { 0L }
+                    if (receiving && UsbMonitorNative.rxChains() == 1) judge(1, "adapter has one antenna path")
                     sink.info(when {
                         !receiving -> "capture not receiving"
                         locked == null -> "searching channels (now $tuned) · $frames frames"
@@ -166,7 +196,8 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                             "hunt usb diag: cck ${d[0]} (agc dBm ${r(d[2], d[3])}), ofdm ${d[1]} (gain dBm ${r(d[4], d[5])}, " +
                                 "pwdb dBm ${r(d[6], d[7])}), last rate ${d[8]} agc ${d[9]} gainA ${d[10]} pwdb ${d[11]}")
                         if (d.size >= 19 && d[12] + d[15] > 0) sink.log(
-                            "hunt usb antennas: A ${d[12]} (dBm ${r(d[13], d[14])}), B ${d[15]} (dBm ${r(d[16], d[17])}), switches ${d[18]}")
+                            "hunt usb antennas: A ${d[12]} (dBm ${r(d[13], d[14])}), B ${d[15]} (dBm ${r(d[16], d[17])}), switches ${d[18]}" +
+                                if (d.size >= 23) ", split ${d[19]}, path ${d[20]}, chains ${d[21]}, switchable ${d[22]}" else "")
                     }
                 }
                 delay(100)
@@ -181,6 +212,8 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
 
     private companion object {
         const val SILENT_UNLOCK_MS = 8_000L
+        /** Frames with per-antenna values judged at a time for the antenna count. */
+        const val ANTENNA_SAMPLE = 60
     }
 }
 
