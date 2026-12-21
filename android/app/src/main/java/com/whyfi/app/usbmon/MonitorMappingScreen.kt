@@ -361,7 +361,7 @@ internal fun MonitorMapTargetSelector(
         selectedId = current?.mac,
         selectedDetail = current?.let { "${it.readings} readings" },
         onSelect = onSelect,
-        seenWithinMin = seenWithinMin, seenCounts = null, onSeenWithin = onSeenWithin.takeIf { huntActions == null },
+        seenWithinMin = seenWithinMin, seenCounts = null, onSeenWithin = null,  // time: the slider by Start/Stop
         modifier = modifier,
         allLabel = "All devices", allDetail = "${targets.size} pinned",
         emptyHint = "Star an AP or station (☆) to focus it here.",

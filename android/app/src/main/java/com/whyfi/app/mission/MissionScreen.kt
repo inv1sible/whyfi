@@ -134,7 +134,6 @@ fun MissionScreen(
     var clockMs by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2_000); clockMs = android.os.SystemClock.elapsedRealtime() } }
     val fixInfos = fixes.values.map { it.toFixInfo(clockMs) }
-    val bestFix = fixInfos.filter { it.ageMs < 120_000 }.minByOrNull { it.accuracyM } ?: fixInfos.minByOrNull { it.ageMs }
 
     // The 250m near-filter keeps a favorited target's sightings from some
     // other place entirely (a travel router, a BLE device that moved) from
@@ -164,16 +163,16 @@ fun MissionScreen(
     fun selectOrRetarget(target: MissionTarget) = runTarget(target, nearRadius)
 
     // Display options (controls bar). Accuracy, cones, close readings and
-    // reading dots only change the drawing; "24 h" and "Latest" filter what
-    // was loaded (server or phone alike). "Latest" is the newest session:
-    // readings with no gap over 30 min (LocalMissionPoints.latestSession).
+    // reading dots only change the drawing; "Latest" filters what was
+    // loaded (server or phone alike) to the newest session: readings with no
+    // gap over 30 min (LocalMissionPoints.latestSession). Time ranges are the
+    // slider next to Start/Stop only (user, 2026-12-21).
     var showAccuracy by rememberSaveable { mutableStateOf(false) }
     var showCones by rememberSaveable { mutableStateOf(true) }
     var showClose by rememberSaveable { mutableStateOf(true) }
     var showReadings by rememberSaveable { mutableStateOf(true) }
-    var last24h by rememberSaveable { mutableStateOf(false) }
     var latest by rememberSaveable { mutableStateOf(false) }
-    // ⏱ Seen: only readings from the last few minutes (same chip as USB).
+    // ⏱ time slider: only readings from the last 1 min … 30 d, or all.
     val settings = remember { com.whyfi.app.data.SettingsRepository(context) }
     var seenWithinMin by remember { mutableIntStateOf(settings.missionSeenWithinMin) }
     var wallNow by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -181,10 +180,8 @@ fun MissionScreen(
     var follow by rememberSaveable { mutableStateOf(false) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
-    val now = remember(uiState.points, last24h) { System.currentTimeMillis() }
-    val shown = remember(uiState.points, last24h, latest, now, seenWithinMin, wallNow) {
-        val day = if (!last24h) uiState.points else uiState.points.filter { (it.atMs ?: 0L) >= now - DAY_MS }
-        val session = if (latest) LocalMissionPoints.latestSession(day) else day
+    val shown = remember(uiState.points, latest, seenWithinMin, wallNow) {
+        val session = if (latest) LocalMissionPoints.latestSession(uiState.points) else uiState.points
         if (seenWithinMin <= 0) session else session.filter { (it.atMs ?: 0L) >= wallNow - seenWithinMin * 60_000L }
     }
     // The server's estimate covers every reading; once filtered, the cone
@@ -248,7 +245,7 @@ fun MissionScreen(
             seenWithinMin = seenWithinMin,
             seenCounts = uiState.target?.let { "${shown.size}/${uiState.points.size}" },
             // Hunt is live by nature: no time range there, its buttons instead.
-            onSeenWithin = if (hunting) null else ({ minutes -> seenWithinMin = minutes; settings.missionSeenWithinMin = minutes }),
+            onSeenWithin = null,
             trailing = if (hunting && hunt != null) ({ com.whyfi.app.hunt.HuntBarActions(hunt) }) else null,
             emptyHint = "No favorites yet. Star a Wi‑Fi network, BLE device or cell tower in its results (Scan → Wi‑Fi/BLE/Cellular) to track it here.",
             onToggleFavorite = { id ->
@@ -292,10 +289,7 @@ fun MissionScreen(
                 rangeM = radioRangeM(uiState.target?.kind),
                 follow = follow,
                 recenter = recenter,
-                extraOverlay = hunt?.takeIf { it.record != null }?.walkOverlay,
             )
-            // The hunt's walk, pinned to the map by the user.
-            if (hunt?.record != null) com.whyfi.app.hunt.WalkMapPanel(hunt, Modifier.align(Alignment.TopStart))
             MapDetailsPanel(showDetails, Modifier.align(Alignment.TopCenter)) {
                 LocationFixList(context, fixInfos, {
                     locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -326,9 +320,7 @@ fun MissionScreen(
                 MapLayerChip("Cones", showCones) { showCones = !showCones }
                 MapLayerChip("Close", showClose) { showClose = !showClose }
                 MapLayerChip("Readings", showReadings) { showReadings = !showReadings }
-                // One or the other: the latest session, or the last 24 h.
-                MapLayerChip("24 h", last24h) { last24h = !last24h; if (last24h) latest = false }
-                MapLayerChip("Latest", latest) { latest = !latest; if (latest) last24h = false }
+                MapLayerChip("Latest session", latest) { latest = !latest }
             }
         }
 
@@ -343,27 +335,19 @@ fun MissionScreen(
                     if (uiState.isTracking) Button({ missionController.stop() }) { Text("Stop") }
                     else Button({ uiState.target?.let { missionController.start(it, service, nearRadius) } },
                         enabled = uiState.target != null) { Text("Start") }
-                    Text(
-                        when {
-                            !hasLocation -> "Track needs location permission."
-                            !locationOn -> "Location is off."
-                            else -> listOfNotNull(
-                                bestFix?.let { fixSummary(it.provider, it.accuracyM) } ?: "No recent fix",
-                                (statusBarText(uiState.copy(points = shown)) +
-                                    when {
-                                        uiState.target == null -> ""
-                                        seenWithinMin > 0 -> " (last $seenWithinMin min)"
-                                        latest -> " (latest session)"
-                                        last24h -> " (last 24 h)"
-                                        else -> ""
-                                    }).takeIf { it.isNotBlank() },
-                            ).joinToString(" · ")
-                        },
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        color = if (uiState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // The time slider; the status it replaced is in ⓘ (fixes,
+                    // readings shown). Only a problem or the next step shows here.
+                    val problem = when {
+                        !hasLocation -> "Track needs location permission."
+                        !locationOn -> "Location is off."
+                        uiState.error != null || uiState.target == null || uiState.isLoading -> statusBarText(uiState)
+                        else -> null
+                    }
+                    if (problem != null) Text(problem, modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                        color = if (uiState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    else com.whyfi.app.mission.TimeRangeSlider(seenWithinMin, "${shown.size}/${uiState.points.size}",
+                        { minutes -> seenWithinMin = minutes; settings.missionSeenWithinMin = minutes }, Modifier.weight(1f))
                     if (!hasLocation) TextButton({
                         locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                     }) { Text("Allow") }
@@ -377,7 +361,6 @@ fun MissionScreen(
     }
 }
 
-private const val DAY_MS = 24 * 60 * 60 * 1000L
 
 /** Accuracy circles: a light blue, behind the cones. */
 private const val ACCURACY_ARGB = 0x5560A5FA

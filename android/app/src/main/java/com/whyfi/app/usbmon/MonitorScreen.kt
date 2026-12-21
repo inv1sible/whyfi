@@ -726,6 +726,8 @@ private fun MonitorWorkspace(
                 }, activeLogPath = state.missionLogPath.takeIf { state.running },
                 modifier = Modifier.weight(1f))
         } else if (selected == MonitorTab.MAPPING) {
+          // No search line on the map, so a query typed in a list tab doesn't filter it.
+          @Suppress("NAME_SHADOWING") val searchKeep: Set<String>? = null
           // The hunted device counts as a map target even while the map (which
           // reports the targets) isn't shown, and when it isn't a favorite.
           val huntingTarget = hunt.state.collectAsState().value.target
@@ -742,7 +744,7 @@ private fun MonitorWorkspace(
                   selectedLocationMac = mac
                   if (mac == null) focusedKind = null else followMe = false
               },
-              seenWithinMin, setSeenWithin,
+              seenWithinMin, {},
               trailing = if (focusMac == null || replaying) null else ({
                   com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on ->
                       if (on) startHunt(focusMac) else hunt.showing = false
@@ -769,9 +771,7 @@ private fun MonitorWorkspace(
                 Modifier.fillMaxSize(), onUserPan = { followMe = false }, liveLocations = frozenLocations.orEmpty(),
                 onLocationPermissionChanged = { locationPermissionRevision++ },
                 layers = MonitorMapLayers(mapAccuracy, mapCones, mapReadings, mapPath),
-                extraOverlay = hunt.takeIf { it.record != null && !replaying }?.walkOverlay)
-            // The hunt's walk, pinned to the map by the user.
-            if (hunt.record != null && !replaying) com.whyfi.app.hunt.WalkMapPanel(hunt, Modifier.align(Alignment.TopStart))
+                )
             // Same buttons and layers as the phone's Mission map, on the map
             // itself, live and in replay (mission.MapOverlayControls).
             com.whyfi.app.mission.MapOverlayControls(
@@ -863,8 +863,9 @@ private fun MonitorWorkspace(
                             else Button(startMonitor, enabled = !starting && continuingMissionId == null && selectedDevice != null) {
                                 Text(if (starting) "Starting…" else "Start")
                             }
-                            Text(locationSummary, modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            // The time slider; the status it replaced is in ⓘ (user, 2026-12-21).
+                            com.whyfi.app.mission.TimeRangeSlider(seenWithinMin,
+                                "${ageBase.size - staleMacs.size}/${ageBase.size}", setSeenWithin, Modifier.weight(1f))
                         }
                     } else {
                         Text(if (selected == MonitorTab.MAPPING) locationSummary
@@ -909,7 +910,8 @@ private fun MonitorWorkspace(
                 }
             }
         }
-        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) MonitorSearchBar(searchQuery,
+        // Not on the map (user, 2026-12-21: "remove the search line in map view").
+        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP && selected != MonitorTab.MAPPING) MonitorSearchBar(searchQuery,
             searchKeep?.let { keep -> "${ageBase.count { it.first.mac in keep }}/${ageBase.size}" }) { searchQuery = it }
         // MAPPING: the device focus is a dropdown above the map (MonitorMapTargetSelector).
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.MAPPING && selected != MonitorTab.SETUP) {

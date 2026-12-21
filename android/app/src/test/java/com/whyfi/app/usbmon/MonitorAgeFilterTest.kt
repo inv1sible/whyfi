@@ -41,4 +41,17 @@ class MonitorAgeFilterStaleTest {
         assertEquals(emptySet<String>(), MonitorAgeFilter.staleMacs(rows, 15, favorites = setOf("aa:00:00:00:00:03")))
         assertEquals(emptySet<String>(), MonitorAgeFilter.staleMacs(rows, 0, favorites = emptySet()))
     }
+
+    @org.junit.Test
+    fun sliderStepsAndLabels() {
+        val steps = MonitorAgeFilter.SLIDER_STEPS
+        assertEquals(0, steps.last())
+        assertEquals(steps.lastIndex, MonitorAgeFilter.sliderIndex(0))
+        assertEquals(steps.indexOf(5), MonitorAgeFilter.sliderIndex(5))
+        assertEquals(steps.indexOf(60), MonitorAgeFilter.sliderIndex(55))  // an old setting snaps to the nearest step
+        assertEquals("5 min", MonitorAgeFilter.span(5))
+        assertEquals("2 h", MonitorAgeFilter.span(120))
+        assertEquals("7 d", MonitorAgeFilter.span(10080))
+        assertEquals("all", MonitorAgeFilter.span(0))
+    }
 }
