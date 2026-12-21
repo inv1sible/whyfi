@@ -3,7 +3,8 @@
 How to walk up to one access point or client with the USB adapter: the
 Hunt view, aiming with two antennas, and how not to be fooled by reflections.
 
-> 🚧 **TODO:** Aim, walk check and second arrow are in test builds v142/v143
+> 🚧 **TODO:** Aim, walk check, second arrow, antenna detection and the walk
+> arrow are in test builds v142–v144
 > (branch `devourer-update`). Update this page after the field test and add
 > a Hunt screenshot with the target card.
 
@@ -52,6 +53,20 @@ Hunt view, aiming with two antennas, and how not to be fooled by reflections.
 6. Close in (stronger than −25 dBm): stop turning; walk and follow the
    number and the Geiger sound.
 
+## One antenna or Bluetooth
+
+Without a second antenna (or hunting a Bluetooth device with the phone) Hunt
+has no aim; **Aim** is hidden and the status says *1 antenna*.
+
+- **Turn on the spot** with the phone against your chest: your body shadows
+  the signal from behind, the arrow points away from the weakest direction.
+  Bluetooth devices send about once a second, so turn slowly (a full turn in
+  about 20 s).
+- **Walk** a few metres in different directions and stop each time. Every
+  walk check adds to the **walk arrow** (dashed, green): where the signal
+  rose. With two or three walks at an angle it points at the device, even
+  where turning shows nothing.
+
 ## Reflections
 
 Indoors a wall, window or metal cabinet can bounce the signal back as
@@ -79,7 +94,7 @@ can tell them apart. What helps:
 | Big number | Signal in dBm (with aim: the omni antenna, which does not depend on pointing), warmer/colder, peak |
 | Aim bar | Panel minus omni, centred on this spot's average: orange right = pointing at it, blue left = away |
 | Ring | Up is where you face; each sector's colour is its signal relative to the rest. Grey gap = not yet measured |
-| Arrows | Thick: best direction. Thin: second candidate |
+| Arrows | Thick: best direction. Thin: second candidate. Dashed green: from your walks (green dot outside the ring when the ring has its own arrow) |
 
 Without aim (one antenna or the phone's Bluetooth) hold the phone against
 your chest: your body shadows the signal from behind, so the weakest

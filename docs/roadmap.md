@@ -42,6 +42,11 @@ In testing (branch `devourer-update`):
   distance and transmit power. On 2.4 GHz the adapter alternates antennas
   (RX path mask) because CCK beacons report no per-antenna value; whether the
   RTL8812AU honours that for CCK is the open question of the test.
+  Field-tested 2026-12-21: works well with a panel + omni on the AWUS036ACH,
+  the Geiger sound with aim helps most. v142–v144 add gyro heading, a target
+  card, a second arrow and walk check against reflections, antenna detection
+  (aim only with two antennas), a ring for one antenna / Bluetooth and a walk
+  arrow from the last walks.
 
 Next:
 
@@ -51,6 +56,15 @@ Next:
   [`usb-adapters.md`](usb-adapters.md).
 
 Ideas, not scheduled:
+
+- **Indoor tracking (pedestrian dead reckoning):** you set your start point
+  on the map (or a floor plan), steps and gyro heading draw your path, every
+  reading is placed on it, and the device's position is fitted from all of
+  them (signal falls off with distance). Builds on the walk check's step
+  detection and the walk arrow; heading needs aligning to north once.
+  After the install party.
+- **MT7921AU as receiver for raw radio samples (BirriaSDR):** noted, not
+  pursued.
 
 - **USB Bluetooth adapter for Hunt:** a Bluetooth stick with removable
   antennas, driven by the app over HCI (Android does not use external
