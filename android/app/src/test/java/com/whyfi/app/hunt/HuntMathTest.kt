@@ -171,9 +171,35 @@ class HuntMathTest {
     }
 
     @Test
-    fun pathPointsSkipStepsWithoutHeading() {
+    fun pathPointsStepWithoutHeadingStaysInPlace() {
         val p = HuntMath.pathPoints(listOf(HuntStep(0, null, null), HuntStep(1, 90f, -50f)), 1f)
-        assertEquals(2, p.size)
+        assertEquals(3, p.size)
+        assertEquals(0f, p[1].x, 0.01f)
         assertEquals(1f, p.last().x, 0.01f)
+    }
+
+    @Test
+    fun pathPointsTurn() {
+        val p = HuntMath.pathPoints(List(10) { HuntStep(0, 0f, null) }, 1f, turnDeg = 90f)
+        assertEquals(10f, p.last().x, 0.01f); assertEquals(0f, p.last().y, 0.01f)
+    }
+
+    @Test
+    fun fitWalkTurnsAndScales() {
+        // Walked 10 "steps" north; the tap says the end is 7 m east.
+        val (turn, step) = HuntMath.fitWalk(0.0, 10.0, 7.0, 0.0)!!
+        assertEquals(90f, turn, 0.01f)
+        assertEquals(0.7f, step, 0.001f)
+        // Too short to tell.
+        assertNull(HuntMath.fitWalk(0.0, 1.0, 5.0, 0.0))
+        // West of a northward walk: -90.
+        assertEquals(-90f, HuntMath.fitWalk(0.0, 10.0, -7.0, 0.0)!!.first, 0.01f)
+    }
+
+    @Test
+    fun metresRoundTrip() {
+        val (lat, lng) = HuntMath.offset(50.0, 8.0, 30.0, -20.0)
+        val (e, n) = HuntMath.metresBetween(50.0, 8.0, lat, lng)
+        assertEquals(30.0, e, 0.01); assertEquals(-20.0, n, 0.01)
     }
 }

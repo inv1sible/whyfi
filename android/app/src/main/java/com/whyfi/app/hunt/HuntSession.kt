@@ -96,6 +96,11 @@ class HuntSession(private val context: Context) {
     /** Map or Hunt view, shared by the screen that hosts both. */
     var showing by mutableStateOf(false)
 
+    /** The walk on the map: where it starts, its turn and step length. */
+    val walkMap = WalkMapState()
+    /** Drawn on whichever map shows (Mission or USB). */
+    val walkOverlay by lazy { WalkOverlay(this) }
+
     private var source: AutoCloseable? = null
     private var ticker: Job? = null
     private var running = false
@@ -160,17 +165,44 @@ class HuntSession(private val context: Context) {
     private val rotation = FloatArray(9)
     private val headingListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            SensorManager.getRotationMatrixFromVector(rotation, event.values)
-            // The way the operator faces: the phone's back (-Z) when it is held
-            // upright against the chest, its top (Y) when it lies flat.
-            val backE = -rotation[2]; val backN = -rotation[5]
-            val topE = rotation[1]; val topN = rotation[4]
-            val (e, n) = if (hypot(backE, backN) > hypot(topE, topN)) backE to backN else topE to topN
-            val deg = HuntMath.normalize(Math.toDegrees(atan2(e.toDouble(), n.toDouble())).toFloat())
-            _state.value = _state.value.copy(headingDeg = deg)
+            _state.value = _state.value.copy(headingDeg = facingDeg(event.values))
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    /** The way the operator faces: the phone's back (-Z) when it is held
+     * upright against the chest, its top (Y) when it lies flat. */
+    private fun facingDeg(values: FloatArray): Float {
+        SensorManager.getRotationMatrixFromVector(rotation, values)
+        val backE = -rotation[2]; val backN = -rotation[5]
+        val topE = rotation[1]; val topN = rotation[4]
+        val (e, n) = if (hypot(backE, backN) > hypot(topE, topN)) backE to backN else topE to topN
+        return HuntMath.normalize(Math.toDegrees(atan2(e.toDouble(), n.toDouble())).toFloat())
+    }
+
+    /** 🧭 on the map: one compass reading turns the gyro's zero to north,
+     * so the walk lies on the map the right way round. The USB adapter
+     * next to the phone can throw the compass off; "I'm here" is the
+     * better fix then. */
+    fun alignWalkToCompass(done: (String) -> Unit) {
+        val s = _state.value
+        if (!s.headingRelative) { walkMap.turnDeg = 0f; done("The hunt already uses the compass."); return }
+        val gyro = s.headingDeg ?: run { done("Start the hunt first: the gyro has no heading yet."); return }
+        val compass = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: run { done("This phone has no compass."); return }
+        sensors.registerListener(object : SensorEventListener {
+            var seen = 0
+            override fun onSensorChanged(event: SensorEvent) {
+                if (++seen < 5) return  // let the filter settle
+                sensors.unregisterListener(this)
+                val north = facingDeg(event.values)
+                val now = _state.value.headingDeg ?: gyro
+                val turn = ((north - now + 540f) % 360f) - 180f
+                walkMap.turnDeg = turn
+                done("Turned by the compass: %.0f°. Keep away from the USB adapter for this.".format(turn))
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }, compass, SensorManager.SENSOR_DELAY_UI)
     }
 
     val active: Boolean get() = _state.value.target != null

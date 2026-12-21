@@ -55,6 +55,7 @@ internal fun MonitorLocationMap(
     onEstimateTap: (String) -> Unit = {},
     onUserPan: () -> Unit = {},
     layers: MonitorMapLayers = MonitorMapLayers(),
+    extraOverlay: org.osmdroid.views.overlay.Overlay? = null,
 ) {
     val panAction = rememberUpdatedState(onUserPan)
     Column(modifier.clipToBounds()) {
@@ -66,6 +67,8 @@ internal fun MonitorLocationMap(
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
+                // Over-zoom past the tiles (19) so a walk through a flat is visible.
+                maxZoomLevel = 22.0
                 var downX = 0f
                 var downY = 0f
                 setOnTouchListener { view, event ->
@@ -141,6 +144,7 @@ internal fun MonitorLocationMap(
             map.overlays.clear()
             map.overlays.add(MonitorLocationOverlay(receiver, estimates, selectedMac,
                 selectedSamples, labels, if (layers.path) receiverPath.takeLast(800) else emptyList(), onEstimateTap, layers))
+            extraOverlay?.let { map.overlays.add(it) }
             map.invalidate()
         }) }
         // Legend in the ⓘ panel; only the required attribution stays on the map.
@@ -290,6 +294,8 @@ internal fun MonitorMissionMap(
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
+                // Over-zoom past the tiles (19) so a walk through a flat is visible.
+                maxZoomLevel = 22.0
                 setOnTouchListener { view, event ->
                     view.parent?.requestDisallowInterceptTouchEvent(
                         event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL)

@@ -84,6 +84,7 @@ internal fun MonitorMappingView(
     liveLocations: List<Location> = emptyList(),
     onLocationPermissionChanged: () -> Unit = {},
     layers: MonitorMapLayers = MonitorMapLayers(),
+    extraOverlay: org.osmdroid.views.overlay.Overlay? = null,
 ) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         onLocationPermissionChanged()
@@ -237,7 +238,7 @@ internal fun MonitorMappingView(
                     mapKey = logPath.orEmpty(), recenterToken = recenterToken.toString(),
                     focusToken = if (replay && followReceiver) replayCutoffMs.toString() else "",
                     followReceiver = followReceiver && mac == null,
-                    layers = layers,
+                    layers = layers, extraOverlay = extraOverlay,
                     receiverPath = receiverPath, onUserPan = onUserPan, onEstimateTap = { tappedMac ->
                         if (tappedMac in apTargetMacs) {
                             onSelectAp(tappedMac)

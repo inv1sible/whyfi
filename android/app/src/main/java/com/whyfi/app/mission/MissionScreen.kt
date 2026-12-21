@@ -292,7 +292,10 @@ fun MissionScreen(
                 rangeM = radioRangeM(uiState.target?.kind),
                 follow = follow,
                 recenter = recenter,
+                extraOverlay = hunt?.takeIf { it.record != null }?.walkOverlay,
             )
+            // The hunt's walk, pinned to the map by the user.
+            if (hunt?.record != null) com.whyfi.app.hunt.WalkMapPanel(hunt, Modifier.align(Alignment.TopStart))
             MapDetailsPanel(showDetails, Modifier.align(Alignment.TopCenter)) {
                 LocationFixList(context, fixInfos, {
                     locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -422,6 +425,7 @@ private fun MissionMap(
     rangeM: Double = DEFAULT_RANGE_M,
     follow: Boolean = false,
     recenter: Int = 0,
+    extraOverlay: org.osmdroid.views.overlay.Overlay? = null,
 ) {
     val density = LocalDensity.current.density
     val overlay = remember(points, livePosition, estimatedApex, here, showAccuracy, showCones, showClose, showReadings) {
@@ -462,6 +466,8 @@ private fun MissionMap(
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
+                // Over-zoom past the tiles (19) so a walk through a flat is visible.
+                maxZoomLevel = 22.0
                 // Zoomed out over Europe until the first fix arrives.
                 controller.setZoom(4.0)
                 controller.setCenter(GeoPoint(50.0, 10.0))
@@ -480,6 +486,7 @@ private fun MissionMap(
             val mapView = frame.getChildAt(0) as MapView
             mapView.overlays.clear()
             overlay?.let { mapView.overlays.add(it) }
+            extraOverlay?.let { mapView.overlays.add(it) }
             val key = listOf(camera, recenter)
             if (camera != null && framedOn[0] != key) {
                 framedOn[0] = key

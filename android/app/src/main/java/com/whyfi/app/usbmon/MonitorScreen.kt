@@ -764,7 +764,10 @@ private fun MonitorWorkspace(
                 }, onFavoriteAp = toggleFavorite,
                 Modifier.fillMaxSize(), onUserPan = { followMe = false }, liveLocations = frozenLocations.orEmpty(),
                 onLocationPermissionChanged = { locationPermissionRevision++ },
-                layers = MonitorMapLayers(mapAccuracy, mapCones, mapReadings, mapPath))
+                layers = MonitorMapLayers(mapAccuracy, mapCones, mapReadings, mapPath),
+                extraOverlay = hunt.takeIf { it.record != null && !replaying }?.walkOverlay)
+            // The hunt's walk, pinned to the map by the user.
+            if (hunt.record != null && !replaying) com.whyfi.app.hunt.WalkMapPanel(hunt, Modifier.align(Alignment.TopStart))
             // Same buttons and layers as the phone's Mission map, on the map
             // itself, live and in replay (mission.MapOverlayControls).
             com.whyfi.app.mission.MapOverlayControls(

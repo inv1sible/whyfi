@@ -273,19 +273,48 @@ object HuntMath {
     data class PathPoint(val x: Float, val y: Float, val dbm: Float?)
 
     /** Dead reckoning in its simplest form: each step [stepM] metres the way
-     * the phone faced. Steps without a heading are skipped. */
-    fun pathPoints(steps: List<HuntStep>, stepM: Float): List<PathPoint> {
+     * the phone faced, turned by [turnDeg]. One point per step (a step
+     * without a heading stays in place), so point i is where step i ended
+     * and point 0 the start. */
+    fun pathPoints(steps: List<HuntStep>, stepM: Float, turnDeg: Float = 0f): List<PathPoint> {
         var x = 0f; var y = 0f
-        val out = mutableListOf(PathPoint(0f, 0f, steps.firstOrNull()?.dbm))
+        val out = ArrayList<PathPoint>(steps.size + 1)
+        out += PathPoint(0f, 0f, steps.firstOrNull()?.dbm)
         steps.forEach { s ->
-            val h = s.headingDeg ?: return@forEach
-            val rad = Math.toRadians(h.toDouble())
-            x += (kotlin.math.sin(rad) * stepM).toFloat()
-            y += (kotlin.math.cos(rad) * stepM).toFloat()
+            s.headingDeg?.let { h ->
+                val rad = Math.toRadians((h + turnDeg).toDouble())
+                x += (kotlin.math.sin(rad) * stepM).toFloat()
+                y += (kotlin.math.cos(rad) * stepM).toFloat()
+            }
             out += PathPoint(x, y, s.dbm)
         }
         return out
     }
+
+    /** Metres east/north from (lat0, lng0) to (lat, lng); fine for a building. */
+    fun metresBetween(lat0: Double, lng0: Double, lat: Double, lng: Double): Pair<Double, Double> =
+        (lng - lng0) * M_PER_DEG * kotlin.math.cos(Math.toRadians(lat0)) to (lat - lat0) * M_PER_DEG
+
+    /** The point [east]/[north] metres from (lat0, lng0). */
+    fun offset(lat0: Double, lng0: Double, east: Double, north: Double): Pair<Double, Double> =
+        lat0 + north / M_PER_DEG to lng0 + east / (M_PER_DEG * kotlin.math.max(kotlin.math.cos(Math.toRadians(lat0)), 0.01))
+
+    /** "I'm here now": the turn (degrees) and step length that carry the
+     * walked vector ([walkedEast], [walkedNorth], measured with 1 m steps and
+     * no turn) onto the vector from the start to where the user tapped.
+     * Null when the walk is too short to tell (under [minWalked] steps' worth). */
+    fun fitWalk(walkedEast: Double, walkedNorth: Double, tapEast: Double, tapNorth: Double, minWalked: Double = 3.0): Pair<Float, Float>? {
+        val walked = kotlin.math.hypot(walkedEast, walkedNorth)
+        val tap = kotlin.math.hypot(tapEast, tapNorth)
+        if (walked < minWalked || tap < 0.5) return null
+        val turn = Math.toDegrees(kotlin.math.atan2(tapEast, tapNorth) - kotlin.math.atan2(walkedEast, walkedNorth)).toFloat()
+        val wrapped = ((turn + 540f) % 360f) - 180f
+        return wrapped to (tap / walked).toFloat().coerceIn(MIN_STEP_M, MAX_STEP_M)
+    }
+
+    const val M_PER_DEG = 111_320.0
+    const val MIN_STEP_M = 0.3f
+    const val MAX_STEP_M = 1.2f
 
 }
 
