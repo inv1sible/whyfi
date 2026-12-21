@@ -106,11 +106,16 @@ class HuntSession(private val context: Context) {
     /** Aim: directional minus omni of single frames both antennas heard. */
     private val pairRaw = ArrayDeque<Pair<Long, Float>>()
     private var lastAimLog = 0L
+    private var lastSampleAt = 0L
+    /** The current (or last ended) hunt, for its PDF report. */
+    var record: HuntRecord? = null
+        private set
     // Walk check: steps from linear acceleration; a walk ends 1.5 s after
     // its last step, is judged, and starts a fresh ring (a new spot).
     private val steps = StepDetector()
     private var walkSteps = 0
     private var lastStepAt = 0L
+    private var walkStartAt = 0L
     private var walkStartDbm: Float? = null
     private var walkStartArrow: Float? = null
     private val walkHeadings = mutableListOf<Float>()
@@ -125,6 +130,7 @@ class HuntSession(private val context: Context) {
             val s = _state.value
             if (now - lastStepAt > 2_000) {
                 walkSteps = 0
+                walkStartAt = now
                 walkStartDbm = s.smoothed
                 walkStartArrow = s.direction.bearingDeg
                 walkHeadings.clear()
@@ -132,6 +138,7 @@ class HuntSession(private val context: Context) {
             walkSteps++
             lastStepAt = now
             s.headingDeg?.let(walkHeadings::add)
+            record?.step(HuntStep(now, s.headingDeg, s.smoothed))
             _state.value = s.copy(walkSteps = walkSteps)
         }
 
@@ -179,6 +186,8 @@ class HuntSession(private val context: Context) {
         prefs.edit().putString(AIM_PREF, aim.name).apply()
         DiagnosticTrace.log(context, "hunt aim: directional antenna ${aim.label}")
         _state.value = _state.value.copy(aim = aim)
+        record?.event("Aim set to ${aim.label}")
+        record?.aimLabel = aim.label
         if (source != null) _state.value.target?.source?.setAim(_state.value.aiming)
         clearAim()
         resetDirection()  // the ring held the other kind of value
@@ -188,6 +197,8 @@ class HuntSession(private val context: Context) {
     private fun onAntennas(count: Int) {
         val before = _state.value.aiming
         _state.value = _state.value.copy(antennas = count)
+        if (record?.antennas != count) record?.event("Antennas delivering signal: $count")
+        record?.antennas = count
         if (_state.value.aiming != before) {
             if (source != null) _state.value.target?.source?.setAim(_state.value.aiming)
             clearAim()
@@ -209,6 +220,10 @@ class HuntSession(private val context: Context) {
         stop()
         _state.value = HuntState(target = target, soundOn = _state.value.soundOn, aim = _state.value.aim)
         DiagnosticTrace.log(context, "hunt target: ${target.label} via ${target.source.name}")
+        record = HuntRecord(target.label, target.id, target.source.name, target.details).also {
+            it.aimLabel = _state.value.aim.label
+            it.event("Target chosen: ${target.label} via ${target.source.name}")
+        }
         if (running) listen()
     }
 
@@ -223,12 +238,14 @@ class HuntSession(private val context: Context) {
         if (source != null) return
         val target = _state.value.target ?: return
         DiagnosticTrace.log(context, "hunt listening: ${target.label}")
+        record?.event("Listening started")
         _state.value = _state.value.copy(paused = false, error = null)
         source = target.source.start(scope, object : HuntSink {
             override fun reading(reading: HuntReading) { onReading(reading) }
             override fun error(message: String) {
                 _state.value = _state.value.copy(error = message)
                 DiagnosticTrace.log(context, "hunt error: $message")
+                record?.event("Error: $message")
             }
             override fun info(message: String) { _state.value = _state.value.copy(info = message) }
             override fun log(message: String) { DiagnosticTrace.log(context, message) }
@@ -246,6 +263,7 @@ class HuntSession(private val context: Context) {
         heading?.let { sensors.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI) }
         if (game != null || _state.value.headingRelative) resetDirection()  // a new zero
         _state.value = _state.value.copy(headingRelative = game != null)
+        record?.headingRelative = game != null
         sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let {
             sensors.registerListener(stepListener, it, SensorManager.SENSOR_DELAY_GAME)
         }
@@ -254,7 +272,10 @@ class HuntSession(private val context: Context) {
     }
 
     private fun pause() {
-        if (source != null) DiagnosticTrace.log(context, "hunt paused: ${_state.value.readings} readings")
+        if (source != null) {
+            DiagnosticTrace.log(context, "hunt paused: ${_state.value.readings} readings")
+            record?.event("Paused after ${_state.value.readings} readings")
+        }
         source?.close()
         source = null
         ticker?.cancel()
@@ -268,6 +289,7 @@ class HuntSession(private val context: Context) {
 
     /** Ends the hunt entirely (another device, leaving the tab, End hunt). */
     fun stop() {
+        if (_state.value.target != null) keepRing("Hunt ended")
         pause()
         raw.clear()
         clearAim()
@@ -283,6 +305,7 @@ class HuntSession(private val context: Context) {
 
     /** Start over at a new spot: peak, history and direction ring. */
     fun reset() {
+        keepRing("Reset")
         raw.clear()
         clearAim()
         clearBins()
@@ -296,6 +319,7 @@ class HuntSession(private val context: Context) {
 
     /** Forget the direction ring, e.g. after walking to a new spot. */
     fun resetDirection() {
+        keepRing(null)
         clearBins()
         val empty = FloatArray(HuntMath.BINS) { Float.NaN }
         _state.value = _state.value.copy(bins = empty, direction = HuntMath.direction(empty))
@@ -316,12 +340,28 @@ class HuntSession(private val context: Context) {
             if (walkDeg != null) walks.addLast(HuntWalk(now, walkDeg, end - start, walkSteps))
             while (walks.isNotEmpty() && walks.first().atMs < now - WALK_MEMORY_MS) walks.removeFirst()
             DiagnosticTrace.log(context, "hunt walk: $note (%.0f → %.0f dBm)".format(start, end))
+            record?.walk(HuntWalkRecord(walkStartAt, now, walkSteps, walkDeg, start, end, note))
             resetDirection()
             walkNoteAt = now
             _state.value = _state.value.copy(walkNote = note, walkBearing = HuntMath.walkGradient(walks)?.first)
         }
         walkSteps = 0
         _state.value = _state.value.copy(walkSteps = 0)
+    }
+
+    /** The ring as it stands, for the report. */
+    fun ringShot(): HuntRingShot {
+        val s = _state.value
+        return HuntRingShot(huntNowMs(), s.bins.toList(), s.direction.bearingDeg, s.direction.secondDeg, s.direction.coverageDeg, s.aiming)
+    }
+
+    /** Hunt report: a copy of the record with the ring as it stands now. */
+    fun reportRecord(): HuntRecord? = record?.snapshot(ringShot().takeIf { _state.value.target != null })
+
+    private fun keepRing(why: String?) {
+        val r = record ?: return
+        r.ring(ringShot())
+        why?.let { r.event(it) }
     }
 
     private fun clearBins() {
@@ -335,6 +375,7 @@ class HuntSession(private val context: Context) {
         if (s.target == null || s.paused) return@launch
         raw.addLast(reading)
         while (raw.size > 400) raw.removeFirst()
+        record?.let { it.readings++ }
         // Aim: each antenna's own readings (on 2.4 GHz they come in turns).
         val aiming = s.aiming
         if (aiming) {
@@ -419,6 +460,11 @@ class HuntSession(private val context: Context) {
                 direction.bearingDeg?.let { "%.0f°".format(it) } ?: "none",
                 s.headingDeg?.let { "%.0f°".format(it) } ?: "-",
                 if (s.headingRelative) " (gyro)" else " (compass)"))
+        }
+        if (now - lastSampleAt >= 1_000) {
+            lastSampleAt = now
+            record?.sample(HuntSample(now, s.smoothed, s.headingDeg, s.aimDb.takeIf { !aimStale && aiming },
+                s.perSecond, raw.lastOrNull()?.let { now - it.atMs <= HuntMath.LOST_AFTER_MS } ?: false))
         }
         _state.value = s.copy(
             aimDb = s.aimDb.takeIf { !aimStale },

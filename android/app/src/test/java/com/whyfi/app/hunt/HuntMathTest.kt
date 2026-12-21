@@ -159,5 +159,21 @@ class HuntMathTest {
         assertEquals(180f, HuntMath.walkGradient(listOf(HuntWalk(0, 0f, -8f, 6)))!!.first, 0.5f)
         assertNull(HuntMath.walkGradient(listOf(HuntWalk(0, 0f, 1f, 6))))
     }
-}
 
+    @Test
+    fun pathPointsWalkSquare() {
+        val steps = listOf(0f, 90f, 180f, 270f).flatMap { h -> List(10) { HuntStep(0, h, -60f) } }
+        val p = HuntMath.pathPoints(steps, 0.7f)
+        assertEquals(41, p.size)
+        assertEquals(0f, p[10].x, 0.01f); assertEquals(7f, p[10].y, 0.01f)
+        assertEquals(7f, p[20].x, 0.01f); assertEquals(7f, p[20].y, 0.01f)
+        assertEquals(0f, p.last().x, 0.01f); assertEquals(0f, p.last().y, 0.01f)
+    }
+
+    @Test
+    fun pathPointsSkipStepsWithoutHeading() {
+        val p = HuntMath.pathPoints(listOf(HuntStep(0, null, null), HuntStep(1, 90f, -50f)), 1f)
+        assertEquals(2, p.size)
+        assertEquals(1f, p.last().x, 0.01f)
+    }
+}

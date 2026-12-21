@@ -269,6 +269,24 @@ object HuntMath {
 
     /** 0 (−100 dBm) … 1 (−35 dBm and stronger): drives meter and sound. */
     fun level(dbm: Float): Float = ((dbm + 100f) / 65f).coerceIn(0f, 1f)
+    /** A point of the walked-path sketch in metres from the start (x east/right, y north/up). */
+    data class PathPoint(val x: Float, val y: Float, val dbm: Float?)
+
+    /** Dead reckoning in its simplest form: each step [stepM] metres the way
+     * the phone faced. Steps without a heading are skipped. */
+    fun pathPoints(steps: List<HuntStep>, stepM: Float): List<PathPoint> {
+        var x = 0f; var y = 0f
+        val out = mutableListOf(PathPoint(0f, 0f, steps.firstOrNull()?.dbm))
+        steps.forEach { s ->
+            val h = s.headingDeg ?: return@forEach
+            val rad = Math.toRadians(h.toDouble())
+            x += (kotlin.math.sin(rad) * stepM).toFloat()
+            y += (kotlin.math.cos(rad) * stepM).toFloat()
+            out += PathPoint(x, y, s.dbm)
+        }
+        return out
+    }
+
 }
 
 /** Steps from the phone's own acceleration (TYPE_LINEAR_ACCELERATION, no
@@ -289,4 +307,3 @@ class StepDetector(private val threshold: Float = 1.6f, private val refractoryMs
         return false
     }
 }
-

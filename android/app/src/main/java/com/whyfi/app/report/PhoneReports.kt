@@ -103,6 +103,14 @@ object PhoneReports {
         write(doc, file(context, "lan"))
     }
 
+    /** Hunt report from a [com.whyfi.app.hunt.HuntRecord] snapshot (HuntSession.reportRecord). */
+    suspend fun hunt(context: Context, record: com.whyfi.app.hunt.HuntRecord): File = withContext(Dispatchers.IO) {
+        val generated = now()
+        val doc = ReportPdf("Hunt report", record.label, "whyfi · Hunt · ${record.id.uppercase()} · generated $generated")
+        HuntReport.build(doc, record, generated)
+        write(doc, file(context, "hunt"))
+    }
+
     suspend fun gps(context: Context, state: ScanUiState, track: List<TrackPoint>): File = withContext(Dispatchers.IO) {
         val generated = now()
         val satellites = ScanDiff.rowsFor(RadioKind.SATELLITE, state.latestPass, state.previousPass)
