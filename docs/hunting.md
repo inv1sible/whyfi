@@ -100,6 +100,8 @@ can tell them apart. What helps:
 2. Walk. Then tap **🎯 I'm here**, then tap the map where you are now. The path turns and scales so its end lands there. This also measures your step length.
 3. Optional: **🧭** turns the path to north from one compass reading. Keep the phone away from the USB adapter while you tap it. The **Turn** slider and **Step** −/+ fine-tune by hand.
 
+**Afterwards.** Every hunt is saved on the phone with its steps. Open **🗂** in the Hunt bar, or **🗂 Hunts** in Missions, and tap **🗺 Walk on map** on a hunt. You align it the same way with **📍 Start**, **🎯 End**, the Turn slider and Step −/+. Each change is saved. The 📄 Report of an aligned hunt also shows the walk on the map.
+
 Each step is a dot coloured by signal: S is the start, ★ the strongest step, and ● where you are. It is dead reckoning from steps, so it drifts over long walks. Tap 🎯 again to line it up.
 
 ## Reading the screen
