@@ -94,15 +94,15 @@ can tell them apart. What helps:
 - the direction rings;
 - the walk checks, a timeline, and method and limits.
 
-**Walk on the map.** Switch from Hunt to Map while a hunt is running. The **🚶 Walk** panel at the top left pins your walk to the map:
+**Walk on the map.** Every hunt is saved on the phone with its steps. Open **🗂** in the Hunt bar, or **🗂 Hunts** in Missions. The phone lists its Bluetooth hunts, the USB adapter its own. Tap **🗺 Walk on map** on a hunt:
 
 1. **📍 Start**, then tap the map where the hunt began.
-2. Walk. Then tap **🎯 I'm here**, then tap the map where you are now. The path turns and scales so its end lands there. This also measures your step length.
-3. Optional: **🧭** turns the path to north from one compass reading. Keep the phone away from the USB adapter while you tap it. The **Turn** slider and **Step** −/+ fine-tune by hand.
+2. **🎯 End**, then tap where the walk ended. The path turns and scales so its end lands there. This also measures your step length.
+3. The **Turn** slider and **Step** −/+ fine-tune by hand.
 
-**Afterwards.** Every hunt is saved on the phone with its steps. Open **🗂** in the Hunt bar, or **🗂 Hunts** in Missions. The phone lists its Bluetooth hunts, the USB adapter its own. Then and tap **🗺 Walk on map** on a hunt. You align it the same way with **📍 Start**, **🎯 End**, the Turn slider and Step −/+. Each change is saved. The 📄 Report of an aligned hunt also shows the walk on the map.
+Each change is saved. The 📄 Report of an aligned hunt also shows the walk on the map. The live maps don't show the walk.
 
-Each step is a dot coloured by signal: S is the start, ★ the strongest step, and ● where you are. It is dead reckoning from steps, so it drifts over long walks. Tap 🎯 again to line it up.
+Each step is a dot coloured by signal: S is the start, ★ the strongest step, and ● where the walk ended. It is dead reckoning from steps, so it drifts over long walks. Tap 🎯 again to line it up.
 
 ## Reading the screen
 
