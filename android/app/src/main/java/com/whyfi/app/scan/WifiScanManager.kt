@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
+import android.os.Build
 import com.whyfi.app.data.remote.WifiObservationDto
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -16,7 +17,12 @@ class WifiScanManager(private val context: Context) {
     private val wifiManager =
         context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
-    val throttle = ScanThrottleController()
+    /** Android 11+ can say whether the 4-per-2-minutes limit is on at all:
+     * Developer options → "Wi-Fi scan throttling" off lifts it (that is how
+     * Fieldwatch gets a list every 8 s). Below 11 assume it is on. */
+    val throttle = ScanThrottleController(osThrottled = {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || runCatching { wifiManager.isScanThrottleEnabled }.getOrDefault(true)
+    })
 
     /** Non-null only when WiFi scanning can't proceed — e.g. WiFi turned
      * off directly, or via airplane mode. Checking the radio's actual
@@ -49,8 +55,9 @@ class WifiScanManager(private val context: Context) {
         appContext.registerReceiver(receiver, filter)
         continuation.invokeOnCancellation { runCatching { appContext.unregisterReceiver(receiver) } }
 
-        throttle.recordScanAttempt()
         val started = wifiManager.startScan()
+        // Android only counts accepted requests against its budget.
+        if (started) throttle.recordScanAttempt()
         if (!started) {
             // OS throttled the request — fall back to the last known
             // results rather than hanging until a broadcast that never comes.

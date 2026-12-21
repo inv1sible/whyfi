@@ -507,6 +507,12 @@ class ScanForegroundService : Service() {
     fun canScanNow(includeWifi: Boolean): Boolean =
         !includeWifi || scanCoordinator.wifiScanManager.throttle.canScanNow()
 
+    /** Epoch millis when Android's Wi-Fi budget allows the next fresh scan; 0 if now. */
+    /** False when the user turned Wi-Fi scan throttling off in Developer options. */
+    fun wifiThrottleOn(): Boolean = scanCoordinator.wifiScanManager.throttle.limited()
+
+    fun nextWifiScanAtMs(): Long = scanCoordinator.wifiScanManager.throttle.nextAllowedScanAtMs()
+
     fun scanOnce(options: ScanOptions) {
         if (_uiState.value.isScanning || _uiState.value.isContinuous) return
         oneShotJob = serviceScope.launch {

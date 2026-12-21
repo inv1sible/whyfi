@@ -46,6 +46,7 @@ import com.whyfi.app.scan.ScanForegroundService
 import com.whyfi.app.scan.ScanOptions
 import com.whyfi.app.scan.ScanPhase
 import com.whyfi.app.scan.ScanUiState
+import com.whyfi.app.ui.components.PullToScan
 import com.whyfi.app.ui.components.RadioStatChip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -160,6 +161,8 @@ fun ScanScreen(
             }
         }
     }
+    // Pull down to scan again with the radios ticked below.
+    PullToScan(service, uiState, enabled = permissionsGranted, options = ::scanOptions, modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -178,7 +181,7 @@ fun ScanScreen(
         if (scanning) {
             Text(phaseLabel(uiState.currentPhase))
         } else if (uiState.latestPass != null) {
-            Text("Last scan:")
+            Text("Last scan:  ↓ pull down to scan again")
         }
         // Counts of the last pass. Live counts while a radio's phase runs;
         // otherwise the stored pass, so they match what a tap shows (they
@@ -247,6 +250,19 @@ fun ScanScreen(
             }) {
                 Text("Open WiFi settings")
             }
+        }
+        if (includeWifi && service != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Same way out as Fieldwatch: Android's own switch. Apps cannot flip it.
+            val throttled = service.wifiThrottleOn()
+            Text(
+                if (throttled) "Android allows 4 Wi-Fi scans per 2 minutes. Developer options → \"Wi-Fi scan throttling\" off lifts that limit."
+                else "Wi-Fi scan throttling is off in Developer options: fresh Wi-Fi lists on every pass, at some battery cost.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (throttled) TextButton(onClick = {
+                runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }) { Text("Open Developer options") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = includeCellular, onCheckedChange = { includeCellular = it; settings.scanIncludeCellular = it }, enabled = !uiState.isContinuous)
@@ -380,4 +396,5 @@ fun ScanScreen(
         }
     }
     }
+}
 }
