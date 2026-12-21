@@ -362,7 +362,7 @@ fun ServerConnectionSection(settingsRepository: SettingsRepository) {
     SettingsSection(if (serverConfigured) "Server connection" else "Connect to a server (optional)", if (serverConfigured) "Connected to ${android.net.Uri.parse(backendUrl).host ?: backendUrl}" else "Not connected: whyfi works on its own") {
             Text(
                 "whyfi works on its own: scans, labels, reports and missions all stay on this phone. Connecting your " +
-                    "self-hosted whyfi server adds the web map, history across devices, better Mission estimates and remote control. " +
+                    "self-hosted whyfi server adds the web map, history across devices, better Track estimates and remote control. " +
                     "Scan the setup QR code from Settings → Sensors in whyfi in your browser.",
                 style = MaterialTheme.typography.bodySmall,
             )

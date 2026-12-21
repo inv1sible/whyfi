@@ -45,7 +45,8 @@ interface HuntSource {
 /** The phone's own Bluetooth: a continuous low-latency scan filtered to one
  * address, every advertisement reported (several a second). */
 class BleHuntSource(private val context: Context, private val mac: String) : HuntSource {
-    override val name = "Bluetooth"
+    override val name = NAME
+    companion object { const val NAME = "Bluetooth" }
 
     @SuppressLint("MissingPermission")
     override fun start(scope: CoroutineScope, sink: HuntSink): AutoCloseable {
@@ -94,7 +95,7 @@ class BleHuntSource(private val context: Context, private val mac: String) : Hun
  * side moves the lock to the AP's own channel once a beacon names it. Needs a
  * running capture; armed before one starts it applies once it does. */
 class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSource {
-    override val name = "USB adapter"
+    override val name = NAME
     override val supportsAim = true
 
     @Volatile private var aimOn = false
@@ -210,10 +211,11 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
         }
     }
 
-    private companion object {
-        const val SILENT_UNLOCK_MS = 8_000L
+    companion object {
+        const val NAME = "USB adapter"
+        private const val SILENT_UNLOCK_MS = 8_000L
         /** Frames with per-antenna values judged at a time for the antenna count. */
-        const val ANTENNA_SAMPLE = 60
+        private const val ANTENNA_SAMPLE = 60
     }
 }
 

@@ -295,7 +295,7 @@ private fun WhyfiApp(
         WorkspaceTabBar(workspace, switchWorkspace) {
             TabRow(selectedTabIndex = selectedTab.coerceAtMost(tabCount - 1)) {
                 WhyfiTab(SCAN_ICON, "Scan", 0, selectedTab) { goToTab(0) }
-                WhyfiTab(MISSION_ICON, "Mission", MISSION_TAB, selectedTab) { goToTab(MISSION_TAB) }
+                WhyfiTab(MISSION_ICON, "Track", MISSION_TAB, selectedTab) { goToTab(MISSION_TAB) }
                 WhyfiTab(LAN_ICON, "LAN", 2, selectedTab) { goToTab(2) }
                 WhyfiTab(SETTINGS_ICON, "Settings", 3, selectedTab) { goToTab(3) }
             }

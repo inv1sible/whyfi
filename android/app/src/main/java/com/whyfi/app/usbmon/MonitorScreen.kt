@@ -84,7 +84,7 @@ private enum class MonitorSection(val label: String, val icon: String) {
     // Same tabs as the phone workspace where they match: Scan 🔍, Mission 🎯
     // (the map), Settings ⚙️. Saved missions are a sub view of Scan; Net ops
     // lists devices by category until it gets its own features.
-    LIVE("Scan", "🔍"), MAP("Mission", "🎯"), NET_OPS("Net ops", "🛰️"), SETUP("Settings", "⚙️"),
+    LIVE("Scan", "🔍"), MAP("Track", "🎯"), NET_OPS("Net ops", "🛰️"), SETUP("Settings", "⚙️"),
 }
 
 private fun sectionOf(tab: MonitorTab): MonitorSection = when (tab) {
@@ -684,7 +684,11 @@ private fun MonitorWorkspace(
         } else if (selected == MonitorTab.MISSIONS) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ selectTab(MonitorTab.NEARBY) }) { Text("← Back") }
-                Text("🎯 Missions", style = MaterialTheme.typography.titleMedium)
+                Text("🎯 Missions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                // The adapter's saved hunts, each with its walk to line up on the map.
+                var hunts by remember { mutableStateOf(false) }
+                TextButton({ hunts = true }) { Text("🗂 Hunts") }
+                if (hunts) com.whyfi.app.hunt.HuntArchiveDialog(source = com.whyfi.app.hunt.UsbHuntSource.NAME) { hunts = false }
             }
             BackHandler { selectTab(MonitorTab.NEARBY) }
             MissionView(context, settingsRepository, missions, missionsLoading, { missionRevision++ }, vendorTable,
@@ -1306,7 +1310,7 @@ private fun DeviceCard(
                     LocalSeenSpans.current[device.mac]?.let { span -> Text(seenLine(span), style = MaterialTheme.typography.bodySmall) }
                 }
                 if (onLocate != null) IconButton({ onLocate(device.mac) },
-                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Show on Mission map" }) {
+                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Show on Track map" }) {
                     Text("📍", style = MaterialTheme.typography.titleMedium)
                 }
                 LocalHuntAction.current?.let { hunt ->

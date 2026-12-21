@@ -68,7 +68,7 @@ fun RecordingsScreen(uiState: ScanUiState, onBack: () -> Unit, track: List<com.w
             // Saved hunts, each with its walk to line up on the map.
             var hunts by remember { mutableStateOf(false) }
             TextButton({ hunts = true }) { Text("🗂 Hunts") }
-            if (hunts) com.whyfi.app.hunt.HuntArchiveDialog { hunts = false }
+            if (hunts) com.whyfi.app.hunt.HuntArchiveDialog(source = com.whyfi.app.hunt.BleHuntSource.NAME) { hunts = false }
         }
         usage?.let { u ->
             Text(

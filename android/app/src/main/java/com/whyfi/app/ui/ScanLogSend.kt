@@ -39,9 +39,11 @@ object ScanLogSend {
 /** Lines of the step log sent with "Send scan log": several passes' worth. */
 const val SCAN_LOG_SEND_LINES = 1500
 
-/** A "Send log" button with its result below; hidden without a server. */
+/** A "Send log" button with its result below; hidden without a server.
+ * [compact] (Hunt's target card): the result as a toast instead, so a long
+ * message can't squeeze the card (user, 2026-12-21). */
 @Composable
-fun SendScanLogButton(label: String = "📤 Send log", modifier: Modifier = Modifier) {
+fun SendScanLogButton(label: String = "📤 Send log", modifier: Modifier = Modifier, compact: Boolean = false) {
     if (!rememberServerConfigured()) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -52,9 +54,11 @@ fun SendScanLogButton(label: String = "📤 Send log", modifier: Modifier = Modi
             sending = true
             message = null
             scope.launch {
-                message = try { ScanLogSend.send(context) } finally { sending = false }
+                val result = try { ScanLogSend.send(context) } finally { sending = false }
+                if (compact) android.widget.Toast.makeText(context, result, android.widget.Toast.LENGTH_LONG).show()
+                else message = result
             }
-        }) { Text(if (sending) "Sending…" else label) }
+        }) { Text(if (sending) (if (compact) "…" else "Sending…") else label, maxLines = 1) }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }

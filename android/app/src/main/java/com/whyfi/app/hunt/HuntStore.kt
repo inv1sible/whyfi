@@ -10,6 +10,8 @@ data class HuntSummary(
     val file: File,
     val label: String,
     val id: String,
+    /** HuntSource.name: "Bluetooth" (phone) or "USB adapter". */
+    val source: String,
     val startedWallMs: Long,
     val durationMs: Long,
     val steps: Int,
@@ -57,7 +59,7 @@ object HuntStore {
         dir(context).listFiles { f -> f.name.endsWith(".json") }.orEmpty().sortedByDescending { it.name }.mapNotNull { f ->
             runCatching {
                 val j = JSONObject(f.readText())
-                HuntSummary(f, j.getString("label"), j.getString("id"), j.getLong("startedWallMs"),
+                HuntSummary(f, j.getString("label"), j.getString("id"), j.optString("source"), j.getLong("startedWallMs"),
                     j.optLong("durationMs"), j.getJSONArray("steps").length(), j.optInt("readings"),
                     j.optJSONObject("walk")?.has("anchorLat") == true)
             }.getOrNull()

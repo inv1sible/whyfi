@@ -59,30 +59,32 @@ fun MapHuntToggle(hunting: Boolean, onChange: (Boolean) -> Unit, modifier: Modif
 }
 
 /** Hunt's buttons in the line above the view, where the map has its ⏱
- * filter: Reset starts over (peak, history, direction ring), 🔊/🔇 the sound. */
+ * filter: ↺ starts over (peak, history, direction ring), 🗂 saved hunts, 🔊/🔇 the Geiger sound. */
 @Composable
 fun HuntBarActions(session: HuntSession) {
     val s by session.state.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.TextButton({ session.reset() }) { Text("Reset") }
-        // PDF of this hunt so far: signal curve, walked path, rings, walks.
-        val context = androidx.compose.ui.platform.LocalContext.current
-        com.whyfi.app.ui.ReportButton(enabled = s.readings > 0) {
-            val record = session.reportRecord() ?: throw IllegalStateException("No hunt recorded yet")
-            com.whyfi.app.report.PhoneReports.hunt(context, record, session.walkMap.alignment())
+        // Compact, so 🔊 (the Geiger sound, last in the row) keeps its room
+        // next to Aim on the USB adapter (user, 2026-12-21: "bring back the
+        // Geiger button"). The report lives in 🗂 (user: "remove the report
+        // button in the hunt view").
+        androidx.compose.material3.IconButton({ session.reset() }, Modifier.size(40.dp)) {
+            Text("↺", style = MaterialTheme.typography.titleLarge)
         }
-        // Saved hunts: line their walks up on the map afterwards.
+        // Saved hunts of this source: line their walks up on the map afterwards.
         var archive by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         androidx.compose.material3.IconButton({ archive = true }, Modifier.size(40.dp)) {
             Text("🗂", style = MaterialTheme.typography.titleMedium)
         }
-        if (archive) HuntArchiveDialog { archive = false }
+        if (archive) HuntArchiveDialog(source = s.target?.source?.name) { archive = false }
         // Aim: which port has the directional antenna, tap to cycle off → A → B.
         // Only with two antennas that both deliver (s.antennas, found by the source).
         if (s.target?.source?.supportsAim == true && s.antennas != 1) {
             androidx.compose.material3.TextButton({
                 session.setAim(AimAntenna.entries[(s.aim.ordinal + 1) % AimAntenna.entries.size])
-            }) { Text("Aim ${s.aim.label}") }
+            }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                Text("Aim ${s.aim.label}", maxLines = 1)
+            }
         }
         androidx.compose.material3.IconButton({ session.setSound(!s.soundOn) }, Modifier.size(40.dp)) {
             Text(if (s.soundOn) "🔊" else "🔇", style = MaterialTheme.typography.titleMedium)
@@ -187,7 +189,7 @@ private fun TargetCard(target: HuntTarget) {
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
-            com.whyfi.app.ui.SendScanLogButton("📤 Log")
+            com.whyfi.app.ui.SendScanLogButton("📤 Log", compact = true)
         }
     }
 }

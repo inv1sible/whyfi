@@ -260,7 +260,11 @@ class HuntSession(private val context: Context) {
      * Listens only while [setRunning] is on. */
     fun start(target: HuntTarget) {
         if (_state.value.target?.id == target.id) return
+        // stop() hides the view; the phone's Hunt switch shows it first and
+        // starts after, so the first tap only flickered (user, 2026-12-21).
+        val wasShowing = showing
         stop()
+        showing = wasShowing
         _state.value = HuntState(target = target, soundOn = _state.value.soundOn, aim = _state.value.aim)
         DiagnosticTrace.log(context, "hunt target: ${target.label} via ${target.source.name}")
         // A new walk: the pin and turn belonged to the last one; the step length was measured.

@@ -46,22 +46,28 @@ import java.text.DateFormat
 import java.util.Date
 
 /** "🗂 Hunts": every saved hunt; open one to line its walk up on the map
- * afterwards, or write its report (user, 2026-12-21). */
+ * afterwards, or write its report (user, 2026-12-21). [source] (a
+ * HuntSource.name) keeps only that mode's hunts: the phone's Bluetooth ones
+ * on the phone, the adapter's on the USB adapter (user, 2026-12-21). */
 @Composable
-fun HuntArchiveDialog(onDismiss: () -> Unit) {
+fun HuntArchiveDialog(source: String? = null, onDismiss: () -> Unit) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) { HuntArchive(onDismiss) }
+        Surface(Modifier.fillMaxSize()) { HuntArchive(source, onDismiss) }
     }
 }
 
 @Composable
-private fun HuntArchive(onClose: () -> Unit) {
+private fun HuntArchive(source: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     var reload by remember { mutableIntStateOf(0) }
     var hunts by remember { mutableStateOf<List<HuntSummary>?>(null) }
     var open by remember { mutableStateOf<File?>(null) }
     var confirmDelete by remember { mutableStateOf<HuntSummary?>(null) }
-    LaunchedEffect(reload) { hunts = withContext(Dispatchers.IO) { HuntStore.list(context.applicationContext) } }
+    LaunchedEffect(reload) {
+        hunts = withContext(Dispatchers.IO) {
+            HuntStore.list(context.applicationContext).filter { source == null || it.source == source }
+        }
+    }
 
     open?.let { file ->
         BackHandler { open = null; reload++ }
@@ -71,14 +77,15 @@ private fun HuntArchive(onClose: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClose) { Text("← Close") }
-            Text("🗂 Hunts", style = MaterialTheme.typography.headlineSmall)
+            Text("🗂 Hunts" + when (source) { null -> ""; "Bluetooth" -> " · phone Bluetooth"; else -> " · $source" },
+                style = MaterialTheme.typography.headlineSmall)
         }
         Text("Every hunt is kept with its steps. Open one to pin its walk to the map, or write its report.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val list = hunts
         when {
             list == null -> Text("Loading…")
-            list.isEmpty() -> Text("No hunts saved yet. Hunts are saved from version 2026.12.21-2300 on.",
+            list.isEmpty() -> Text("No hunts saved here yet. Hunts are saved from version 2026.12.21-2300 on.",
                 style = MaterialTheme.typography.bodyMedium)
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(list, key = { it.file.name }) { h ->

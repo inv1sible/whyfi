@@ -211,7 +211,7 @@ fun MissionScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         if (onBack != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
             TextButton(onClick = onBack) { Text("← Back") }
-            Text("Mission", style = MaterialTheme.typography.titleMedium)
+            Text("Track", style = MaterialTheme.typography.titleMedium)
         }
         // Hunt (Bluetooth targets only: the phone's Wi-Fi scan is throttled
         // far too much for it; Wi-Fi hunting is the USB adapter's job).
@@ -345,7 +345,7 @@ fun MissionScreen(
                         enabled = uiState.target != null) { Text("Start") }
                     Text(
                         when {
-                            !hasLocation -> "Mission needs location permission."
+                            !hasLocation -> "Track needs location permission."
                             !locationOn -> "Location is off."
                             else -> listOfNotNull(
                                 bestFix?.let { fixSummary(it.provider, it.accuracyM) } ?: "No recent fix",

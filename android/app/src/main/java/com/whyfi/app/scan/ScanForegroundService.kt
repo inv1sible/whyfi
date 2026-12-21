@@ -1330,7 +1330,7 @@ class ScanForegroundService : Service() {
             .setContentTitle("👣 Travelling with you: $name")
             .setContentText("$mac heard at $summary. See USB → Net ops → With me.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "$mac heard at $summary. See USB → Net ops → 👣 With me and the Mission map. ⊘ there stops alerts for it."))
+                "$mac heard at $summary. See USB → Net ops → 👣 With me and the Track map. ⊘ there stops alerts for it."))
             .setContentIntent(openApp)
             .setAutoCancel(true)
             .build()

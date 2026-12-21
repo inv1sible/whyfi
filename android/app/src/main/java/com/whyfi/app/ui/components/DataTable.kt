@@ -217,7 +217,7 @@ fun DataTable(
                 ) {
                     if (showLocateColumn) {
                         Box(Modifier.width(ACTION_COLUMN_WIDTH), contentAlignment = Alignment.Center) {
-                            row.onLocate?.let { ActionGlyph("📍", "Show on Mission map", it) }
+                            row.onLocate?.let { ActionGlyph("📍", "Show on Track map", it) }
                         }
                     }
                     if (showHuntColumn) {
