@@ -31,6 +31,12 @@ interface HuntSource {
     val name: String
 
     fun start(scope: CoroutineScope, sink: HuntSink): AutoCloseable
+
+    /** Has two antennas to compare (USB adapter), for Hunt's aim. */
+    val supportsAim: Boolean get() = false
+
+    /** Aim on or off: readings then carry each antenna's own value. */
+    fun setAim(on: Boolean) {}
 }
 
 /** The phone's own Bluetooth: a continuous low-latency scan filtered to one
@@ -86,6 +92,11 @@ class BleHuntSource(private val context: Context, private val mac: String) : Hun
  * running capture; armed before one starts it applies once it does. */
 class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSource {
     override val name = "USB adapter"
+    override val supportsAim = true
+
+    override fun setAim(on: Boolean) {
+        if (UsbMonitorNative.loadError == null) UsbMonitorNative.setHuntSplit(on)
+    }
 
     override fun start(scope: CoroutineScope, sink: HuntSink): AutoCloseable {
         if (UsbMonitorNative.loadError != null) {
@@ -154,6 +165,8 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                         if (d.size >= 12 && d[0] + d[1] > 0) sink.log(
                             "hunt usb diag: cck ${d[0]} (agc dBm ${r(d[2], d[3])}), ofdm ${d[1]} (gain dBm ${r(d[4], d[5])}, " +
                                 "pwdb dBm ${r(d[6], d[7])}), last rate ${d[8]} agc ${d[9]} gainA ${d[10]} pwdb ${d[11]}")
+                        if (d.size >= 19 && d[12] + d[15] > 0) sink.log(
+                            "hunt usb antennas: A ${d[12]} (dBm ${r(d[13], d[14])}), B ${d[15]} (dBm ${r(d[16], d[17])}), switches ${d[18]}")
                     }
                 }
                 delay(100)
@@ -161,6 +174,7 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
         }
         return AutoCloseable {
             job.cancel()
+            UsbMonitorNative.setHuntSplit(false)
             UsbMonitorNative.setHunt("", 0)
         }
     }

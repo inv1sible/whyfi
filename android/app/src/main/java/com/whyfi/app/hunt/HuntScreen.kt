@@ -64,6 +64,12 @@ fun HuntBarActions(session: HuntSession) {
     val s by session.state.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.material3.TextButton({ session.reset() }) { Text("Reset") }
+        // Aim: which port has the directional antenna, tap to cycle off → A → B.
+        if (s.target?.source?.supportsAim == true) {
+            androidx.compose.material3.TextButton({
+                session.setAim(AimAntenna.entries[(s.aim.ordinal + 1) % AimAntenna.entries.size])
+            }) { Text("Aim ${s.aim.label}") }
+        }
         androidx.compose.material3.IconButton({ session.setSound(!s.soundOn) }, Modifier.size(40.dp)) {
             Text(if (s.soundOn) "🔊" else "🔇", style = MaterialTheme.typography.titleMedium)
         }
@@ -116,11 +122,13 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                             else -> MaterialTheme.colorScheme.onSurface
                         }
                     })
-                Text("dBm" + (s.lastRaw?.let { " · last $it" } ?: "") + (s.peak?.let { " · peak %.0f".format(it) } ?: ""),
+                Text("dBm" + (if (s.meterOmni) " omni" else s.lastRaw?.let { " · last $it" } ?: "") +
+                    (s.peak?.let { " · peak %.0f".format(it) } ?: ""),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
         SignalMeter(s.smoothed, s.peak, dim)
+        if (s.aim != AimAntenna.OFF) AimMeter(s.aimDb.takeIf { !s.paused })
         Sparkline(s.history, Modifier.fillMaxWidth().height(36.dp))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             DirectionRing(s, Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
@@ -145,6 +153,30 @@ private fun SignalMeter(dbm: Float?, peak: Float?, lost: Boolean) {
             val x = size.width * HuntMath.level(it)
             drawLine(onSurface, Offset(x, -4f), Offset(x, size.height + 4f), strokeWidth = 3f)
         }
+    }
+}
+
+/** Aim: directional minus omni, centred on 0 dB, ±15 dB to the ends;
+ * right and orange = pointing at it. */
+@Composable
+private fun AimMeter(db: Float?) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val mark = MaterialTheme.colorScheme.onSurface
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("aim", style = MaterialTheme.typography.labelMedium)
+        Canvas(Modifier.weight(1f).height(16.dp)) {
+            val r = size.height / 2
+            drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+            val mid = size.width / 2
+            db?.let {
+                val x = mid + mid * (it / 15f).coerceIn(-1f, 1f)
+                val color = if (it >= 3f) Color(0xFFE65100) else if (it <= -3f) Color(0xFF1565C0) else Color(0xFF9E9E9E)
+                drawRect(color, topLeft = Offset(minOf(mid, x), 0f), size = Size(kotlin.math.abs(x - mid).coerceAtLeast(4f), size.height))
+            }
+            drawLine(mark, Offset(mid, -4f), Offset(mid, size.height + 4f), strokeWidth = 3f)
+        }
+        Text(db?.let { "%+.0f dB".format(it) } ?: "—", style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.widthIn(min = 52.dp))
     }
 }
 
@@ -222,7 +254,8 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
         }
         Text(
             s.direction.bearingDeg?.let { "%.0f°".format(it) }
-                ?: if (s.direction.coverageDeg < 180) "turn around · ${s.direction.coverageDeg}°" else "no clear direction",
+                ?: if (s.direction.coverageDeg < (if (s.aim != AimAntenna.OFF) 90 else 180)) "turn around · ${s.direction.coverageDeg}°"
+                   else "no clear direction",
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.align(Alignment.BottomCenter),
         )

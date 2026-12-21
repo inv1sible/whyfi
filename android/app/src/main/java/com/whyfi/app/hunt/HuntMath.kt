@@ -26,6 +26,10 @@ data class HuntDirection(
     val hint: String,
 )
 
+/** Which USB antenna port has the directional antenna (the other one has
+ * the omni), for Hunt's aim: OFF = no directional antenna. */
+enum class AimAntenna(val label: String) { OFF("off"), A("A"), B("B") }
+
 /** Pure signal arithmetic of the Hunt screen, unit-tested (HuntMathTest). */
 object HuntMath {
     const val BINS = 36
@@ -104,6 +108,48 @@ object HuntMath {
     }
 
     private fun centre(bin: Int) = bin * BIN_DEG + BIN_DEG / 2
+
+    /** Aim: directional minus omni antenna in dB, from the median of each
+     * antenna's recent readings; null until both have one. Both antennas
+     * hear the same device at the same distance, so this does not depend on
+     * how far away it is or how strongly it sends: positive = pointing at
+     * it (the directional antenna's gain), negative = pointing away. */
+    fun aimDb(directional: List<Int>, omni: List<Int>): Float? {
+        if (directional.isEmpty() || omni.isEmpty()) return null
+        return median(directional.takeLast(5)) - median(omni.takeLast(5))
+    }
+
+    private fun median(values: List<Int>): Float {
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[mid].toFloat() else (sorted[mid - 1] + sorted[mid]) / 2f
+    }
+
+    /** Direction from the ring of per-heading aim values (NaN = none): the
+     * heading where the directional antenna gained the most. A quarter
+     * turn suffices, the antenna's beam is narrow. */
+    fun aimDirection(bins: FloatArray): HuntDirection {
+        val filled = bins.indices.filter { !bins[it].isNaN() }
+        val coverage = (filled.size * BIN_DEG).roundToInt()
+        if (filled.size < BINS / 4) {
+            return HuntDirection(null, null, null, coverage, "Point the antenna and turn slowly.")
+        }
+        val smoothed = filled.associateWith { i ->
+            listOf(i - 1, i, i + 1).map { bins[(it + BINS) % BINS] }.filter { !it.isNaN() }.average().toFloat()
+        }
+        val median = smoothed.values.sorted()[smoothed.size / 2]
+        val (peakBin, peakValue) = smoothed.maxBy { it.value }
+        val peakDeg = centre(peakBin)
+        val lift = peakValue - median
+        return if (lift >= 3f) {
+            HuntDirection(peakDeg, null, peakDeg, coverage, "Antenna gains most toward the arrow (+%.0f dB).".format(lift))
+        } else {
+            HuntDirection(null, null, peakDeg, coverage, "No clear direction: turn further, or move a few metres.")
+        }
+    }
+
+    /** Aim for the Geiger sound: 0 at −10 dB (pointing away) … 1 at +8 dB. */
+    fun aimLevel(db: Float): Float = ((db + 10f) / 18f).coerceIn(0f, 1f)
 
     /** 0 (−100 dBm) … 1 (−35 dBm and stronger): drives meter and sound. */
     fun level(dbm: Float): Float = ((dbm + 100f) / 65f).coerceIn(0f, 1f)

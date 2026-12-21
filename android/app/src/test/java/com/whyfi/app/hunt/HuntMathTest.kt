@@ -56,4 +56,34 @@ class HuntMathTest {
         assertEquals(HuntMath.BINS - 1, HuntMath.bin(-1f))
         assertEquals(9, HuntMath.bin(95f))
     }
+
+    @Test
+    fun aimIsDirectionalMinusOmniFromTheMedians() {
+        assertNull(HuntMath.aimDb(emptyList(), listOf(-60)))
+        // A single spike on either antenna does not move it.
+        assertEquals(8f, HuntMath.aimDb(listOf(-52, -51, -20, -52, -53), listOf(-60, -60, -61, -90, -59))!!, 0.01f)
+        assertEquals(-12f, HuntMath.aimDb(listOf(-72), listOf(-60))!!, 0.01f)
+    }
+
+    @Test
+    fun aimDirectionPointsWhereTheAntennaGainedMost() {
+        val bins = FloatArray(HuntMath.BINS) { Float.NaN }
+        assertNull(HuntMath.aimDirection(bins).bearingDeg)
+        // A quarter turn, 0..90°, beam peaking around 45°.
+        for (i in 0..9) bins[i] = -8f
+        bins[4] = 6f; bins[5] = 7f; bins[6] = 5f
+        val d = HuntMath.aimDirection(bins)
+        assertEquals(55f, d.bearingDeg!!, 0.01f)
+        assertNull(d.nullDeg)
+        // Flat everywhere: no answer.
+        for (i in 0..9) bins[i] = 0f
+        assertNull(HuntMath.aimDirection(bins).bearingDeg)
+    }
+
+    @Test
+    fun aimLevelSpansPointingAwayToPointingAtIt() {
+        assertEquals(0f, HuntMath.aimLevel(-15f), 0f)
+        assertEquals(1f, HuntMath.aimLevel(12f), 0f)
+        assertEquals(0.5f, HuntMath.aimLevel(-1f), 0.01f)
+    }
 }
