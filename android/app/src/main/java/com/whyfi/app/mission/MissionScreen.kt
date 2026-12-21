@@ -163,15 +163,12 @@ fun MissionScreen(
     fun selectOrRetarget(target: MissionTarget) = runTarget(target, nearRadius)
 
     // Display options (controls bar). Accuracy, cones, close readings and
-    // reading dots only change the drawing; "Latest" filters what was
-    // loaded (server or phone alike) to the newest session: readings with no
-    // gap over 30 min (LocalMissionPoints.latestSession). Time ranges are the
-    // slider next to Start/Stop only (user, 2026-12-21).
+    // reading dots only change the drawing. Time is the slider next to
+    // Start/Stop only (user, 2026-12-21: "I don't need a latest button").
     var showAccuracy by rememberSaveable { mutableStateOf(false) }
     var showCones by rememberSaveable { mutableStateOf(true) }
     var showClose by rememberSaveable { mutableStateOf(true) }
     var showReadings by rememberSaveable { mutableStateOf(true) }
-    var latest by rememberSaveable { mutableStateOf(false) }
     // ⏱ time slider: only readings from the last 1 min … 30 d, or all.
     val settings = remember { com.whyfi.app.data.SettingsRepository(context) }
     var seenWithinMin by remember { mutableIntStateOf(settings.missionSeenWithinMin) }
@@ -180,8 +177,8 @@ fun MissionScreen(
     var follow by rememberSaveable { mutableStateOf(false) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
-    val shown = remember(uiState.points, latest, seenWithinMin, wallNow) {
-        val session = if (latest) LocalMissionPoints.latestSession(uiState.points) else uiState.points
+    val shown = remember(uiState.points, seenWithinMin, wallNow) {
+        val session = uiState.points
         if (seenWithinMin <= 0) session else session.filter { (it.atMs ?: 0L) >= wallNow - seenWithinMin * 60_000L }
     }
     // The server's estimate covers every reading; once filtered, the cone
@@ -320,7 +317,6 @@ fun MissionScreen(
                 MapLayerChip("Cones", showCones) { showCones = !showCones }
                 MapLayerChip("Close", showClose) { showClose = !showClose }
                 MapLayerChip("Readings", showReadings) { showReadings = !showReadings }
-                MapLayerChip("Latest session", latest) { latest = !latest }
             }
         }
 

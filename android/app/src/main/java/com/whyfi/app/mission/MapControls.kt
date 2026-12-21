@@ -77,8 +77,13 @@ fun SeenFilterChip(minutes: Int, counts: String?, onChange: (Int) -> Unit) {
 @Composable
 fun TimeRangeSlider(minutes: Int, counts: String?, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
     val steps = com.whyfi.app.usbmon.MonitorAgeFilter.SLIDER_STEPS
-    var index by remember(minutes) { mutableStateOf(com.whyfi.app.usbmon.MonitorAgeFilter.sliderIndex(minutes).toFloat()) }
-    val showing = steps[index.toInt().coerceIn(0, steps.lastIndex)]
+    var index by remember { mutableStateOf(com.whyfi.app.usbmon.MonitorAgeFilter.sliderIndex(minutes).toFloat()) }
+    // Set from outside (the list tabs' ⏱ chip shares the setting): follow it.
+    androidx.compose.runtime.LaunchedEffect(minutes) {
+        if (steps[kotlin.math.round(index).toInt().coerceIn(0, steps.lastIndex)] != minutes)
+            index = com.whyfi.app.usbmon.MonitorAgeFilter.sliderIndex(minutes).toFloat()
+    }
+    val showing = steps[kotlin.math.round(index).toInt().coerceIn(0, steps.lastIndex)]
     androidx.compose.foundation.layout.Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(64.dp)) {
             Text("⏱ " + com.whyfi.app.usbmon.MonitorAgeFilter.span(showing),
@@ -90,8 +95,13 @@ fun TimeRangeSlider(minutes: Int, counts: String?, onChange: (Int) -> Unit, modi
         }
         androidx.compose.material3.Slider(
             value = index,
-            onValueChange = { index = it },
-            onValueChangeFinished = { onChange(steps[index.toInt().coerceIn(0, steps.lastIndex)]) },
+            // The map follows while dragging, one step at a time (user,
+            // 2026-12-21: "reflect the movement directly on the map").
+            onValueChange = {
+                index = it
+                val step = steps[kotlin.math.round(it).toInt().coerceIn(0, steps.lastIndex)]
+                if (step != minutes) onChange(step)
+            },
             valueRange = 0f..steps.lastIndex.toFloat(),
             steps = steps.size - 2,
             modifier = Modifier.weight(1f).height(36.dp).semantics { contentDescription = "Time range" },
