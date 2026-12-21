@@ -100,6 +100,7 @@ setup QR code.
 | For | Read |
 |---|---|
 | Using the app | [App guide](docs/app-guide.md) |
+| Hunting a Wi-Fi device | [Hunting guide](docs/hunting.md) (aim, reflections, walk check) |
 | Running a server | [Server setup](docs/server-setup.md) |
 | USB adapters | [Supported adapters](docs/usb-adapters.md) |
 | What is done and what is next | [Roadmap](docs/roadmap.md) |

@@ -91,8 +91,8 @@ directional antenna on one socket and a rod antenna on the other, and tap
 shows how much more the directional antenna hears: point it around, the
 device is where aim is highest.
 
-> 🚧 **TODO (aim):** in field test (test APK v141). Confirm it works on
-> 2.4 GHz, then add the antenna recommendation and a photo of the setup.
+How to hunt step by step, with diagrams, and how to tell the device from a
+reflection: **[Hunting guide](hunting.md)**.
 
 ## 6. USB adapter (monitor mode)
 

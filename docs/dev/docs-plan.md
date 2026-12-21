@@ -14,6 +14,7 @@ Open items are marked **🚧 TODO** in the documents themselves, so
 | `README.md` | everyone | 🟡 rewritten: pitch (find, track, locate, infiltrate), choose your setup, feature list, doc map. Screenshots and the release link still old |
 | `docs/app-guide.md` | app users | 🟡 new: install, permissions, workspaces, scan/map, Hunt, aim, USB, server pairing. Screenshots missing, Monitor details to verify |
 | `docs/server-setup.md` | server operators | 🟡 was `deployment.md`: prerequisites, `.env` table, signing key, build, QR pairing, updates. Needs the dry run |
+| `docs/hunting.md` | app users | 🟡 new: hunting step by step, aim, reflections, walk check, 2 SVG diagrams. Update after v142/v143 field test, add Hunt screenshot |
 | `docs/usb-adapters.md` | app users | 🟡 new: supported / in testing / later. Update after adapter tests |
 | `docs/test-checklist.md` | maintainer | 🟡 moved out of `android-setup.md` verbatim; step 10 to be split up |
 | `docs/android-setup.md` | developers | ✅ build notes only; permissions table updated |
