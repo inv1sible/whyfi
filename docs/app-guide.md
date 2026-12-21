@@ -66,7 +66,7 @@ The bar at the top switches between:
 - **LAN** sweeps the network you are connected to for devices and open
   ports. This sends traffic: only on networks you may test.
 
-📷 *Mission map*
+📷 *Track map*
 
 ## 5. Hunt: walk to a device
 
@@ -74,7 +74,7 @@ The bar at the top switches between:
 
 Pick one device above the map, then switch **Map | Hunt**.
 
-- **Bluetooth devices:** with the phone itself (Mission tab).
+- **Bluetooth devices:** with the phone itself (Track tab).
 - **Wi-Fi devices:** with the USB adapter (USB adapter → Map). The adapter
   finds and stays on the device's channel by itself.
 

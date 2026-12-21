@@ -1,7 +1,7 @@
 # Screenshots
 
 > 🚧 **TODO (screenshots):** every image here dates from 2026-08-03, before
-> the USB adapter workspace, the Mission map and Hunt. Replacement shot list:
+> the USB adapter workspace, the Track map and Hunt. Replacement shot list:
 > [`dev/docs-plan.md`](dev/docs-plan.md#screenshots).
 
 All screenshots live in [`../screenshots/`](../screenshots/). Grouped below by

@@ -18,7 +18,7 @@ Use it only on networks and devices you are authorized to assess: see
 ## Screenshots
 
 > 🚧 **TODO (screenshots):** all screenshots date from 2026-08-03 and predate
-> Monitor, Mission map and Hunt. Planned set for this table: app Mission map,
+> Monitor, Track map and Hunt. Planned set for this table: app Track map,
 > app Hunt, app Monitor Nearby, web dashboard. Shot list:
 > [`docs/dev/docs-plan.md`](docs/dev/docs-plan.md#screenshots).
 
@@ -82,7 +82,7 @@ setup QR code.
 
 - **Scan:** Wi-Fi, Bluetooth LE, cellular cells, GNSS, labeled by device type
   (routers, drones, trackers, hacking gadgets, …).
-- **Mission map:** where each device was heard, its estimated position with
+- **Track map:** where each device was heard, its estimated position with
   uncertainty, and the route you walked.
 - **Hunt:** pick a device and follow the signal: a meter, warmer/colder, a
   compass ring pointing toward it, and a Geiger sound. Bluetooth with the
