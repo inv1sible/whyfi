@@ -1372,11 +1372,10 @@ private fun DeviceCard(
     }
 }
 
-/** Live's burger, in the same visual language as [NetOpsFilterMenu]: the
- * entries are map-button-style chips ([com.whyfi.app.mission.MapLayerChip]
- * look — emphasized when on, plain when off; user, 2026-12-22), everything
- * multi-select, and the menu closes only on the burger or an outside tap. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Live's burger, in the same visual language as [NetOpsFilterMenu]:
+ * sectioned (Filter / Time / View), divided, one condensed chip per line —
+ * map-button emphasis when on (user, 2026-12-22) — and the menu closes
+ * only on the burger or an outside tap. */
 @Composable
 private fun LiveFilterMenu(
     seenWithinMin: Int,
@@ -1403,23 +1402,50 @@ private fun LiveFilterMenu(
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .semantics { contentDescription = "Filter which devices the list shows" })
         DropdownMenu(open, { open = false }) {
-            FlowRow(Modifier.padding(10.dp).widthIn(min = 300.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(seenWithinMin != 0, {
+            MenuColumn {
+                MenuSection("Filter")
+                SniffedDevices.Kind.entries.forEach { kind ->
+                    MenuChip(kind in focusedKinds, { onKind(kind) }, "${kindIcon(kind)} ${kind.label}")
+                }
+                HorizontalDivider()
+                MenuSection("Time")
+                MenuChip(seenWithinMin != 0, {
                     val options = MonitorAgeFilter.OPTIONS
                     onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
-                }, label = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") })
-                FilterChip(matchesFirst, onMatchesFirst, label = { Text("Matches first ($matchedCount)") })
-                FilterChip(showHiddenAps, onHiddenAps, label = { Text("⊘ Hidden APs ($hiddenCount)") })
-                FilterChip(hideNoise, onHideNoise, label = { Text("Hide noise ($noiseCount)") })
-                FilterChip(false, { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) },
-                    label = { Text(if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first") })
-                SniffedDevices.Kind.entries.forEach { kind ->
-                    FilterChip(kind in focusedKinds, { onKind(kind) }, label = { Text("${kindIcon(kind)} ${kind.label}") })
-                }
+                }, if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time")
+                HorizontalDivider()
+                MenuSection("View")
+                MenuChip(matchesFirst, onMatchesFirst, "Matches first ($matchedCount)")
+                MenuChip(showHiddenAps, onHiddenAps, "⊘ Hidden APs ($hiddenCount)")
+                MenuChip(hideNoise, onHideNoise, "Hide noise ($noiseCount)")
+                MenuChip(false, { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) },
+                    if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first")
             }
         }
     }
+}
+
+/** The burger menus' shared frame: fixed width, tight padding (user,
+ * 2026-12-22: condensed), vertical order over inline. */
+@Composable
+private fun MenuColumn(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(Modifier.width(320.dp).padding(vertical = 4.dp), content = content)
+}
+
+/** A small caps section label between the dividers. */
+@Composable
+private fun MenuSection(label: String) {
+    Text(label.uppercase(), style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 2.dp))
+}
+
+/** One condensed, full-width map-button-style toggle row. */
+@Composable
+private fun MenuChip(selected: Boolean, onClick: () -> Unit, label: String) {
+    FilterChip(selected, onClick,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).height(32.dp),
+        label = { Text(label, maxLines = 1, style = MaterialTheme.typography.bodyMedium) })
 }
 
 /** "first 09:12 · last 15:48 (3m ago)"; times on another day carry their date. */
@@ -1557,7 +1583,6 @@ private fun NetOpsTable(
  * bar. Multi-select union (see [MonitorNetOpsFilter]); every entry toggles
  * without closing — the menu closes only on the burger or a tap outside
  * (user, 2026-12-22). */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun NetOpsFilterMenu(
     selected: Set<MonitorNetOpsFilter.Filter>,
@@ -1604,28 +1629,31 @@ private fun NetOpsFilterMenu(
                         .semantics { contentDescription = "Deselect all categories" })
             }
             HorizontalDivider()
-            // Map-button-style chips ([MapLayerChip] look): emphasized when
-            // on, plain when off — no check marks (user, 2026-12-22).
-            FlowRow(Modifier.padding(10.dp).widthIn(min = 300.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            MenuColumn {
+                MenuSection("Filter")
                 MonitorNetOpsFilter.Filter.entries.forEach { f ->
                     val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
-                    FilterChip(f in selected,
+                    MenuChip(f in selected,
                         { onSet(if (f in selected) selected - f else selected + f) },
-                        label = { Text("${f.label} ($count)") })
+                        "${f.label} ($count)")
                 }
-                // What the bottom chip bar used to hold.
-                FilterChip(seenWithinMin != 0, {
+                HorizontalDivider()
+                MenuSection("Time")
+                MenuChip(seenWithinMin != 0, {
                     val options = MonitorAgeFilter.OPTIONS
                     onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
-                }, label = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") })
-                FilterChip(matchesFirst, onMatchesFirst, label = { Text("Matches first ($matchedCount)") })
-                FilterChip(false, {
+                }, if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time")
+                HorizontalDivider()
+                MenuSection("Order")
+                MenuChip(matchesFirst, onMatchesFirst, "Matches first ($matchedCount)")
+                HorizontalDivider()
+                MenuSection("With me")
+                MenuChip(false, {
                     val options = MonitorCoTravel.PLACE_OPTIONS
                     onCoTravelPlaces(options[(options.indexOf(coTravelMinPlaces) + 1).mod(options.size)])
-                }, label = { Text("👣 ≥ $coTravelMinPlaces places") })
-                FilterChip(coTravelAlerts, onCoTravelAlerts, label = { Text("🔔 With me") })
-                FilterChip(threatsAlerts, onThreatsAlerts, label = { Text("🔔 Threats") })
+                }, "👣 ≥ $coTravelMinPlaces places")
+                MenuChip(coTravelAlerts, onCoTravelAlerts, "🔔 With me alerts")
+                MenuChip(threatsAlerts, onThreatsAlerts, "🔔 Threat alerts")
             }
         }
     }
