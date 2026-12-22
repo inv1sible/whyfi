@@ -65,6 +65,47 @@ string(REPLACE "${DVR_PARSER_ANCHOR}"
         "${DVR_PARSER_ANCHOR}      ret.back().RxAtrib.ppdu_type = static_cast<uint8_t>(driver_data.cfosho[0]);\n      ret.back().RxAtrib.evm[2] = static_cast<int8_t>(driver_data.pwdb_all);\n"
         DVR_PARSER_SRC "${DVR_PARSER_SRC}")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp "${DVR_PARSER_SRC}")
+
+# --- Kestrel (RTL8852BU/8832BU, Wi-Fi 6) — added for the ZeroCD stick of bench
+# report 2026-12-22 (35bc:0108, TX20U Nano, C8852B). Mirrors devourer's own
+# CMakeLists (DEVOURER_KESTREL + DEVOURER_KESTREL_8852B groups): the mac_ax
+# C++ plane in src/kestrel joins the devourer lib, while Realtek's verbatim
+# halbb/halrf G6 C compiles behind the glue as OBJECT libs with warnings
+# silenced (vendored verbatim; audit noise, not ours — see devourer docs).
+file(GLOB KESTREL_HALBB_C ${DVR}/hal/halbb/g6/vendor/*.c)
+file(GLOB _halbb_8852b ${DVR}/hal/halbb/g6/vendor/halbb_8852b/*.c)
+list(APPEND KESTREL_HALBB_C ${_halbb_8852b})
+add_library(kestrel_halbb OBJECT
+        ${KESTREL_HALBB_C}
+        ${DVR}/hal/halbb/g6/kestrel_halbb_glue.c
+        ${DVR}/hal/halbb/g6/kestrel_halbb_helpers.c)
+set_target_properties(kestrel_halbb PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
+target_include_directories(kestrel_halbb PRIVATE
+        ${DVR}/hal/halbb ${DVR}/hal/halbb/g6
+        ${DVR}/hal/halbb/g6/vendor
+        ${DVR}/hal/halbb/g6/vendor/halbb_8852b ${DVR}/hal/halbb/g6/vendor/halbb_8852c)
+target_compile_definitions(kestrel_halbb PRIVATE
+        CONFIG_RTL8852B=1 BB_8852B_SUPPORT=1 PLATFOM_IS_LITTLE_ENDIAN=1)
+target_compile_options(kestrel_halbb PRIVATE -w -ffunction-sections -fdata-sections)
+
+file(GLOB KESTREL_HALRF_C ${DVR}/hal/halrf/g6/vendor/*.c)
+file(GLOB _halrf_8852b ${DVR}/hal/halrf/g6/vendor/halrf_8852b/*.c)
+list(APPEND KESTREL_HALRF_C ${_halrf_8852b})
+add_library(kestrel_halrf OBJECT
+        ${KESTREL_HALRF_C}
+        ${DVR}/hal/halrf/g6/kestrel_halrf_glue.c
+        ${DVR}/hal/halrf/g6/kestrel_halrf_helpers.c)
+set_target_properties(kestrel_halrf PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
+target_include_directories(kestrel_halrf PRIVATE
+        ${DVR}/hal/halrf ${DVR}/hal/halbb ${DVR}/hal/halbb/g6
+        ${DVR}/hal/halrf/g6/vendor
+        ${DVR}/hal/halrf/g6/vendor/halrf_8852b ${DVR}/hal/halrf/g6/vendor/halrf_8852c
+        ${DVR}/hal/halbb/g6/vendor
+        ${DVR}/hal/halbb/g6/vendor/halbb_8852b ${DVR}/hal/halbb/g6/vendor/halbb_8852c)
+target_compile_definitions(kestrel_halrf PRIVATE
+        CONFIG_RTL8852B=1 RF_8852B_SUPPORT=1 PLATFOM_IS_LITTLE_ENDIAN=1 KESTREL_HALRF_PRESENT=1)
+target_compile_options(kestrel_halrf PRIVATE -w -ffunction-sections -fdata-sections)
+
 add_library(devourer STATIC
         ${DVR}/src/HalmacCfgParam.cpp
         ${DVR}/src/ParsedRadioPacket.cpp
@@ -102,13 +143,23 @@ add_library(devourer STATIC
         ${DVR}/hal/hal8814a_fw.c
         ${DVR}/hal/Hal8814PwrSeq.c
         ${DVR}/hal/phydm/rtl8814a/Hal8814_PhyTables.c
-        ${DVR}/src/jaguar1/Iqk8814a.cpp)
+        ${DVR}/src/jaguar1/Iqk8814a.cpp
+        ${DVR}/src/kestrel/HalKestrel.cpp
+        ${DVR}/src/kestrel/KestrelFw.cpp
+        ${DVR}/src/kestrel/KestrelFwSched.cpp
+        ${DVR}/src/kestrel/RtlKestrelDevice.cpp
+        ${DVR}/hal/hal8852b_fw.c
+        $<TARGET_OBJECTS:kestrel_halbb>
+        $<TARGET_OBJECTS:kestrel_halrf>)
 target_compile_features(devourer PUBLIC cxx_std_20)
 # Upstream uses std::jthread/std::stop_token, experimental in NDK 27's libc++:
 # -fexperimental-library enables them (and links libc++experimental).
 target_compile_options(devourer PUBLIC -fexperimental-library)
-target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_JAGUAR1=1 DEVOURER_HAVE_8814=1)
+target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_JAGUAR1=1 DEVOURER_HAVE_8814=1
+        DEVOURER_HAVE_KESTREL=1 DEVOURER_HAVE_KESTREL_8852B=1)
 target_include_directories(devourer PUBLIC ${DVR}/hal ${DVR}/hal/phydm/rtl8814a ${DVR}/src)
+# Kestrel's C++ side includes the glue headers; the vendored C stays behind them.
+target_include_directories(devourer PRIVATE ${DVR}/hal/halbb/g6 ${DVR}/hal/halrf/g6)
 # The patched EepromManager.cpp / FrameParser.cpp copies resolve their quoted includes from here.
 target_include_directories(devourer PRIVATE ${DVR}/src/jaguar1)
 target_link_libraries(devourer PUBLIC usb1 log)
@@ -118,4 +169,6 @@ add_library(whyfiusb SHARED whyfiusb.cpp)
 target_compile_features(whyfiusb PRIVATE cxx_std_20)
 target_compile_options(whyfiusb PRIVATE -fno-omit-frame-pointer)
 target_link_libraries(whyfiusb devourer usb1 log)
-target_link_options(whyfiusb PRIVATE -fexperimental-library)
+# --gc-sections: the vendored Kestrel C plane is compiled per-function; strip
+# what nothing references so the APK carries only what this bridge calls.
+target_link_options(whyfiusb PRIVATE -fexperimental-library -Wl,--gc-sections)

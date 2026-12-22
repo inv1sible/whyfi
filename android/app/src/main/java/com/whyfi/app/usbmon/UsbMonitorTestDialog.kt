@@ -441,6 +441,10 @@ internal fun usbChip(vendorId: Int, productId: Int): String? = when ("%04x:%04x"
     "0bda:c811", "0bda:c820" -> "RTL8811CU/8821CU (not supported yet)"
     "0bda:1a2b" -> "Realtek in CD-ROM mode (switch it in the test dialog)"
     "a69c:5725" -> "AIC8800 family (not supported by whyfi)"
+    "0bda:b852", "0bda:b85a", "0bda:a85b", "0bda:b83a", "35bc:0100", "35bc:0108",
+    "0586:3428", "0b05:1a62", "0db0:6931", "0db0:f0c8", "2001:3327",
+    "3574:6121", "3574:6221", "3574:6241", "7392:6822" -> "RTL8852BU/8832BU Wi-Fi 6 (supported)"
+    "0bda:c85a", "0bda:c832", "0bda:c85d", "35bc:0101", "35bc:0102" -> "RTL8852CU/8832CU Wi-Fi 6 (not compiled in this build)"
     "0e8d:7612" -> "MediaTek MT7612U (not supported yet)"
     "0e8d:7610" -> "MediaTek MT7610U (not supported yet)"
     "0e8d:7961", "3574:6211" -> "MediaTek MT7921AU (not supported)"

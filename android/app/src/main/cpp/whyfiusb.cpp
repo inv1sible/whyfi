@@ -780,7 +780,7 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
         libusb_release_interface(handle, 0);
         libusb_close(handle);
         libusb_exit(ctx);
-        return "devourer has no driver for this chip (this build: Jaguar1 = 8812AU/8811AU/8821AU/8814AU)";
+        return "devourer has no driver for this chip (this build: Jaguar1 = 8812AU/8811AU/8821AU/8814AU + Kestrel = 8852BU/8832BU)";
     }
     g_radio = radio.get();
 

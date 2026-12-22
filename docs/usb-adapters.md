@@ -22,6 +22,7 @@ directional antenna you need **two removable antenna sockets** (RP-SMA).
 | Chip | Example adapters | Antennas | Status |
 |---|---|---|---|
 | RTL8814AU | Alfa AWUS1900, COMFAST CF-958AC / CF-917AC, D-Link DWA-192, ASUS USB-AC68 | 4 | 🧪 Built into test APK v140/v141 (branch `devourer-update`) |
+| RTL8852BU / RTL8832BU (Wi-Fi 6) | TP-Link Archer TX20U / TX20U Nano, ASUS USB-AX55 Nano, COMFAST CF-943AX / 8832BU / 8852BU, D-Link AX18U, EDIMAX EW-7822UMX, MSI AX1800 (Nano) | 2 | 🧪 Kestrel backend compiled in from v171 (bench report 2026-12-22: a ZeroCD stick switched to `35bc:0108`); monitor RX + TX injection on-air validated in devourer on PC; whyfi-on-phone untested |
 
 > 🚧 **TODO (adapters):** update after the v140/v141 tests and the
 > maintainer's other adapters (models and USB IDs to be added).
@@ -36,7 +37,7 @@ in and a test adapter for each:
 | Jaguar2 | RTL8812BU, RTL8822BU, RTL8811CU, RTL8821CU | TP-Link Archer T3U / T3U Plus, COMFAST CF-811AC |
 | Jaguar3 | RTL8812CU, RTL8822CU, RTL8812EU | LB-LINK WDN1300H, BL-M8812EU2 |
 | MediaTek | MT7610U (receive-only) | Alfa AWUS036ACHM |
-| Wi-Fi 6 / 6E | RTL8852BU, RTL8832CU | TP-Link Archer TX20U Nano, Archer TX50UH (6 GHz) |
+| Wi-Fi 6E | RTL8852CU, RTL8832CU (6 GHz) | TP-Link Archer TX50UH |
 
 Full chip list: [devourer README](https://github.com/OpenIPC/devourer#supported-hardware).
 
