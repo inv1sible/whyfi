@@ -13,11 +13,13 @@ class MonitorAgeFilterTest {
     @Test
     fun keepsOnlyDevicesHeardWithinTheWindow() {
         val newest = 60 * 60_000L
-        assertTrue(MonitorAgeFilter.keep(heardAt(newest - 4 * 60_000L), newest, 5, favorite = false))
-        assertFalse(MonitorAgeFilter.keep(heardAt(newest - 6 * 60_000L), newest, 5, favorite = false))
-        // All, and favorites, are never filtered.
-        assertTrue(MonitorAgeFilter.keep(heardAt(0), newest, 0, favorite = false))
-        assertTrue(MonitorAgeFilter.keep(heardAt(0), newest, 1, favorite = true))
+        assertTrue(MonitorAgeFilter.keep(heardAt(newest - 4 * 60_000L), newest, 5))
+        assertFalse(MonitorAgeFilter.keep(heardAt(newest - 6 * 60_000L), newest, 5))
+        // All is never filtered. A ★ favorite outside the window IS filtered
+        // now (bench round 2026-12-22: a 4.5-day-old starred AP read as the
+        // filter being broken — an explicit time window beats the pin).
+        assertTrue(MonitorAgeFilter.keep(heardAt(0), newest, 0))
+        assertFalse(MonitorAgeFilter.keep(heardAt(0), newest, 1))
     }
 
     @Test
@@ -34,12 +36,24 @@ class MonitorAgeFilterStaleTest {
     ).single().let { it to SniffedDevices.guess(it) { null } }
 
     @Test
-    fun staleMacsForTheMapKeepFavorites() {
+    fun staleMacsFilterFavoritesTooWhenTheWindowSaysSo() {
         val min = 60_000L
         val rows = listOf(heard("aa:00:00:00:00:01", 30 * min), heard("aa:00:00:00:00:02", 20 * min), heard("aa:00:00:00:00:03", 10 * min))
-        assertEquals(setOf("aa:00:00:00:00:03"), MonitorAgeFilter.staleMacs(rows, 15, favorites = emptySet()))
-        assertEquals(emptySet<String>(), MonitorAgeFilter.staleMacs(rows, 15, favorites = setOf("aa:00:00:00:00:03")))
+        assertEquals(setOf("aa:00:00:00:00:03"), MonitorAgeFilter.staleMacs(rows, 15, favorites = setOf("aa:00:00:00:00:02")))
+        assertEquals(setOf("aa:00:00:00:00:03"), MonitorAgeFilter.staleMacs(rows, 15, favorites = setOf("aa:00:00:00:00:03")))
         assertEquals(emptySet<String>(), MonitorAgeFilter.staleMacs(rows, 0, favorites = emptySet()))
+    }
+
+    @Test
+    fun aDaysOldFavoriteWithAWallClockSpanIsStale() {
+        // The exact bench case: a ★-pinned AP last heard 4.5 days ago.
+        val now = System.currentTimeMillis()
+        val fav = heard("dd:00:00:00:00:01", 42 * 60_000L)
+        val spans = mapOf("dd:00:00:00:00:01" to MonitorSeenClock.Span(now - 5 * 24 * 60 * 60_000L, now - 4 * 24 * 60 * 60_000L))
+        assertEquals(
+            setOf("dd:00:00:00:00:01"),
+            MonitorAgeFilter.staleMacs(listOf(fav), 60, favorites = setOf("dd:00:00:00:00:01"), spans = spans, nowWallMs = now),
+        )
     }
 
     @Test

@@ -64,11 +64,16 @@ object MonitorAgeFilter {
      * run's clock — newest-minus-lastMs goes negative and a days-old device
      * passed a "< 1 min" filter (bench report 2026-12-22). Devices no span
      * covers keep the same-run capture-clock comparison. [nowWallMs] is the
-     * moment to judge against (replay: the cutoff being viewed). */
+     * moment to judge against (replay: the cutoff being viewed).
+     *
+     * ★ Favorites are filtered like everything else (bench round 2026-12-22:
+     * a 4.5-day-old starred AP read as the filter being broken) — an
+     * explicit time window beats the pin; "any time" shows all, star kept.
+     * [favorites] stays in the signature for callers that pin nothing. */
     fun staleMacs(
         rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
         minutes: Int,
-        favorites: Set<String>,
+        favorites: Set<String> = emptySet(),
         spans: Map<String, MonitorSeenClock.Span> = emptyMap(),
         nowWallMs: Long = 0,
     ): Set<String> {
@@ -77,7 +82,7 @@ object MonitorAgeFilter {
         val newest = rows.maxOfOrNull { it.first.lastMs } ?: return emptySet()
         val wall = nowWallMs.takeIf { it > 0 } ?: Long.MAX_VALUE
         return rows.filterNot { (device, _) ->
-            device.mac in favorites || when (val span = spans[device.mac]) {
+            when (val span = spans[device.mac]) {
                 // No span (or no wall clock to judge it against): the capture
                 // clock is the only one shared with the other rows.
                 null -> newest - device.lastMs <= windowMs
@@ -86,6 +91,6 @@ object MonitorAgeFilter {
         }.mapTo(hashSetOf()) { it.first.mac }
     }
 
-    fun keep(device: SniffedDevices.Device, newestMs: Long, minutes: Int, favorite: Boolean): Boolean =
-        minutes <= 0 || favorite || newestMs - device.lastMs <= minutes * 60_000L
+    fun keep(device: SniffedDevices.Device, newestMs: Long, minutes: Int): Boolean =
+        minutes <= 0 || newestMs - device.lastMs <= minutes * 60_000L
 }
