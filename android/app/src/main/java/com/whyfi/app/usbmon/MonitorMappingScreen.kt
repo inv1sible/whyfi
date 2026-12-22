@@ -70,6 +70,11 @@ internal fun MonitorMappingView(
     selectedMissionLogPath: String?,
     replayMission: MonitorReplayMission?,
     replayCutoffMs: Long,
+    /** Live Seen window: readings (cones, accuracy rings, estimates, the
+     * receiver route) older than this wall-clock bound are hidden; 0 = all.
+     * Replay keeps its own cutoff (user, 2026-12-22: the slider must move
+     * the evidence, not just the device list). */
+    seenWindowMs: Long = 0,
     followReceiver: Boolean,
     selectedMac: String?,
     onTargetsChanged: (List<MonitorLocationTarget>) -> Unit,
@@ -158,30 +163,35 @@ internal fun MonitorMappingView(
     } else data?.takeIf { it.path == logPath }
     val favoriteTargets = (if (replay) shown?.targets.orEmpty() else favorites) - hiddenAps
     val cutoffMs = replayCutoffMs
+    val minWallMs = if (replay) Long.MIN_VALUE else seenWindowMs
     val targets = (favoriteTargets + listOfNotNull(selectedMac)).sorted()
     val allApTargets = shown?.deviceSamples.orEmpty().asSequence()
-        .filter { (!replay || it.atMs <= cutoffMs) && it.mac !in hiddenAps }
+        .filter { (!replay || it.atMs <= cutoffMs) && it.mac !in hiddenAps &&
+            (minWallMs == Long.MIN_VALUE || it.atMs >= minWallMs) }
         .map { it.mac }.toSet()
     val apTargetMacs = shown?.deviceSamples.orEmpty().mapTo(mutableSetOf()) { it.mac }
     val estimateTargets = (targets + allApTargets).distinct()
     val mac = selectedMac?.takeIf { it in targets }
     val readings = remember(shown, replay, cutoffMs, selectedMac, hiddenAps) {
         val savedReadings = shown?.samples?.let { all ->
-            all.filter { (!replay || it.atMs <= cutoffMs) && (it.mac !in hiddenAps || it.mac == selectedMac) }
+            all.filter { (!replay || it.atMs <= cutoffMs) && (it.mac !in hiddenAps || it.mac == selectedMac) &&
+                (minWallMs == Long.MIN_VALUE || it.atMs >= minWallMs) }
         }.orEmpty()
         val apReadings = shown?.deviceSamples.orEmpty().filter { sample ->
             (sample.mac !in hiddenAps || sample.mac == selectedMac) &&
-                (!replay || sample.atMs <= cutoffMs)
+                (!replay || sample.atMs <= cutoffMs) &&
+                (minWallMs == Long.MIN_VALUE || sample.atMs >= minWallMs)
         }
         val apMacs = apReadings.mapTo(mutableSetOf()) { it.mac }
         savedReadings.filter { it.mac !in apMacs } + apReadings
     }
     val rawReceiverPath = shown?.receiverFixes?.let { all ->
-        if (replay) all.filter { it.atMs <= cutoffMs } else all
+        if (replay) all.filter { it.atMs <= cutoffMs } else all.filter { minWallMs == Long.MIN_VALUE || it.atMs >= minWallMs }
     }.orEmpty()
     val receiverPath = remember(rawReceiverPath) { MonitorLocationPolicy.bestRoute(rawReceiverPath) }
     val locatedApCount = shown?.deviceSamples.orEmpty().asSequence()
-        .filter { !replay || it.atMs <= cutoffMs }.map { it.mac }.distinct().count()
+        .filter { (!replay || it.atMs <= cutoffMs) && (minWallMs == Long.MIN_VALUE || it.atMs >= minWallMs) }
+        .map { it.mac }.distinct().count()
     val route = if (mac == null) readings else readings.filter { it.mac == mac }
     val replayReceiver = rawReceiverPath.lastOrNull()?.let { latest ->
         MonitorLocationPolicy.select(rawReceiverPath.map { it.candidate() },
@@ -207,7 +217,7 @@ internal fun MonitorMappingView(
         MonitorLocationTarget(target, displayLabels[target].orEmpty(), readingCounts[target] ?: 0)
     }
     LaunchedEffect(targetOptions) { onTargetsChanged(targetOptions) }
-    val estimateKey = remember(shown, cutoffMs, estimateTargets) { Any() }
+    val estimateKey = remember(shown, cutoffMs, minWallMs, estimateTargets) { Any() }
     var estimated by remember { mutableStateOf<Pair<Any, Map<String, MonitorEstimate>>?>(null) }
     LaunchedEffect(estimateKey) {
         val calculated = withContext(Dispatchers.Default) {

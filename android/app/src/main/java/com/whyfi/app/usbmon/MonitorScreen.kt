@@ -857,7 +857,12 @@ private fun MonitorWorkspace(
                     displayDevices.filter { MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }.map { it.first.mac },
                 settingsRepository.activeMonitorMissionId,
                 selectedMissionLogPath, activeReplay,
-                replayCutoffMs, followMe, selectedLocationMac,
+                replayCutoffMs,
+                // The Seen window as a wall-clock bound: the slider moves the
+                // evidence (cones, accuracy rings, estimates, route), not
+                // just the device list (bench round 2026-12-22).
+                if (seenWindowMin > 0) filterNowMs - seenWindowMin * 60_000L else 0L,
+                followMe, selectedLocationMac,
                 { locationTargets = it }, { locationSummary = it }, locationRefresh, locationRecenter,
                 showLocationDetails, onSelectAp = { mac ->
                     selectedLocationMac = mac
