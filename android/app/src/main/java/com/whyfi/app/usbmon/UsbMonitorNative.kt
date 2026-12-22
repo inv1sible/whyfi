@@ -42,10 +42,10 @@ object UsbMonitorNative {
      * until [kickStop], a new [kickStart], or the capture ends. [mode] is
      * [MonitorKickMode.native] (0 deauth, 1 CSA, 2 both; anything else falls
      * back to deauth). Returns the channel the radio holds for the kick
-     * (≥ 1), 0 when it runs unheld (AP channel unknown, deauth only), or
-     * negative on refusal: -1 no capture / TX never armed / a bad MAC, -2
-     * CSA with no usable announced channel. Authorized engagements only —
-     * DISCLAIMER.md. */
+     * (≥ 1), 0 when it runs unheld (AP channel unknown or not holdable,
+     * deauth only), or negative on refusal: -1 no capture / TX never armed /
+     * a bad MAC, -2 CSA with no usable announced channel or an SSID past the
+     * 32-octet 802.11 limit. Authorized engagements only — DISCLAIMER.md. */
     external fun kickStart(apMac: String, clientMac: String, mode: Int): Int
 
     /** ⚡ Stops the running continuous kick (if any) and returns the frames it

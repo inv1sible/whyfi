@@ -844,6 +844,16 @@ std::string jstr(JNIEnv *env, jstring s) {
 
 // Returns "" on success or a one-line failure reason.
 std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> &channels, int dwellMs, int totalMs) {
+    // No stale kick may cross into this capture: a kickStart racing the
+    // previous teardown's stop-loop can spawn a loop after that teardown's
+    // join — it sends at most one tick (safely under the g_kick_mu
+    // handshake, the radio it knew is dead) but stays joinable until someone
+    // stops it. Join it and clear the flags before anything here arms TX
+    // again, or it would tick against this capture's radio.
+    {
+        std::lock_guard<std::mutex> tl(g_kick_thread_mu);
+        stopKickLoopLocked();
+    }
     g_stats[STAGE] = 1;
     trace("libusb init (no device discovery, wrapping Android fd " + std::to_string(fd) + ")");
     libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
@@ -1004,28 +1014,31 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     g_rx_chains = -1;
     g_path_switchable = false;
     trace("stopping RX");
-    // Continuous kick: end the loop thread before the radio dies, so the
-    // g_kick_mu handshake below finds no kick in flight across
-    // StopRxLoop/join/reset. The frame count is traced here but NOT
+    // Continuous kick: end the loop thread before the radio dies, and hold
+    // the lifecycle mutex across the disarm below too — a kickStart that
+    // lands between the two would slip a fresh loop past the join. The
+    // nesting is safe: the loop thread takes only g_kick_mu, kickStart
+    // takes only g_kick_thread_mu (never both), so this order cannot be
+    // inverted against anyone. The frame count is traced here but NOT
     // zeroed — only kickStop() exchanges it, so a stop requested after the
     // capture ended still returns the true total to the service's log.
     {
-        std::lock_guard<std::mutex> tl(g_kick_thread_mu);
+        std::lock_guard<std::mutex> kickThreadEnd(g_kick_thread_mu);
         if (stopKickLoopLocked())
             trace("kick aborted: " + std::to_string(g_kick_loop_frames.load()) + " frames");
+        // Kick's lifetime handshake (see kick()): the same mutex covers its
+        // armed-check and send loop, so holding it here means no kick can
+        // be in flight across StopRxLoop/join/reset. onFrame never takes
+        // it, so the join cannot deadlock against a kick.
+        {
+            std::lock_guard<std::mutex> kl(g_kick_mu);
+            g_tx_armed = false;
+            radio->StopRxLoop();
+            rx.join();
+            radio.reset();  // device (and its in-flight transfers) must die before libusb
+        }
+        g_radio = nullptr;
     }
-    // Kick's lifetime handshake (see kick()): the same mutex covers its
-    // armed-check and send loop, so holding it here means no kick can be
-    // in flight across StopRxLoop/join/reset. onFrame never takes it, so
-    // the join cannot deadlock against a kick.
-    {
-        std::lock_guard<std::mutex> kl(g_kick_mu);
-        g_tx_armed = false;
-        radio->StopRxLoop();
-        rx.join();
-        radio.reset();  // device (and its in-flight transfers) must die before libusb
-    }
-    g_radio = nullptr;
     if (rxError.empty() && g_stats[TOTAL] == 0) rxError = "RX loop ended without receiving any frame";
     libusb_release_interface(handle, 0);
     libusb_close(handle);  // closes libusb's wrapper; Android still owns the fd
@@ -1235,9 +1248,10 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kick(JNIEnv *env, jobject, jstring ap
 // (0 deauth, 1 CSA, 2 both; anything else falls back to deauth, the same
 // stale-pairing guard as the Kotlin side's fromNative). Returns the channel
 // the hop loop holds for the kick (the AP's announced channel, ≥ 1), 0
-// when it runs unheld (unknown channel, deauth only), or negative on
-// refusal: -1 no capture / TX never armed / a bad MAC, -2 CSA mode with
-// no usable announced channel.
+// when it runs unheld (unknown or not holdable channel, deauth only), or
+// negative on refusal: -1 no capture / TX never armed / a bad MAC, -2 CSA
+// mode with no usable announced channel or an SSID past the 32-octet
+// 802.11 limit.
 extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_kickStart(JNIEnv *env, jobject, jstring apStr, jstring clientStr,
                                                      jint mode) {
@@ -1266,13 +1280,25 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kickStart(JNIEnv *env, jobject, jstri
     }
     // CSA gate (the ruling): refuse when the AP's channel is unknown or has
     // no valid adjacent channel — buildCsaBeacon does not range-gate its
-    // inputs, this is the gate. Refused before stopping a running kick, so
-    // a refused start leaves the old one alive.
+    // inputs, this is the gate — or when its SSID is past the 32-octet
+    // 802.11 limit (append_ssid's refusal): buildCsaBeacon would return an
+    // empty vector every tick and the loop would be a silent no-op. Refused
+    // before stopping a running kick, so a refused start leaves the old one
+    // alive.
     if (mode != 0) {
         if (annCh == 0) return -2;
         newCh = whyfi::csaAdjacentChannel(annCh);
         if (newCh == 0) return -2;
+        if (ssid.size() > 32) return -2;
     }
+    // Channel hold validity (a validity gate, not a mode gate): only hold a
+    // channel the picker regards as a real one. annCh comes from a beacon's
+    // IE and could name something outside every modelled band group, which
+    // FastRetune would then hold onto; for CSA modes newCh != 0 already
+    // proved it valid. Invalid or unknown → run unheld, exactly the
+    // unknown-channel path (the user decision: deauth still runs, the
+    // radio keeps hopping).
+    const int hold = (annCh != 0 && (newCh != 0 || whyfi::csaAdjacentChannel(annCh) != 0)) ? annCh : 0;
     // One active kick: stop any running loop (the same procedure as
     // kickStop) and start ours under one hold of the lifecycle mutex, so a
     // concurrent stop cannot land between the two.
@@ -1280,7 +1306,7 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kickStart(JNIEnv *env, jobject, jstri
         std::lock_guard<std::mutex> tl(g_kick_thread_mu);
         stopKickLoopLocked();
         g_kick_loop_frames = 0;  // fresh count, like kickStop's exchange
-        g_kick_channel = annCh;
+        g_kick_channel = hold;
         g_kick_active = true;
         // The lambda copies the MAC arrays (a std::thread ctor would decay
         // them to pointers into this frame).
@@ -1290,8 +1316,10 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kickStart(JNIEnv *env, jobject, jstri
     }
     trace("kick: continuous " + std::string(mode == 1 ? "CSA" : mode == 2 ? "both" : "deauth") +
           " from " + apS + " to " + (clS.empty() ? "the whole BSS" : clS) +
-          (annCh > 0 ? " on channel " + std::to_string(annCh) : " (channel unknown, hopping)"));
-    return annCh;
+          (hold > 0 ? " on channel " + std::to_string(hold)
+                    : annCh != 0 ? " (channel " + std::to_string(annCh) + " not holdable, hopping)"
+                                 : " (channel unknown, hopping)"));
+    return hold;
 }
 
 // ⚡ Stop the running continuous kick (if any) and return the frames it
