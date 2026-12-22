@@ -32,7 +32,19 @@ object MonitorThreats {
     /** Broadcast frames from one sender inside [WINDOW_MS] before a threat. */
     const val BROADCAST_PER_WINDOW = 3
 
-    enum class Kind(val label: String) { DEAUTH("deauth"), DISASSOC("disassoc") }
+    /** Channel-Switch Announcements from one sender inside [WINDOW_MS]
+     * before a threat — herding clients off the channel (CSA abuse). Its
+     * own threshold, above a legitimate switch countdown: an AP beacons CSA
+     * at ~10/s for a couple of seconds, herding tools spam far more. */
+    const val CSA_PER_WINDOW = 30
+
+    enum class Kind(val label: String) {
+        DEAUTH("deauth"), DISASSOC("disassoc"),
+
+        /** Channel-Switch Announcement (beacon IE 37 or CSA action frame);
+         * [Event.reason] carries the announced new channel. */
+        CSA("csa"),
+    }
 
     data class Event(
         val bootMs: Long,
@@ -68,7 +80,7 @@ object MonitorThreats {
             if (line.isEmpty()) continue
             val f = line.split('\t')
             if (f.size != 7) continue
-            val kind = when (f[1]) { "deauth" -> Kind.DEAUTH; "disassoc" -> Kind.DISASSOC; else -> continue }
+            val kind = when (f[1]) { "deauth" -> Kind.DEAUTH; "disassoc" -> Kind.DISASSOC; "csa" -> Kind.CSA; else -> continue }
             val bootMs = f[0].toLongOrNull() ?: continue
             val reason = f[4].toIntOrNull() ?: continue
             val channel = f[5].toIntOrNull() ?: continue
@@ -121,8 +133,14 @@ object MonitorThreats {
                     kind, sender, sub.last().target, sub.size, broadcast,
                     sub.first().bootMs, sub.last().bootMs, sub.last().channel, sub.last().reason,
                 )
-                if (uni.size > UNICAST_PER_WINDOW) out += threat(uni, broadcast = false)
-                if (bcast.size >= BROADCAST_PER_WINDOW) out += threat(bcast, broadcast = true)
+                if (kind == Kind.CSA) {
+                    // Own threshold over all frames: a CSA addresses the whole
+                    // BSS, so the unicast/broadcast split does not apply.
+                    if (list.size > CSA_PER_WINDOW) out += threat(list, broadcast = true)
+                } else {
+                    if (uni.size > UNICAST_PER_WINDOW) out += threat(uni, broadcast = false)
+                    if (bcast.size >= BROADCAST_PER_WINDOW) out += threat(bcast, broadcast = true)
+                }
             }
             return out.sortedWith(
                 compareByDescending<Threat> { it.count }.thenByDescending { it.lastMs },
@@ -131,8 +149,11 @@ object MonitorThreats {
     }
 
     /** Mission-log line body for a flagged threat, e.g.
-     * "deauths 25 in 5 s · ch 6" or "broadcast disassocs 4 in 5 s · ch 11". */
-    fun summary(t: Threat): String =
-        (if (t.broadcast) "broadcast " else "") + "${t.kind.label}s ${t.count} in ${WINDOW_MS / 1000} s · ch ${t.channel}" +
+     * "deauths 25 in 5 s · ch 6" or "broadcast disassocs 4 in 5 s · ch 11".
+     * CSA names the announced switch: "csas 35 in 5 s · ch 6 → 11". */
+    fun summary(t: Threat): String = when (t.kind) {
+        Kind.CSA -> "${t.kind.label}s ${t.count} in ${WINDOW_MS / 1000} s · ch ${t.channel} → ${t.lastReason}"
+        else -> (if (t.broadcast) "broadcast " else "") + "${t.kind.label}s ${t.count} in ${WINDOW_MS / 1000} s · ch ${t.channel}" +
             " · reason ${t.lastReason}"
+    }
 }

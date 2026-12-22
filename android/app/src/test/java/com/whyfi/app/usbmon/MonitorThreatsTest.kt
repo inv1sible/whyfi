@@ -53,6 +53,79 @@ class MonitorThreatsTest {
         assertEquals(1, MonitorThreats.parse(bad).size)
     }
 
+    private fun csa(
+        sender: String = "aa:bb:cc:00:00:01",
+        atMs: Long,
+        newChannel: Int = 11,
+        channel: Int = 6,
+        rssi: Int = -55,
+    ) = MonitorThreats.Event(atMs, MonitorThreats.Kind.CSA, sender, "ff:ff:ff:ff:ff:ff", newChannel, channel, rssi)
+
+    // ---- parse: CSA ----
+
+    @Test
+    fun parsesCsaLinesWithTheAnnouncedChannelAsReason() {
+        val tsv = "12345\tcsa\t00:11:22:33:44:55\tff:ff:ff:ff:ff:ff\t11\t6\t-55\n"
+        val events = MonitorThreats.parse(tsv)
+        assertEquals(1, events.size)
+        assertEquals(MonitorThreats.Kind.CSA, events[0].kind)
+        assertEquals(11, events[0].reason)  // the announced new channel
+        assertEquals(6, events[0].channel)  // where we heard it
+    }
+
+    // ---- tracker: CSA (own threshold, not the deauth ones) ----
+
+    @Test
+    fun noCsaThreatAtOrBelowTheCsaThreshold() {
+        // A legitimate AP counts down a channel switch at ~beacon rate for a
+        // couple of seconds — that must not cry wolf (docs/net-ops-threats.md
+        // "start conservative").
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..30).map { csa(atMs = it * 100L) })
+        assertTrue(tracker.threats(nowBootMs = 5_000).isEmpty())
+    }
+
+    @Test
+    fun flagsCsaAboveTheCsaThreshold() {
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..31).map { csa(atMs = it * 100L) })
+        val threats = tracker.threats(nowBootMs = 5_000)
+        assertEquals(1, threats.size)
+        val t = threats.single()
+        assertEquals(MonitorThreats.Kind.CSA, t.kind)
+        assertEquals(31, t.count)
+        assertTrue(t.broadcast)  // a switch announcement addresses the whole BSS
+        assertEquals(6, t.channel)
+        assertEquals(11, t.lastReason)  // herding target channel
+    }
+
+    @Test
+    fun csaDoesNotFlagAtTheDeauthThresholds() {
+        // 21 CSA frames would flag as a deauth unicast flood (threshold 20);
+        // CSA must use only its own threshold.
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..21).map { csa(atMs = it * 100L) })
+        assertTrue(tracker.threats(nowBootMs = 5_000).isEmpty())
+    }
+
+    @Test
+    fun csaWindowSlidesLikeTheOthers() {
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..40).map { csa(atMs = it * 100L) })
+        assertEquals(1, tracker.threats(nowBootMs = 5_000).size)
+        assertTrue(tracker.threats(nowBootMs = 10 * 60_000L).isEmpty())
+    }
+
+    // ---- mission-log summary: CSA ----
+
+    @Test
+    fun summaryNamesTheAnnouncedSwitchForCsa() {
+        val t = MonitorThreats.Threat(
+            MonitorThreats.Kind.CSA, "aa:bb:cc:00:00:01", "ff:ff:ff:ff:ff:ff", 35,
+            broadcast = true, firstMs = 100, lastMs = 4_500, channel = 6, lastReason = 11)
+        assertEquals("csas 35 in 5 s · ch 6 → 11", MonitorThreats.summary(t))
+    }
+
     // ---- tracker: unicast flood ----
 
     @Test
