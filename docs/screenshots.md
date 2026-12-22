@@ -1,5 +1,9 @@
 # Screenshots
 
+> 🚧 **TODO (screenshots):** every image here dates from 2026-08-03, before
+> the USB adapter workspace, the Track map and Hunt. Replacement shot list:
+> [`dev/docs-plan.md`](dev/docs-plan.md#screenshots).
+
 All screenshots live in [`../screenshots/`](../screenshots/). Grouped below by
 where they were taken: the PWA on desktop, the native Android app, and the
 same PWA on mobile.

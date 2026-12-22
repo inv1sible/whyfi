@@ -14,7 +14,7 @@ ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "*").
 # it computes the wrong scheme for CSRF's Origin check (and for building
 # absolute URLs) and rejects real browser requests. Only safe because the
 # backend port isn't meant to be reachable directly from the internet — if
-# it is, someone could spoof this header. See docs/deployment.md.
+# it is, someone could spoof this header. See docs/server-setup.md.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Extra safety net alongside the header above — set to your public HTTPS

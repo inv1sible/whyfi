@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="720" height="400" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1565c0"/>
+    </marker>
+  </defs>
+  <text x="20" y="30" font-size="18" font-weight="bold" fill="#222">Aim: top view</text>
+  <!-- wall -->
+  <rect x="660" y="40" width="14" height="330" fill="#9e9e9e"/>
+  <text x="652" y="36" text-anchor="end" fill="#555">wall (reflects)</text>
+  <!-- beam -->
+  <path d="M200,220 L470,120 A290,290 0 0 1 470,320 Z" fill="#ffb74d" fill-opacity="0.35" stroke="#e65100" stroke-dasharray="5 4"/>
+  <text x="400" y="225" fill="#e65100">directional beam (~60°)</text>
+  <!-- omni circle -->
+  <circle cx="190" cy="220" r="70" fill="none" stroke="#757575" stroke-dasharray="3 4"/>
+  <text x="120" y="320" fill="#555">omni hears all around</text>
+  <!-- operator -->
+  <circle cx="150" cy="220" r="22" fill="#e0e0e0" stroke="#333"/>
+  <text x="150" y="265" text-anchor="middle" fill="#333">you</text>
+  <!-- phone + adapter -->
+  <rect x="176" y="204" width="20" height="32" rx="3" fill="#263238"/>
+  <text x="176" y="186" text-anchor="middle" font-size="12" fill="#333">phone</text>
+  <rect x="200" y="210" width="16" height="20" fill="#616161"/>
+  <rect x="218" y="196" width="8" height="48" fill="#212121"/>
+  <text x="200" y="166" font-size="12" fill="#333">panel = Aim A</text>
+  <line x1="208" y1="232" x2="208" y2="262" stroke="#212121" stroke-width="4"/>
+  <text x="214" y="276" font-size="12" fill="#333">omni (B)</text>
+  <!-- AP -->
+  <rect x="520" y="60" width="44" height="26" rx="4" fill="#2e7d32"/>
+  <text x="542" y="52" text-anchor="middle" fill="#2e7d32" font-weight="bold">target AP</text>
+  <!-- direct path -->
+  <line x1="520" y1="82" x2="232" y2="208" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <text x="330" y="130" fill="#333">direct path</text>
+  <!-- reflection -->
+  <polyline points="564,80 660,240 236,224" fill="none" stroke="#1565c0" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#r)"/>
+  <text x="480" y="262" fill="#1565c0">reflection: can be as strong</text>
+  <text x="20" y="360" fill="#333">Point phone and panel the same way, turn slowly: aim (panel − omni) peaks at the source.</text>
+  <text x="20" y="380" fill="#333">Here the wall wins: the thin second arrow often shows the real AP; a short walk tells.</text>
+</svg>
