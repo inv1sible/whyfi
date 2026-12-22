@@ -75,6 +75,7 @@ internal fun MonitorMappingView(
      * Replay keeps its own cutoff (user, 2026-12-22: the slider must move
      * the evidence, not just the device list). */
     seenWindowMs: Long = 0,
+    estimateMethod: MonitorLocalization.Method = MonitorLocalization.Method.PATH_LOSS_27,
     followReceiver: Boolean,
     selectedMac: String?,
     onTargetsChanged: (List<MonitorLocationTarget>) -> Unit,
@@ -217,13 +218,13 @@ internal fun MonitorMappingView(
         MonitorLocationTarget(target, displayLabels[target].orEmpty(), readingCounts[target] ?: 0)
     }
     LaunchedEffect(targetOptions) { onTargetsChanged(targetOptions) }
-    val estimateKey = remember(shown, cutoffMs, minWallMs, estimateTargets) { Any() }
+    val estimateKey = remember(shown, cutoffMs, minWallMs, estimateMethod, estimateTargets) { Any() }
     var estimated by remember { mutableStateOf<Pair<Any, Map<String, MonitorEstimate>>?>(null) }
     LaunchedEffect(estimateKey) {
         val calculated = withContext(Dispatchers.Default) {
             val byMac = readings.groupBy { it.mac }
             estimateTargets.mapNotNull { target ->
-                MonitorLocalization.estimate(byMac[target].orEmpty())
+                MonitorLocalization.estimate(byMac[target].orEmpty(), estimateMethod)
                     ?.let { target to it }
             }.toMap()
         }
@@ -236,7 +237,8 @@ internal fun MonitorMappingView(
     } else if (mapReceiver == null) {
         "No recent fix · $locatedApCount devices with positions"
     } else {
-        "${mapReceiver.fix.provider} ±${mapReceiver.effectiveAccuracyM.toInt()} m${if (mapReceiver.held) " · position held" else ""} · $locatedApCount devices with positions"
+        "${mapReceiver.fix.provider} ±${mapReceiver.effectiveAccuracyM.toInt()} m${if (mapReceiver.held) " · position held" else ""} · $locatedApCount devices with positions" +
+            (estimates[mac]?.let { " · ${it.spatialGroups} place${if (it.spatialGroups == 1) "" else "s"}${if (it.provisional) " (provisional)" else ""}" } ?: "")
     }
     LaunchedEffect(summary) { onSummaryChanged(summary) }
 

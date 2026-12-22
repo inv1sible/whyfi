@@ -66,4 +66,39 @@ class MonitorLocalizationTest {
         val north = (estimate.lat - baseLat) * 111_320.0
         assertTrue("error ${hypot(east - 20, north - 25)}m", hypot(east - 20, north - 25) < 55)
     }
+
+    // ---- estimation methods (user, 2026-12-22: "can we test different
+    // position estimation methods?") ----
+
+    private val methodPoints = listOf(
+        sample(-40.0, -30.0), sample(40.0, -30.0), sample(-40.0, 50.0),
+        sample(50.0, 50.0), sample(0.0, -50.0), sample(60.0, 0.0))
+
+    @Test fun the_centroid_method_returns_the_rssi_weighted_baseline() {
+        val default = MonitorLocalization.estimate(methodPoints)!!
+        val centroid = MonitorLocalization.estimate(methodPoints, MonitorLocalization.Method.WEIGHTED_CENTROID)!!
+        assertEquals(default.baselineLat, centroid.lat, 1e-12)
+        assertEquals(default.baselineLng, centroid.lng, 1e-12)
+        assertTrue(centroid.heat.isEmpty())
+    }
+
+    @Test fun path_loss_exponents_move_the_estimate_differently() {
+        val p20 = MonitorLocalization.estimate(methodPoints, MonitorLocalization.Method.PATH_LOSS_20)!!
+        val p35 = MonitorLocalization.estimate(methodPoints, MonitorLocalization.Method.PATH_LOSS_35)!!
+        // Same data, different slopes: the fitted position differs, and both
+        // stay in the neighborhood — the 2.0 fit lands farther out because
+        // the samples were generated at 2.7, which is exactly the mismatch
+        // the selector makes visible.
+        assertTrue(Math.abs(p20.lat - p35.lat) + Math.abs(p20.lng - p35.lng) > 1e-9)
+        val d = { e: com.whyfi.app.usbmon.MonitorEstimate ->
+            hypot((e.lng - baseLng) * 111_320.0 * cos(baseLat * PI / 180) - 20, (e.lat - baseLat) * 111_320.0 - 25) }
+        assertTrue(d(p20) < 150 && d(p35) < 80)
+    }
+
+    @Test fun the_default_method_is_the_27_path_loss_fit() {
+        val byDefault = MonitorLocalization.estimate(methodPoints)!!
+        val byEnum = MonitorLocalization.estimate(methodPoints, MonitorLocalization.Method.PATH_LOSS_27)!!
+        assertEquals(byDefault.lat, byEnum.lat, 0.0)
+        assertEquals(byDefault.lng, byEnum.lng, 0.0)
+    }
 }

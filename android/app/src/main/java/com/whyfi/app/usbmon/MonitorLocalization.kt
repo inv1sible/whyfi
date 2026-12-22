@@ -48,6 +48,31 @@ data class MonitorEstimate(
  * Spatial grouping prevents thousands of packets at one GPS fix dominating.
  */
 object MonitorLocalization {
+
+    /** The position-estimation method to run on a target's readings (user,
+     * 2026-12-22: "can we test different position estimation methods?") —
+     * selectable on the Track map, so the same capture can be judged under
+     * each. All methods share the outlier bounds below. */
+    enum class Method(val label: String) {
+        /** The RSSI-weighted centroid of the receiver positions: no
+         * path-loss fit, robust and simple — the anchor to compare the
+         * fitted methods against. */
+        WEIGHTED_CENTROID("centroid"),
+
+        /** The log-distance path-loss fit, at different fixed slopes: 2.0
+         * (open space), 2.7 (default, suburban), 3.5 (dense indoors/urban). */
+        PATH_LOSS_20("path loss 2.0"),
+        PATH_LOSS_27("path loss 2.7"),
+        PATH_LOSS_35("path loss 3.5");
+
+        val exponent: Double? get() = when (this) {
+            WEIGHTED_CENTROID -> null
+            PATH_LOSS_20 -> 2.0
+            PATH_LOSS_27 -> 2.7
+            PATH_LOSS_35 -> 3.5
+        }
+    }
+
     private const val METERS_PER_DEGREE = 111_320.0
     private const val GRID_STEPS = 25
     private const val HUBER_DB = 6.0
@@ -57,7 +82,8 @@ object MonitorLocalization {
     private data class Point(val x: Double, val y: Double, val rssi: Double, val accuracy: Double)
     private data class Candidate(val x: Double, val y: Double, val cost: Double)
 
-    fun estimate(raw: List<MonitorGeoSample>, pathLossExponent: Double = 2.7): MonitorEstimate? {
+    fun estimate(raw: List<MonitorGeoSample>, method: Method = Method.PATH_LOSS_27): MonitorEstimate? {
+        val pathLossExponent = method.exponent ?: 0.0
         val usable = raw.filter {
             it.lat in -90.0..90.0 && it.lng in -180.0..180.0 &&
                 it.lat.isFinite() && it.lng.isFinite() && it.gpsAccuracyM.isFinite() && it.gpsAccuracyM >= 0.0 &&
@@ -113,10 +139,18 @@ object MonitorLocalization {
         // One or two independent locations do not identify position and power
         // together. Still show the conservative centroid, explicitly provisional.
         if (grouped.size < 3 || spread < 10.0 || grouped.maxOf { it.accuracy } > max(100.0, spread) ||
-            !pathLossExponent.isFinite() || pathLossExponent !in 1.2..5.0) {
+            (method != Method.WEIGHTED_CENTROID && pathLossExponent !in 1.2..5.0)) {
             return MonitorEstimate(lat(baselineY), lng(baselineX), max(100.0, gpsFloor + spread),
                 grouped.size, spread, lat(baselineY), lng(baselineX), band, true,
                 advice + "This is a receiver-position hint, not a resolved transmitter location.", emptyList())
+        }
+
+        // The centroid method stops here: RSSI-weighted average of the
+        // receiver positions, no path-loss fit — the comparison anchor.
+        if (method == Method.WEIGHTED_CENTROID) {
+            return MonitorEstimate(lat(baselineY), lng(baselineX), max(gpsFloor, spread + 40.0),
+                grouped.size, spread, lat(baselineY), lng(baselineX), band, grouped.size < 4,
+                advice + "RSSI-weighted centroid of the receiver positions (no path-loss fit).", emptyList())
         }
 
         val halfSpan = max(80.0, spread * 0.85 + 40.0).coerceAtMost(600.0)

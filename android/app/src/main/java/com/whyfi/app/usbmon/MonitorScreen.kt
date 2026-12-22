@@ -186,6 +186,10 @@ private fun MonitorWorkspace(
     // Kind focus is multi-select now (user, 2026-12-22: "more than one
     // button at a time"); empty = every kind.
     var focusedKinds by remember { mutableStateOf<Set<SniffedDevices.Kind>>(emptySet()) }
+    // Track map: which position-estimation method the estimate runs under
+    // (user, 2026-12-22: test different methods on the same capture).
+    var estimateMethod by rememberSaveable { mutableStateOf(MonitorLocalization.Method.PATH_LOSS_27.name) }
+    val localizationMethod = MonitorLocalization.Method.entries.firstOrNull { it.name == estimateMethod } ?: MonitorLocalization.Method.PATH_LOSS_27
     var autoUpdate by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(NearbySort.RSSI.name) }
     val nearbySort = NearbySort.entries.firstOrNull { it.name == sortName } ?: NearbySort.RSSI
@@ -867,6 +871,7 @@ private fun MonitorWorkspace(
                 // evidence (cones, accuracy rings, estimates, route), not
                 // just the device list (bench round 2026-12-22).
                 if (seenWindowMin > 0) filterNowMs - seenWindowMin * 60_000L else 0L,
+                localizationMethod,
                 followMe, selectedLocationMac,
                 { locationTargets = it }, { locationSummary = it }, locationRefresh, locationRecenter,
                 showLocationDetails, onSelectAp = { mac ->
@@ -888,6 +893,10 @@ private fun MonitorWorkspace(
                     if (enabled) { selectedLocationMac = null; locationRecenter++ }
                 },
             ) {
+                com.whyfi.app.mission.MapLayerChip("◎ Estimate: ${localizationMethod.label}", true) {
+                    estimateMethod = MonitorLocalization.Method.entries[
+                        (MonitorLocalization.Method.entries.indexOf(localizationMethod) + 1) % MonitorLocalization.Method.entries.size].name
+                }
                 com.whyfi.app.mission.MapLayerChip("◎ Accuracy", mapAccuracy) { mapAccuracy = !mapAccuracy }
                 com.whyfi.app.mission.MapLayerChip("Cones", mapCones) { mapCones = !mapCones }
                 com.whyfi.app.mission.MapLayerChip("Readings", mapReadings) { mapReadings = !mapReadings }
