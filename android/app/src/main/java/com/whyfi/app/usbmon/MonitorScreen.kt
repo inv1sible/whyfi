@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.whyfi.app.data.SettingsRepository
+import com.whyfi.app.scan.KickState
 import com.whyfi.app.scan.MonitorUiState
 import com.whyfi.app.scan.LocationSnapshot
 import com.whyfi.app.scan.ScanForegroundService
@@ -190,6 +191,11 @@ private fun MonitorWorkspace(
     // (user, 2026-12-22: test different methods on the same capture).
     var estimateMethod by rememberSaveable { mutableStateOf(MonitorLocalization.Method.PATH_LOSS_27.name) }
     val localizationMethod = MonitorLocalization.Method.entries.firstOrNull { it.name == estimateMethod } ?: MonitorLocalization.Method.PATH_LOSS_27
+    // ⚡ Which frames a kick sends, cycled by the chip on the Net ops search
+    // line. Session state only, like the estimate method above — the chip
+    // restarts a running kick live, so nothing is persisted (user 2026-12-22).
+    var kickMode by rememberSaveable { mutableStateOf(MonitorKickMode.DEAUTH.name) }
+    val kickModeNow = MonitorKickMode.entries.firstOrNull { it.name == kickMode } ?: MonitorKickMode.DEAUTH
     var autoUpdate by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(NearbySort.RSSI.name) }
     val nearbySort = NearbySort.entries.firstOrNull { it.name == sortName } ?: NearbySort.RSSI
@@ -584,6 +590,17 @@ private fun MonitorWorkspace(
     // picking another device ends it, so the survey hops again.
     val hunt = remember { com.whyfi.app.hunt.HuntSession(context.applicationContext) }
     DisposableEffect(hunt) { onDispose { hunt.stop() } }
+    // 🧭 gives way to ⚡ (user 2026-12-22): a kick and a hunt each want the
+    // radio's channel, never both. While a continuous kick runs, starting a
+    // hunt is refused with a toast — the kick's own start path stops a
+    // showing hunt instead.
+    val huntRefused: () -> Boolean = {
+        if (state.kick == null) false
+        else {
+            Toast.makeText(context, "A kick is running — stop it before hunting", Toast.LENGTH_SHORT).show()
+            true
+        }
+    }
     val startHunt: (String) -> Unit = { mac ->
         val device = state.devices.firstOrNull { it.first.mac == mac }
         val channel = device?.first?.let { it.lastRssiChannel ?: it.channels.firstOrNull() }
@@ -612,7 +629,8 @@ private fun MonitorWorkspace(
     }
     val currentSelectTab by rememberUpdatedState(selectTab)
     // 🧭 on a device card.
-    val huntDevice: (String) -> Unit = { mac ->
+    val huntDevice: (String) -> Unit = hunt@{ mac ->
+        if (huntRefused()) return@hunt
         selectedMissionLogPath = null
         selectedLocationMac = mac
         followMe = false
@@ -851,7 +869,7 @@ private fun MonitorWorkspace(
               seenWithinMin, {},
               trailing = if (focusMac == null || replaying) null else ({
                   com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on ->
-                      if (on) startHunt(focusMac) else hunt.showing = false
+                      if (on) { if (!huntRefused()) startHunt(focusMac) } else hunt.showing = false
                   }, Modifier.padding(end = 4.dp))
               }),
               huntActions = if (hunt.showing && focusMac != null && !replaying) ({ com.whyfi.app.hunt.HuntBarActions(hunt) }) else null)
@@ -934,6 +952,8 @@ private fun MonitorWorkspace(
                 seen = if (replaying) replaySeen else seenSpans,
                 nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
                 replaying = replaying,
+                kicking = if (replaying) null else state.kick,
+                kickMode = kickModeNow,
                 onIgnoreThreat = { key ->
                     threatsIgnored = if (key in threatsIgnored) threatsIgnored - key else threatsIgnored + key
                     settingsRepository.monitorThreatsIgnored = threatsIgnored
@@ -951,11 +971,27 @@ private fun MonitorWorkspace(
                     locationRecenter++
                 },
                 onKick = { row ->
-                    val target = MonitorKick.target(row, kickAps) ?: return@NetOpsTable
-                    val sent = service?.kick(target.ap, target.client) ?: -1
-                    Toast.makeText(context, if (sent > 0)
-                        "⚡ ${if (target.broadcast) "Kicked the BSS of" else "Kicked"} ${row.first.mac} ($sent frames)"
-                    else "Kick failed — adapter missing or TX not armed (start a capture)", Toast.LENGTH_SHORT).show()
+                    val active = state.kick
+                    if (MonitorKickUi.rowIsActive(active?.ap, active?.client, row.first.mac)) {
+                        // ⚡ on the running kick's row toggles it off.
+                        scope.launch {
+                            // Off the UI thread: kickStop joins the native
+                            // sender thread (up to ~250 ms, Task 3 review) —
+                            // a tap must not jank the list.
+                            val frames = withContext(Dispatchers.IO) { service?.kickStop() } ?: 0
+                            Toast.makeText(context, MonitorKickUi.stopToast(frames), Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        val target = MonitorKick.target(row, kickAps) ?: return@NetOpsTable
+                        // One active kick ever (user 2026-12-22): starting on
+                        // another row replaces the running one. A showing hunt
+                        // gives way — stop() also closes its UI.
+                        if (hunt.showing) hunt.stop()
+                        scope.launch {
+                            val code = withContext(Dispatchers.IO) { service?.kickStart(target, kickModeNow) } ?: -1
+                            Toast.makeText(context, MonitorKickUi.startToast(target, kickModeNow, code), Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 })
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The filter menu (burger) left of the single search line.
@@ -991,6 +1027,26 @@ private fun MonitorWorkspace(
                     })
                 OutlinedTextField(netOpsQuery, { netOpsQuery = it }, Modifier.weight(1f),
                     placeholder = { Text("Search ${netOpsRows.size} devices…") }, singleLine = true)
+                // ⚡ The kick's mode chip, like the map's ◎ chip (user
+                // 2026-12-22): cycles deauth → CSA → both. While a kick
+                // runs, cycling restarts it in the new mode (live comparison
+                // on the same target) — kickStart replaces the running kick
+                // itself, and refuses (-2) before touching it, so a refused
+                // restart leaves the old mode running and the chip unchanged.
+                com.whyfi.app.mission.MapLayerChip("⚡ Kick: ${kickModeNow.label}", true) {
+                    val next = kickModeNow.next()
+                    val active = state.kick
+                    if (active == null) kickMode = next.name
+                    else {
+                        val target = MonitorKick.Target(active.ap, active.client)
+                        scope.launch {
+                            val code = withContext(Dispatchers.IO) { service?.kickStart(target, next) } ?: -1
+                            // The chip follows only a start that went live.
+                            kickMode = MonitorKickUi.modeAfterRestart(kickModeNow, next, code).name
+                            Toast.makeText(context, MonitorKickUi.startToast(target, next, code), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
         }
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) {
@@ -1538,6 +1594,11 @@ private fun NetOpsTable(
     seen: Map<String, MonitorSeenClock.Span> = emptyMap(),
     nowWallMs: Long = System.currentTimeMillis(),
     replaying: Boolean = false,
+    /** The running continuous kick ([MonitorUiState.kick]): both of its
+     * ends (the AP, and the client of a pair kick) carry the row mark. */
+    kicking: KickState? = null,
+    /** The mode the next start uses (the search line's mode chip). */
+    kickMode: MonitorKickMode = MonitorKickMode.DEAUTH,
     onOpenMap: (String) -> Unit = {},
     onKick: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
 ) {
@@ -1569,7 +1630,13 @@ private fun NetOpsTable(
                 val threatMark = device.mac in threatNotes || device.mac in twinNotes
                 val threatIgnored = threatMark && device.mac in threatsIgnored
                 val coTravelIgnoredNow = !threatMark && device.mac in coTravelNotes && device.mac in coTravelIgnored
-                val annotations = listOfNotNull(threatNotes[device.mac], twinNotes[device.mac], coTravelNotes[device.mac])
+                val annotations = listOfNotNull(
+                    threatNotes[device.mac], twinNotes[device.mac], coTravelNotes[device.mac],
+                    // The running kick marks both of its ends; the empty
+                    // client of a whole-BSS kick matches no real mac.
+                    kicking?.takeIf { device.mac == it.ap || (it.client.isNotEmpty() && device.mac == it.client) }
+                        ?.let { "⚡ kicking (${it.modeLabel})" },
+                )
                 DataTableRow(
                     key = device.mac,
                     onClick = { onOpenMap(device.mac) },
@@ -1586,8 +1653,8 @@ private fun NetOpsTable(
                         val kickTarget = if (kickEnabled && !replaying) MonitorKick.target(row, aps) else null
                         if (kickTarget != null) {
                             add(LeadingIcon(
-                                if (kickTarget.broadcast) "Kick — broadcast deauth to this AP's whole BSS"
-                                else "Kick — spoofed deauth from its AP",
+                                if (kickTarget.broadcast) "Kick — continuous ${kickMode.label} to this AP's whole BSS"
+                                else "Kick — continuous ${kickMode.label} from its AP to this client",
                                 glyph = "⚡", onClick = { onKick(row) }))
                         }
                         if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
