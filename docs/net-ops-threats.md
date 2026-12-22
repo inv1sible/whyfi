@@ -3,8 +3,16 @@
 Status:
 - **⚠ Threats (passive detection)** — Phase 1 shipped in test APK v154:
   native deauth/disassoc parsing + `threatEvents()` drain, `MonitorThreats`
-  fold, the ⚠ Threats table in Net ops, mission logging. Phase 2
-  (notification + 🔕, CSA, evil twin, replay/PDF) and Phase 3 follow.
+  fold, the ⚠ Threats table in Net ops, mission logging. Phase 2 shipped:
+  notifications (one-shot per subject, gated by the 🔔 chip, silenced by ⊘),
+  CSA detection (IE 37 in beacons/probe responses and CSA action frames,
+  threshold 30/5 s so a legitimate DFS countdown is not flagged), evil-twin
+  topology rules (`MonitorEvilTwin`: same SSID on ≥ 2 BSSIDs or one BSSID
+  on two *announced* channels, sustained > 10 s; the announced channel comes
+  from the AP's own DS/HT IE, which — unlike the heard channel — does not
+  bleed onto adjacent channels), and the mission PDF timeline now lists
+  `threat` and `kick` events. Phase 3 (jamming heuristic,
+  sequence-number spoof check) follows.
 - **⚡ Kick (active)** — shipped the same day: spoofed deauth/disassoc from
   an observed AP to its BSS or one client, an armed Net ops action, logged
   to the mission. The MAC-connect path stays parked (see below).
@@ -142,18 +150,22 @@ Rebuilds via the devourer/NDK path already in the builder.
 
 - Deauth/disassoc: alert at **> ~20 frames / 5 s** from one sender, or any
   broadcast deauth burst.
+- CSA: **> 30 frames / 5 s** from one sender — a legitimate switch counts
+  down at ~beacon rate for a couple of seconds; herding tools spam far more.
 - Evil twin: same SSID + ≥2 BSSIDs *or* one BSSID on two channels,
-  sustained > ~10 s.
-- All thresholds in one place in `MonitorThreats` so they are easy to tune
-  on real captures.
+  sustained > ~10 s (a legitimate channel switch stops beaconing on the old
+  channel, so it never sustains; a mesh legitimately shares an SSID — that
+  is what ⊘ is for).
+- All thresholds in one place in `MonitorThreats`/`MonitorEvilTwin` so they
+  are easy to tune on real captures.
 
 ## Phasing
 
 - **Phase 1 (MVP):** native deauth/disassoc + broadcast flag,
   `threatEvents()` drain, `MonitorThreats` fold, the ⚠ table, mission
-  logging. *No notification yet.* — ~1 focused day.
+  logging. *No notification yet.* — ~1 focused day. ✓ shipped (v154).
 - **Phase 2:** notification + 🔕, CSA, evil-twin topology rules,
-  replay/PDF. — ~1 day.
+  replay/PDF. — ~1 day. ✓ shipped (see Status; ⊘ doubles as 🔕).
 - **Phase 3 (later):** "band went deaf"/jamming heuristic,
   sequence-number spoof check. — after the install party.
 

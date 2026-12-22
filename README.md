@@ -128,3 +128,9 @@ single client during a capture, an explicitly armed action (Net ops → ⚡
 Kick, then tap a device). Every kick is written to the mission log. Use it
 only within your authorization (see [`DISCLAIMER.md`](DISCLAIMER.md));
 other active Wi-Fi tests are on the [roadmap](docs/roadmap.md).
+
+Passively, ⚠ **Threats** (Net ops) watches the capture for attacks around
+the team: deauth/disassoc floods, channel-switch (CSA) abuse and evil
+twins, each one-shot per subject with a notification while capturing and a
+line in the mission log and PDF (see
+[`docs/net-ops-threats.md`](docs/net-ops-threats.md)).

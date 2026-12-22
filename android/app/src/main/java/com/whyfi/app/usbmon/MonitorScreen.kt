@@ -162,8 +162,10 @@ private fun MonitorWorkspace(
     var coTravelMinPlaces by remember { mutableIntStateOf(settingsRepository.monitorCoTravelMinPlaces) }
     var coTravelAlerts by remember { mutableStateOf(settingsRepository.monitorCoTravelAlerts) }
     var coTravelIgnored by remember { mutableStateOf(settingsRepository.monitorCoTravelIgnored) }
-    // ⚠ Threats: ignored senders (MonitorThreats).
+    // ⚠ Threats: ignored senders (MonitorThreats; for evil twins also
+    // "ssid:<name>" keys) and notification toggle (Phase 2).
     var threatsIgnored by remember { mutableStateOf(settingsRepository.monitorThreatsIgnored) }
+    var threatsAlerts by remember { mutableStateOf(settingsRepository.monitorThreatsAlerts) }
     // ⚡ Armed kick (active net ops): off by default; not persisted, so a
     // restart disarms it.
     var kickArmed by rememberSaveable { mutableStateOf(false) }
@@ -385,6 +387,8 @@ private fun MonitorWorkspace(
     // them from its event log lines, not a second fold.
     val threatList = (if (replaying) emptyList() else state.threats)
         .filter { searchKeep == null || it.sender in searchKeep }
+    val twinList = (if (replaying) emptyList() else state.evilTwins)
+        .filter { searchKeep == null || it.bssids.any { m -> m in searchKeep } }
 
     val recordAction: (String, String) -> Unit = { event, details ->
         if (state.running) service?.logMonitorEvent(event, details)
@@ -821,14 +825,15 @@ private fun MonitorWorkspace(
                     locationRecenter++
                 })
         } else if (selected == MonitorTab.THREATS) {
-            ThreatsTable(threatList, (if (replaying) replayDevices else displayDevices).associateBy { it.first.mac },
+            val toggleIgnore: (String) -> Unit = { key ->
+                threatsIgnored = if (key in threatsIgnored) threatsIgnored - key else threatsIgnored + key
+                settingsRepository.monitorThreatsIgnored = threatsIgnored
+                if (!replaying) recordAction("threat_ignored", "$key:${key in threatsIgnored}")
+            }
+            ThreatsTable(threatList, twinList, (if (replaying) replayDevices else displayDevices).associateBy { it.first.mac },
                 threatsIgnored, Modifier.weight(1f).padding(12.dp), replaying,
                 nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
-                onIgnore = { mac ->
-                    threatsIgnored = if (mac in threatsIgnored) threatsIgnored - mac else threatsIgnored + mac
-                    settingsRepository.monitorThreatsIgnored = threatsIgnored
-                    if (!replaying) recordAction("threat_ignored", "$mac:${mac in threatsIgnored}")
-                })
+                onIgnore = toggleIgnore)
         } else {
             if (replaying && activeReplay?.snapshots?.isEmpty() == true) Text(
                 "This older mission did not save device roles or category snapshots.",
@@ -988,9 +993,14 @@ private fun MonitorWorkspace(
                         if (!replaying) recordAction("co_travel_alerts", if (coTravelAlerts) "on" else "off")
                     }, label = { Text(if (coTravelAlerts) "🔔 Alerts on" else "🔕 Alerts off") })
                 }
+                if (selected == MonitorTab.THREATS) FilterChip(threatsAlerts, {
+                    threatsAlerts = !threatsAlerts
+                    settingsRepository.monitorThreatsAlerts = threatsAlerts
+                    if (!replaying) recordAction("threat_alerts", if (threatsAlerts) "on" else "off")
+                }, label = { Text(if (threatsAlerts) "🔔 Alerts on" else "🔕 Alerts off") })
                 fun tabCount(tab: MonitorTab): Int = when (tab) {
                     MonitorTab.CO_TRAVEL -> coTravelTrails.size
-                    MonitorTab.THREATS -> threatList.size
+                    MonitorTab.THREATS -> threatList.size + twinList.size
                     else -> monitorRows(tab, categoryDevices).size
                 }
                 if (section == MonitorSection.NET_OPS) DEVICE_CATEGORIES.forEach { tab ->
@@ -1514,6 +1524,7 @@ private fun CoTravelTable(
 @Composable
 private fun ThreatsTable(
     threats: List<MonitorThreats.Threat>,
+    twins: List<MonitorEvilTwin.Twin>,
     devices: Map<String, Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
     ignored: Set<String>,
     modifier: Modifier,
@@ -1524,9 +1535,10 @@ private fun ThreatsTable(
     val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
     val window = (MonitorThreats.WINDOW_MS / 1000).toInt()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Deauthentication and disassociation senders over the rate thresholds in the last $window s " +
-            "(> ${MonitorThreats.UNICAST_PER_WINDOW} frames from one sender, or ≥ ${MonitorThreats.BROADCAST_PER_WINDOW} " +
-            "broadcast). Receive-only: these are attacks and misbehaving APs happening around you, " +
+        Text("Deauth/disassoc senders over the rate thresholds in the last $window s " +
+            "(> ${MonitorThreats.UNICAST_PER_WINDOW} from one sender, ≥ ${MonitorThreats.BROADCAST_PER_WINDOW} broadcast), " +
+            "channel-switch bursts (> ${MonitorThreats.CSA_PER_WINDOW}), and evil twins below. " +
+            "Receive-only: these are attacks and misbehaving APs happening around you, " +
             "not actions by this phone. Mission replay lists them as logged events.",
             style = MaterialTheme.typography.bodySmall)
         if (threats.isEmpty()) Text(
@@ -1560,13 +1572,49 @@ private fun ThreatsTable(
                         t.count.toString(),
                         "${clock.format(Date(t.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - t.lastMs).coerceAtLeast(0))}",
                         t.channel.toString(),
-                        t.lastReason.toString(),
+                        // A CSA's reason is the channel it herds to.
+                        if (t.kind == MonitorThreats.Kind.CSA) "→ ${t.lastReason}" else t.lastReason.toString(),
                     ),
                 )
             },
             modifier = Modifier.weight(1f),
             showBadgeColumn = false,
         )
+        if (twins.isNotEmpty()) {
+            Text("Evil twins — the same SSID on several BSSIDs, or one BSSID on two channels " +
+                "(sustained > ${MonitorEvilTwin.SUSTAIN_MS / 1000} s; a mesh or a roaming switch can look like this too).",
+                style = MaterialTheme.typography.bodySmall)
+            DataTable(
+                columns = listOf(
+                    TableColumn("What", 130.dp),
+                    TableColumn("SSID", 150.dp),
+                    TableColumn("BSSIDs", 210.dp),
+                    TableColumn("Channels", 100.dp),
+                    TableColumn("Since", 130.dp),
+                    TableColumn("Last seen", 130.dp),
+                ),
+                rows = twins.map { t ->
+                    val key = "ssid:${t.ssid}"
+                    DataTableRow(
+                        key = "${t.kind.name} ${t.ssid}",
+                        onClick = {},
+                        dimmed = key in ignored || t.bssids.any { it in ignored },
+                        isHidden = key in ignored,
+                        onHideToggle = { onIgnore(key) },
+                        cells = listOf(
+                            if (t.kind == MonitorEvilTwin.Kind.SAME_SSID) "same ssid, ${t.bssids.size} APs" else "1 AP, 2 channels",
+                            t.ssid,
+                            t.bssids.joinToString(", "),
+                            t.channels.joinToString(", "),
+                            clock.format(Date(t.firstMs)),
+                            "${clock.format(Date(t.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - t.lastMs).coerceAtLeast(0))}",
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+                showBadgeColumn = false,
+            )
+        }
     }
 }
 
