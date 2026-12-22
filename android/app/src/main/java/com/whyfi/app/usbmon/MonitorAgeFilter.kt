@@ -56,11 +56,34 @@ object MonitorAgeFilter {
         else -> "⏱ Seen ≤ ${span(minutes)}"
     }
 
-    /** Devices of [rows] the filter leaves out, by MAC (for the map). */
-    fun staleMacs(rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>, minutes: Int, favorites: Set<String>): Set<String> {
+    /** Devices of [rows] the filter leaves out, by MAC (for the map).
+     *
+     * Judged on **wall-clock** spans where [spans] (MonitorSeenClock) has
+     * them: [SniffedDevices.Device.lastMs] is ms since *that capture*
+     * started, so a device merged in from an earlier session carries the old
+     * run's clock — newest-minus-lastMs goes negative and a days-old device
+     * passed a "< 1 min" filter (bench report 2026-12-22). Devices no span
+     * covers keep the same-run capture-clock comparison. [nowWallMs] is the
+     * moment to judge against (replay: the cutoff being viewed). */
+    fun staleMacs(
+        rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+        minutes: Int,
+        favorites: Set<String>,
+        spans: Map<String, MonitorSeenClock.Span> = emptyMap(),
+        nowWallMs: Long = 0,
+    ): Set<String> {
         if (minutes <= 0) return emptySet()
+        val windowMs = minutes * 60_000L
         val newest = rows.maxOfOrNull { it.first.lastMs } ?: return emptySet()
-        return rows.filterNot { keep(it.first, newest, minutes, it.first.mac in favorites) }.mapTo(hashSetOf()) { it.first.mac }
+        val wall = nowWallMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+        return rows.filterNot { (device, _) ->
+            device.mac in favorites || when (val span = spans[device.mac]) {
+                // No span (or no wall clock to judge it against): the capture
+                // clock is the only one shared with the other rows.
+                null -> newest - device.lastMs <= windowMs
+                else -> span.lastMs >= wall - windowMs
+            }
+        }.mapTo(hashSetOf()) { it.first.mac }
     }
 
     fun keep(device: SniffedDevices.Device, newestMs: Long, minutes: Int, favorite: Boolean): Boolean =

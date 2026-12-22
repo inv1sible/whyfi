@@ -42,6 +42,50 @@ class MonitorAgeFilterStaleTest {
         assertEquals(emptySet<String>(), MonitorAgeFilter.staleMacs(rows, 0, favorites = emptySet()))
     }
 
+    @Test
+    fun aDaysOldDeviceWithAWallClockSpanIsStaleThoughItsCaptureClockLooksFresh() {
+        // Bench report 2026-12-22: lastMs is ms since the capture's own start.
+        // A device merged from an earlier session carries that run's clock —
+        // a *larger* value than today's newest, so the old newest-minus-lastMs
+        // went negative and days-old devices passed a < 1 min filter. The
+        // wall-clock span (MonitorSeenClock) is the truth.
+        val now = System.currentTimeMillis()
+        val live = heard("bb:00:00:00:00:01", 10 * 60_000L)            // 10 min into today's capture
+        val daysOld = heard("bb:00:00:00:00:02", 3 * 24 * 60 * 60_000L) // yesterday's capture clock
+        val spans = mapOf(
+            "bb:00:00:00:00:01" to MonitorSeenClock.Span(now - 2 * 60_000L, now - 60_000L),
+            "bb:00:00:00:00:02" to MonitorSeenClock.Span(now - 3 * 24 * 60 * 60_000L, now - 3 * 24 * 60 * 60_000L),
+        )
+        assertEquals(
+            setOf("bb:00:00:00:00:02"),
+            MonitorAgeFilter.staleMacs(listOf(live, daysOld), 1, favorites = emptySet(), spans = spans, nowWallMs = now),
+        )
+    }
+
+    @Test
+    fun aFreshDeviceWithASpanIsKept() {
+        val now = System.currentTimeMillis()
+        val fresh = heard("bb:00:00:00:00:01", 5 * 60_000L)
+        val spans = mapOf("bb:00:00:00:00:01" to MonitorSeenClock.Span(now - 30_000L, now - 5_000L))
+        assertEquals(
+            emptySet<String>(),
+            MonitorAgeFilter.staleMacs(listOf(fresh), 1, favorites = emptySet(), spans = spans, nowWallMs = now),
+        )
+    }
+
+    @Test
+    fun aSpanlessDeviceFallsBackToTheCaptureClock() {
+        // Devices no span covers (no signal reading, no snapshot) keep the
+        // same-run comparison — the only clock they share with the rows.
+        val min = 60_000L
+        val rows = listOf(heard("cc:00:00:00:00:01", 30 * min), heard("cc:00:00:00:00:02", 10 * min))
+        val spans = mapOf("cc:00:00:00:00:01" to MonitorSeenClock.Span(0, 0))
+        assertEquals(
+            setOf("cc:00:00:00:00:02"),
+            MonitorAgeFilter.staleMacs(rows, 15, favorites = emptySet(), spans = spans, nowWallMs = 5 * min),
+        )
+    }
+
     @org.junit.Test
     fun sliderStepsAndLabels() {
         val steps = MonitorAgeFilter.SLIDER_STEPS

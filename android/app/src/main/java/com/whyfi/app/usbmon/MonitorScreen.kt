@@ -347,17 +347,30 @@ private fun MonitorWorkspace(
     val selected = MonitorTab.entries.firstOrNull { it.name == selectedName }
         ?.let { if (it in DEVICE_CATEGORIES) MonitorTab.NET_OPS else it }
         ?: MonitorTab.NEARBY
-    val newestHeardMs = displayDevices.maxOfOrNull { it.first.lastMs } ?: 0L
-    // "latest session" (the slider's left end) as a plain window in minutes.
-    val seenWindowMin = MonitorAgeFilter.effectiveMinutes(seenWithinMin) { displayDevices.map { it.first.lastMs } }
+    // ⏱ Seen: one setting for Scan, Net ops and the Mission map. Judged on
+    // wall-clock spans (bench report 2026-12-22): lastMs is a per-capture
+    // clock, so a device merged from an earlier session carried the old run's
+    // clock and days-old devices passed a < 1 min filter; the map slider and
+    // the Live cards shared the same wrong math. In replay the moment judged
+    // against is the cutoff being viewed, and the spans are the mission's.
+    val ageBase = if (replaying) replayDevices else displayDevices
+    val seenForFilter = if (replaying) replaySeen else seenSpans
+    val filterNowMs = if (replaying) replayCutoffMs else System.currentTimeMillis()
+    // "latest session" (the slider's left end) as a plain window in minutes —
+    // over wall-clock last-seen when spans exist, else the capture clock.
+    val seenWindowMin = MonitorAgeFilter.effectiveMinutes(seenWithinMin) {
+        seenForFilter.values.map { it.lastMs }.ifEmpty { ageBase.map { it.first.lastMs } }
+    }
+    val staleMacs = remember(ageBase, seenWithinMin, favorites, seenForFilter, filterNowMs) {
+        MonitorAgeFilter.staleMacs(ageBase, seenWindowMin, favorites, seenForFilter, filterNowMs)
+    }
     val searchKeep = remember(displayDevices, replayDevices, searchQuery, favorites, resolvedHiddenAps, deviceStatus) {
         MonitorSearch.keep((displayDevices + replayDevices).distinctBy { it.first.mac }, searchQuery, deviceStatus, favorites) {
             MonitorApVisibility.isHidden(it, resolvedHiddenAps)
         }
     }
     val recentDevices = displayDevices.filter {
-        MonitorAgeFilter.keep(it.first, newestHeardMs, seenWindowMin, it.first.mac in favorites) &&
-            (searchKeep == null || it.first.mac in searchKeep)
+        it.first.mac !in staleMacs && (searchKeep == null || it.first.mac in searchKeep)
     }
     val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter {
         (focusedKinds.isEmpty() || it.second.kind in focusedKinds) || (showHiddenAps && MonitorApVisibility.isHidden(it.first, resolvedHiddenAps))
@@ -365,11 +378,6 @@ private fun MonitorWorkspace(
     val noiseCount = nearbyDevices.count { row ->
         row.first.mac !in favorites && !MonitorApVisibility.isHidden(row.first, resolvedHiddenAps) &&
             MonitorNoiseFilter.matches(row, noisePatterns)
-    }
-    // ⏱ Seen: one setting for Scan, Net ops and the Mission map.
-    val ageBase = if (replaying) replayDevices else displayDevices
-    val staleMacs = remember(ageBase, seenWithinMin, favorites) {
-        MonitorAgeFilter.staleMacs(ageBase, MonitorAgeFilter.effectiveMinutes(seenWithinMin) { ageBase.map { it.first.lastMs } }, favorites)
     }
     // ⚠ Threats live from the running capture (unfiltered: ⊘ in the list
     // dims the row instead of hiding it); replay of an old mission gets them
@@ -896,6 +904,10 @@ private fun MonitorWorkspace(
                 threatNotes, twinNotes, coTravelNotes,
                 threatsIgnored, coTravelIgnored,
                 kickAps,
+                // ⚡ needs a running capture: TX rides the live capture's
+                // claimed handle. Without one the icon would look broken
+                // (bench round 2026-12-22: "not able to execute a kick").
+                kickEnabled = state.running,
                 Modifier.weight(1f).padding(12.dp),
                 referenceMs = replayReferenceMs.takeIf { replaying },
                 matches = if (replaying) emptySet() else matchedMacs, matchesFirst = matchesFirst,
@@ -1495,6 +1507,8 @@ private fun NetOpsTable(
     /** Live AP rows, for [MonitorKick]'s SSID inference on clients with no
      * observed BSSID. */
     aps: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+    /** A capture is running — the only state in which ⚡ can work. */
+    kickEnabled: Boolean,
     modifier: Modifier,
     referenceMs: Long? = null,
     matches: Set<String> = emptySet(),
@@ -1547,9 +1561,10 @@ private fun NetOpsTable(
                     }) else null,
                     leadingIcons = buildList {
                         add(LeadingIcon("Show on the Track map", vector = MapCardIcon, onClick = { onOpenMap(device.mac) }))
-                        // ⚡ Always available (user, 2026-12-22: no arm mode);
-                        // only during live capture — replay can't transmit.
-                        val kickTarget = if (!replaying) MonitorKick.target(row, aps) else null
+                        // ⚡ Always available while a capture runs (user,
+                        // 2026-12-22: no arm mode); never in replay and
+                        // never without a live capture to transmit on.
+                        val kickTarget = if (kickEnabled && !replaying) MonitorKick.target(row, aps) else null
                         if (kickTarget != null) {
                             add(LeadingIcon(
                                 if (kickTarget.broadcast) "Kick — broadcast deauth to this AP's whole BSS"
