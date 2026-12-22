@@ -1,0 +1,153 @@
+# Net ops: "⚠ Threats near us" — passive attack detection
+
+Status: draft plan, not yet implemented. Phase 1 waits for the hunt/track
+on-phone test round and a go from the maintainer.
+
+## Context
+
+Net ops asked three things on 2026-12-22:
+
+1. **Connect to a Wi-Fi via the USB adapter with a chosen MAC.** Possible in
+   principle (the source address is just a field), but the adapter is a raw
+   monitor/injection radio claimed over libusb with an app-owned fd — the
+   kernel Wi-Fi stack never sees it. Associating from here means a userspace
+   supplicant: association + the WPA2/WPA3 4-way handshake, CCMP/GCMP
+   data-frame crypto, and a small DHCP/IP path. That is a project of weeks,
+   not days, and it is parked until there is a concrete use case (carry
+   traffic, or just present an identity / test a MAC allow-list?).
+2. **Knock specific clients off the air (deauth injection, AngryOxide
+   style).** Deliberately out of scope here: taking phones or cameras offline
+   is a denial-of-service technique. whyfi stays on the defensive side of it.
+3. **Stealth for the ops team.** Monitor mode transmits nothing, so the
+   capture path is radio-silent by nature; passive OpSec hardening is
+   tracked separately.
+
+This document plans the constructive version of #2: **detecting** active
+attacks on the air around the team, from the frames we already capture.
+
+## Principle
+
+**Receive-only.** Everything below reads frames already captured in monitor
+mode. Nothing transmits. For a team doing tracking in the field it answers:
+*is someone messing with the air around us right now?*
+
+## Where it hooks into what exists
+
+The pipeline today:
+
+```
+whyfiusb.cpp  (parses 802.11, counts per subtype)
+   → UsbMonitorNative (JNI: stats(), devices(), huntReadings() drain)
+   → ScanForegroundService poll loop (~line 976, every ~1s)
+   → MonitorState  → MonitorScreen (Net ops category tabs)
+   + MonitorMission.append() / MonitorEvidence  (so it replays)
+   + co-travel alert pattern (notification while capturing)
+```
+
+Deauth (subtype 12) and disassoc (subtype 10) currently fall through the
+`type==0` block in `whyfiusb.cpp` (we handle 8/5/4/0/2/13/14 only). So
+frame-level detection needs a small native addition; topology detection can
+live entirely in Kotlin off the device table we already build.
+
+## Detection catalogue
+
+Split by where it is cheapest to detect.
+
+**Native (`whyfiusb.cpp`) — needs per-frame subtype parsing we don't do yet**
+
+- **Deauth/disassoc flood** — count subtype 10/12; capture
+  sender(addr2)→target(addr1), reason code (body offset 24, 2 bytes LE),
+  channel, rssi.
+- **Broadcast deauth** — target `ff:ff:ff:ff:ff:ff` (whole-BSS kick, the
+  classic attack).
+- **CSA abuse** — Channel-Switch Announcement IE in beacons/action frames
+  herding clients off.
+
+**Kotlin — from the existing device/beacon table, no native change**
+
+- **Evil twin** — same SSID, different BSSID; or one BSSID seen on two
+  channels.
+- **Spoofed-AP tell** — deauths "from" a known AP whose beacon
+  cadence/sequence doesn't match (needs the native sender data above + our
+  beacon record).
+- **Probe responder / karma** — one device answering many distinct probed
+  SSIDs (we already track `probed` per device).
+- **Band goes deaf** — beacons we were tracking stop across a channel
+  (possible jamming) — derivable from `perChannel()` + device last-seen.
+
+## Native changes (`whyfiusb.cpp` + `UsbMonitorNative.kt`)
+
+1. Add to the `Stat` enum (keep both sides in sync): `DEAUTH`, `DISASSOC`,
+   `DEAUTH_BROADCAST`, `CSA`.
+2. In the `type==0` handler, add `subtype==10/12` and CSA-IE cases → bump
+   stats + push one record into a mutex-guarded ring buffer, exactly like
+   `g_hunt_buf`.
+3. New JNI drain `threatEvents(): String` — TSV, one event per line
+   (`bootMs\tkind\tsender\ttarget\treason\tch\trssi`), drained each poll
+   like `devices()`. TSV keeps MACs readable (a flat `long[]` is awkward
+   for addresses).
+4. Cap the buffer and drop oldest (same guard style as `HUNT_BUF_MAX`).
+
+~120–160 lines of C++, low risk — additive, parallels existing cases.
+Rebuilds via the devourer/NDK path already in the builder.
+
+## Kotlin changes
+
+- **`MonitorThreats.kt`** (new, pure logic → unit-testable): fold drained
+  events + the device table into
+  `Threat(kind, subject, target, count, firstMs, lastMs, channel)` with
+  rate windows and the topology rules. No Android types, like
+  `MonitorCoTravel`/`MonitorAgeFilter`.
+- **`MonitorState`**: add `threats: List<Threat>`; populate in the poll
+  loop (~976) next to `coTravel`.
+- **UI**: a **⚠ Threats** entry in `DEVICE_CATEGORIES` (Net ops), a table
+  (kind, who, how often, last-seen, channel) with a ⊘ to ignore a subject,
+  reusing `MonitorAgeFilter`/search like the other category tabs.
+- **Notification**: reuse the co-travel alert path (`coTravelAlerted` set +
+  `NotificationCompat`) for "deauth burst near you", one-shot per subject,
+  with a 🔕 chip to silence.
+- **Logging/replay**: `MonitorMission.append("threat", …)` so threats show
+  in replay and the mission PDF — same as `co_travel` events.
+
+## Thresholds (tunable, start conservative to avoid crying wolf)
+
+- Deauth/disassoc: alert at **> ~20 frames / 5 s** from one sender, or any
+  broadcast deauth burst.
+- Evil twin: same SSID + ≥2 BSSIDs *or* one BSSID on two channels,
+  sustained > ~10 s.
+- All thresholds in one place in `MonitorThreats` so they are easy to tune
+  on real captures.
+
+## Phasing
+
+- **Phase 1 (MVP):** native deauth/disassoc + broadcast flag,
+  `threatEvents()` drain, `MonitorThreats` fold, the ⚠ table, mission
+  logging. *No notification yet.* — ~1 focused day.
+- **Phase 2:** notification + 🔕, CSA, evil-twin topology rules,
+  replay/PDF. — ~1 day.
+- **Phase 3 (later):** "band went deaf"/jamming heuristic,
+  sequence-number spoof check. — after the install party.
+
+## Testing
+
+- `MonitorThreats` is pure → real unit tests (flood windows, broadcast,
+  evil-twin, ignore list), like `MonitorAgeFilterTest`.
+- Native parsing and the end-to-end alert can't be verified in the builder
+  (no radio). Needs a bench test: a second device sending deauths at a
+  throwaway AP we own — that second device is the attacker, not whyfi. It
+  would be driven with existing tooling on separate hardware; whyfi only
+  listens.
+
+## Honest risks / open questions
+
+- **False positives:** some APs legitimately send disassoc on
+  load-balancing/roaming; conservative thresholds + the ignore list handle
+  most.
+- **RTL8812AU** drops frames while hopping; a short dwell can undercount a
+  burst. The `CLIENTS_24` long-dwell mode helps if you want to sit on a
+  channel.
+- **Scope creep:** this is a genuinely new feature. The hunt/track work
+  still owes its on-phone test round, and features are meant to freeze
+  after it. Recommendation: land **Phase 1 only after** the test round, so
+  untested UI doesn't stack up the week before the install party
+  (**2027-01-08**).
