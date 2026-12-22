@@ -22,7 +22,7 @@ directional antenna you need **two removable antenna sockets** (RP-SMA).
 | Chip | Example adapters | Antennas | Status |
 |---|---|---|---|
 | RTL8814AU | Alfa AWUS1900, COMFAST CF-958AC / CF-917AC, D-Link DWA-192, ASUS USB-AC68 | 4 | 🧪 Built into test APK v140/v141 (branch `devourer-update`) |
-| RTL8852BU / RTL8832BU (Wi-Fi 6) | TP-Link Archer TX20U / TX20U Nano, ASUS USB-AX55 Nano, COMFAST CF-943AX / 8832BU / 8852BU, D-Link AX18U, EDIMAX EW-7822UMX, MSI AX1800 (Nano) | 2 | 🧪 Kestrel backend compiled in from v171 (bench report 2026-12-22: a ZeroCD stick switched to `35bc:0108`); monitor RX + TX injection on-air validated in devourer on PC; whyfi-on-phone untested |
+| RTL8852BU / RTL8832BU (Wi-Fi 6) | TP-Link Archer TX20U / TX20U Nano, ASUS USB-AX55 Nano, COMFAST CF-943AX / 8832BU / 8852BU, D-Link AX18U, EDIMAX EW-7822UMX, MSI AX1800 (Nano) | 2 | ✅ First whyfi capture 2026-12-22 (v171, Pixel 10a, `35bc:0108`): 3078 frames / 65 s survey, both bands, kick TX armed, 5 s bring-up. No aim (per-antenna 2.4 GHz unmeasured on the 8852B die) |
 
 > 🚧 **TODO (adapters):** update after the v140/v141 tests and the
 > maintainer's other adapters (models and USB IDs to be added).
