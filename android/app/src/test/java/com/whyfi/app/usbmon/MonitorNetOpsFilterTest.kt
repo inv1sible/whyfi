@@ -126,4 +126,26 @@ class MonitorNetOpsFilterTest {
         val rows = listOf(row())
         assertTrue(MonitorNetOpsFilter.keep(rows, emptySet(), emptySet(), emptySet(), emptySet()).isEmpty())
     }
+
+    // ---- default order (final review: the old monitorRows sorted, the first
+    // unified-list render didn't — newest devices landed at the bottom) ----
+
+    @Test
+    fun defaultOrderIsNewestThenStrongest() {
+        fun at(lastMs: Long, rssi: Int?, mac: String) = SniffedDevices.Device(
+            mac = mac, roles = SniffedDevices.ROLE_AP, frames = 1, probeRequests = 0,
+            bytesUp = 0, bytesDown = 0, bestRssi = rssi, channels = listOf(6),
+            ssid = "", probed = emptyList(), wildcardProbe = false, bssids = emptyList(),
+            wpsName = "", wpsManufacturer = "", wpsModel = "", firstMs = lastMs, lastMs = lastMs,
+        ) to guess(SniffedDevices.Kind.ACCESS_POINT)
+        assertEquals(
+            listOf("new", "loud", "quiet", "stale"),
+            MonitorNetOpsFilter.defaultOrder(listOf(
+                at(lastMs = 100, rssi = -80, mac = "stale"),
+                at(lastMs = 900, rssi = -40, mac = "new"),
+                at(lastMs = 500, rssi = -70, mac = "loud"),
+                at(lastMs = 500, rssi = -85, mac = "quiet"),
+            )).map { it.first.mac },
+        )
+    }
 }
