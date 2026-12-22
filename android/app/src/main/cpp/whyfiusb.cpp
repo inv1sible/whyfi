@@ -856,12 +856,19 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     g_rx_chains = -1;
     g_path_switchable = false;
     trace("stopping RX");
-    radio->StopRxLoop();
-    rx.join();
-    if (rxError.empty() && g_stats[TOTAL] == 0) rxError = "RX loop ended without receiving any frame";
-    g_tx_armed = false;
+    // Kick's lifetime handshake (see kick()): the same mutex covers its
+    // armed-check and send loop, so holding it here means no kick can be
+    // in flight across StopRxLoop/join/reset. onFrame never takes it, so
+    // the join cannot deadlock against a kick.
+    {
+        std::lock_guard<std::mutex> kl(g_kick_mu);
+        g_tx_armed = false;
+        radio->StopRxLoop();
+        rx.join();
+        radio.reset();  // device (and its in-flight transfers) must die before libusb
+    }
     g_radio = nullptr;
-    radio.reset();  // device (and its in-flight transfers) must die before libusb
+    if (rxError.empty() && g_stats[TOTAL] == 0) rxError = "RX loop ended without receiving any frame";
     libusb_release_interface(handle, 0);
     libusb_close(handle);  // closes libusb's wrapper; Android still owns the fd
     libusb_exit(ctx);
@@ -1018,20 +1025,25 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_kick(JNIEnv *env, jobject, jstring apStr, jstring clientStr,
                                                 jint count, jboolean disassoc) {
     const std::string apS = jstr(env, apStr), clS = jstr(env, clientStr);
-    if (!g_running.load() || !g_tx_armed.load() || !g_radio || count <= 0) return -1;
+    if (!g_running.load() || count <= 0) return -1;
     uint8_t ap[6], client[6];
     unsigned v[6];
-    if (apS.size() < 17 || std::sscanf(apS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
+    if (apS.size() < 17 || std::sscanf(apS.c_str(), "%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
         return -1;
     for (int i = 0; i < 6; i++) ap[i] = static_cast<uint8_t>(v[i]);
-    if (clS.size() >= 17 && std::sscanf(clS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6)
+    if (clS.size() >= 17 && std::sscanf(clS.c_str(), "%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6)
         for (int i = 0; i < 6; i++) client[i] = static_cast<uint8_t>(v[i]);
     else
         for (int i = 0; i < 6; i++) client[i] = 0xff;  // whole BSS
     const int ch = static_cast<int>(g_stats[CURRENT_CHANNEL].load());
     int sent = 0;
+    // Lifetime handshake: the armed flag, the radio pointer and the whole
+    // send loop sit under g_kick_mu, and runProbe's teardown holds the same
+    // mutex across StopRxLoop/join/reset — a kick can never be in flight
+    // when the radio dies (security review: use-after-free race).
     {
         std::lock_guard<std::mutex> kl(g_kick_mu);
+        if (!g_tx_armed.load() || !g_radio) return -1;
         const std::vector<uint8_t> &rt = (ch >= 1 && ch <= 14) ? g_rt_24 : g_rt_5;
         for (int i = 0; i < count && !g_stop.load(); i++) {
             std::vector<uint8_t> f = devourer::sta::mgmt_hdr(
