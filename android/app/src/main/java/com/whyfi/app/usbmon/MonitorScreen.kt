@@ -372,33 +372,6 @@ private fun MonitorWorkspace(
     // from its event log lines, not a second fold.
     val threatList = if (replaying) emptyList() else state.threats
     val twinList = if (replaying) emptyList() else state.evilTwins
-    // Per-device marks for the unified Net ops list: ⚠ senders and evil-twin
-    // members (with the compact annotation for the Activity cell and the MAC
-    // sets MonitorNetOpsFilter needs); 👣 co-travellers join below, once the
-    // trails are known. Computed before categoryDevices so a marked row stays
-    // visible even when the operator hidden the AP on Live (final review).
-    val threatNotes = HashMap<String, String>()
-    threatList.groupBy { it.sender }.forEach { (mac, ts) ->
-        threatNotes[mac] = ts.joinToString(" · ") { "⚠ ${it.kind.label} ${it.count}/${MonitorThreats.WINDOW_MS / 1000}s" }
-    }
-    val twinNotes = HashMap<String, String>()
-    val twinMacs = HashSet<String>()
-    twinList.forEach { tw ->
-        tw.bssids.forEach { mac ->
-            twinMacs += mac
-            twinNotes[mac] = (twinNotes[mac]?.plus(" · ") ?: "") +
-                if (tw.kind == MonitorEvilTwin.Kind.SAME_SSID) "👥 twin ${tw.bssids.size} APs" else "👥 twin ch ${tw.channels.joinToString(",")}"
-        }
-    }
-    val marked = threatNotes.keys + twinMacs
-    // Net ops' unified list — its only consumer. The Live tab's searchQuery
-    // and focusedKind chips no longer reach it (its search line is gone from
-    // Net ops; the one search line below the table owns filtering via
-    // netOpsQuery), and an AP hidden on Live still shows here while marked.
-    val categoryDevices = (if (replaying) replayDevices else displayDevices)
-        .filter { it.first.mac !in staleMacs }
-        .filter { replaying || it.first.mac in marked || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }
-    val newDevices = state.devices.count { incoming -> displayDevices.none { it.first.mac == incoming.first.mac } }
     // Trails: live from the capture service; in replay (and for a stopped
     // mission after an app restart) from the mission log's readings.
     var loggedTrails by remember { mutableStateOf<List<MonitorCoTravel.Trail>>(emptyList()) }
@@ -420,6 +393,34 @@ private fun MonitorWorkspace(
         // No searchKeep here either: a query typed on Live must not strip 👣
         // marks from Net ops, where no search line is visible (final review).
         .filter { it.qualifies(coTravelMinPlaces) }
+    // Per-device marks for the unified Net ops list — ⚠ senders, evil-twin
+    // members and 👣 co-travellers, with the compact annotation for the
+    // Activity cell and the MAC sets MonitorNetOpsFilter needs. All computed
+    // before categoryDevices, so a marked row stays visible even when the
+    // operator hid the device on Live (gate parity across the three marks —
+    // commit review: the exemption first covered only ⚠/👥).
+    val threatNotes = HashMap<String, String>()
+    threatList.groupBy { it.sender }.forEach { (mac, ts) ->
+        threatNotes[mac] = ts.joinToString(" · ") { "⚠ ${it.kind.label} ${it.count}/${MonitorThreats.WINDOW_MS / 1000}s" }
+    }
+    val twinNotes = HashMap<String, String>()
+    val twinMacs = HashSet<String>()
+    twinList.forEach { tw ->
+        tw.bssids.forEach { mac ->
+            twinMacs += mac
+            twinNotes[mac] = (twinNotes[mac]?.plus(" · ") ?: "") +
+                if (tw.kind == MonitorEvilTwin.Kind.SAME_SSID) "👥 twin ${tw.bssids.size} APs" else "👥 twin ch ${tw.channels.joinToString(",")}"
+        }
+    }
+    val marked = threatNotes.keys + twinMacs + coTravelTrails.map { it.mac }
+    // Net ops' unified list — its only consumer. The Live tab's searchQuery
+    // and focusedKind chips no longer reach it (its search line is gone from
+    // Net ops; the one search line below the table owns filtering via
+    // netOpsQuery), and a device hidden on Live still shows here while marked.
+    val categoryDevices = (if (replaying) replayDevices else displayDevices)
+        .filter { it.first.mac !in staleMacs }
+        .filter { replaying || it.first.mac in marked || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }
+    val newDevices = state.devices.count { incoming -> displayDevices.none { it.first.mac == incoming.first.mac } }
     val coTravelNotes = HashMap<String, String>()
     coTravelTrails.forEach { t ->
         coTravelNotes[t.mac] = "👣 ${t.places.size} places"
