@@ -855,9 +855,13 @@ private fun MonitorWorkspace(
             ).filter { netOpsQuery.isBlank() || (it.first.mac + " " + SniffedDevices.displayName(it.first, it.second) +
                 " " + it.first.ssid + " " + it.first.probed.joinToString(" ") + " " + it.second.vendor.orEmpty())
                 .contains(netOpsQuery, ignoreCase = true) }
+            // APs for the client-kick inference: a client whose probes name
+            // a beaconed SSID is kickable via that AP.
+            val kickAps = if (replaying) emptyList() else displayDevices.filter { it.first.isAp }
             NetOpsTable(netOpsRows,
                 threatNotes, twinNotes, coTravelNotes,
                 threatsIgnored, coTravelIgnored,
+                kickAps,
                 Modifier.weight(1f).padding(12.dp),
                 referenceMs = replayReferenceMs.takeIf { replaying },
                 matches = if (replaying) emptySet() else matchedMacs, matchesFirst = matchesFirst,
@@ -882,11 +886,11 @@ private fun MonitorWorkspace(
                     locationRecenter++
                 },
                 onKick = { row ->
-                    val target = MonitorKick.target(row) ?: return@NetOpsTable
+                    val target = MonitorKick.target(row, kickAps) ?: return@NetOpsTable
                     val sent = service?.kick(target.ap, target.client) ?: -1
                     Toast.makeText(context, if (sent > 0)
                         "⚡ ${if (target.broadcast) "Kicked the BSS of" else "Kicked"} ${row.first.mac} ($sent frames)"
-                    else "Kick failed — is a capture running?", Toast.LENGTH_SHORT).show()
+                    else "Kick failed — adapter missing or TX not armed (start a capture)", Toast.LENGTH_SHORT).show()
                 })
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The filter menu (burger) left of the single search line.
@@ -1422,6 +1426,9 @@ private fun NetOpsTable(
     coTravelNotes: Map<String, String>,
     threatsIgnored: Set<String>,
     coTravelIgnored: Set<String>,
+    /** Live AP rows, for [MonitorKick]'s SSID inference on clients with no
+     * observed BSSID. */
+    aps: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
     modifier: Modifier,
     referenceMs: Long? = null,
     matches: Set<String> = emptySet(),
@@ -1476,7 +1483,7 @@ private fun NetOpsTable(
                         add(LeadingIcon("Show on the Track map", vector = MapCardIcon, onClick = { onOpenMap(device.mac) }))
                         // ⚡ Always available (user, 2026-12-22: no arm mode);
                         // only during live capture — replay can't transmit.
-                        val kickTarget = if (!replaying) MonitorKick.target(row) else null
+                        val kickTarget = if (!replaying) MonitorKick.target(row, aps) else null
                         if (kickTarget != null) {
                             add(LeadingIcon(
                                 if (kickTarget.broadcast) "Kick — broadcast deauth to this AP's whole BSS"
@@ -1532,18 +1539,21 @@ private fun NetOpsFilterMenu(
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .semantics { contentDescription = "Filter which devices the list shows" })
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(text = {
-                Text(if (selected.size == MonitorNetOpsFilter.Filter.entries.size) "✓ All categories" else "Select all")
-            }, onClick = { open = false; onSet(MonitorNetOpsFilter.ALL) })
+            DropdownMenuItem(text = { Text("Select all") },
+                onClick = { open = false; onSet(MonitorNetOpsFilter.ALL) })
+            DropdownMenuItem(text = { Text("Deselect all") },
+                onClick = { open = false; onSet(emptySet()) })
             HorizontalDivider()
             MonitorNetOpsFilter.Filter.entries.forEach { f ->
                 val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
-                DropdownMenuItem(text = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(f in selected, null, Modifier.size(18.dp))
-                        Text("${f.label} ($count)")
-                    }
-                }, onClick = { onSet(if (f in selected) selected - f else selected + f) })
+                DropdownMenuItem(
+                    text = { Text("${f.label} ($count)") },
+                    // leadingIcon gives the menu's own spacing, and a wired
+                    // checkbox reads as the toggle it is (user, 2026-12-22).
+                    leadingIcon = {
+                        Checkbox(f in selected, { onSet(if (f in selected) selected - f else selected + f) })
+                    },
+                    onClick = { onSet(if (f in selected) selected - f else selected + f) })
             }
         }
     }

@@ -60,12 +60,14 @@ and "what happened around it" (threats it observed).
   nobody ACKs anyway) and sends them on the current channel. Refused while
   no capture runs or TX never armed.
 - **Kotlin**: `MonitorKick.target()` decides who a row kicks — an AP row
-  kicks its whole BSS (broadcast), a client row with a known AP kicks that
-  pair; a client with no known AP cannot be kicked (nothing credible to
-  spoof). In Net ops, every row carries a ⚡ icon (no arm mode, user
-  decision 2026-12-22); tapping it kicks, with a toast confirmation. The 🗺
-  map-card icon opens the map. Default 16
-  frames; disassoc available as the milder variant.
+  kicks its whole BSS (broadcast), a client row with a known AP (observed
+  exchange or association) kicks that pair, and a client whose directed
+  probe names a beaconed SSID is kickable via that AP (inference; a wrong
+  guess is harmless — the client ignores deauths from a BSSID it isn't
+  with). A client with neither cannot be kicked. In Net ops, every row
+  carries a ⚡ icon (no arm mode, user decision 2026-12-22); tapping it
+  kicks, with a toast confirmation. The 🗺 map-card icon opens the map.
+  Default 16 frames; disassoc available as the milder variant.
 - **Audit**: every kick appends a `kick` mission event (AP, client or all,
   frame count) — it shows in the mission log and PDF like any other event.
 
