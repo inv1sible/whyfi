@@ -37,6 +37,22 @@ object UsbMonitorNative {
      * engagements only — DISCLAIMER.md. */
     external fun kick(apMac: String, clientMac: String, count: Int, disassoc: Boolean): Int
 
+    /** ⚡ Continuous kick: deauth bursts and/or a spoofed CSA beacon train
+     * every 250 ms "from" [apMac] to [clientMac] (empty = its whole BSS),
+     * until [kickStop], a new [kickStart], or the capture ends. [mode] is
+     * [MonitorKickMode.native] (0 deauth, 1 CSA, 2 both; anything else falls
+     * back to deauth). Returns the channel the radio holds for the kick
+     * (≥ 1), 0 when it runs unheld (AP channel unknown, deauth only), or
+     * negative on refusal: -1 no capture / TX never armed / a bad MAC, -2
+     * CSA with no usable announced channel. Authorized engagements only —
+     * DISCLAIMER.md. */
+    external fun kickStart(apMac: String, clientMac: String, mode: Int): Int
+
+    /** ⚡ Stops the running continuous kick (if any) and returns the frames it
+     * sent — true also when called after the capture ended; 0 when none was
+     * running. */
+    external fun kickStop(): Int
+
     /** Hunt: buffer every frame [mac] sends and stay on [channel] (0 = keep
      * hopping). An empty [mac] ends the hunt. Works before and during a run. */
     external fun setHunt(mac: String, channel: Int)
