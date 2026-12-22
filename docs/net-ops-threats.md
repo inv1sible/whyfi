@@ -15,7 +15,10 @@ Status:
   sequence-number spoof check) follows.
 - **⚡ Kick (active)** — shipped the same day: spoofed deauth/disassoc from
   an observed AP to its BSS or one client, a per-row ⚡ icon in the Net ops
-  list (no arm mode), logged to the mission. The MAC-connect path stays parked (see below).
+  list (no arm mode), logged to the mission. The continuous kick (2026-12-22)
+  followed: ⚡ is a start/stop toggle with a deauth/CSA/both mode chip, a
+  channel hold on the target AP, and CSA as the PMF bypass — bench round on
+  the phone still pending. The MAC-connect path stays parked (see below).
 
 ## Context
 
@@ -66,10 +69,85 @@ and "what happened around it" (threats it observed).
   guess is harmless — the client ignores deauths from a BSSID it isn't
   with). A client with neither cannot be kicked. In Net ops, every row
   carries a ⚡ icon (no arm mode, user decision 2026-12-22); tapping it
-  kicks, with a toast confirmation. The 🗺 map-card icon opens the map.
-  Default 16 frames; disassoc available as the milder variant.
+  toggles the continuous kick below. The 🗺 map-card icon opens the map.
+  The one-shot `kick()` stays as the native primitive (the loop's deauth
+  burst reuses its builder); disassoc is its milder variant.
 - **Audit**: every kick appends a `kick` mission event (AP, client or all,
   frame count) — it shows in the mission log and PDF like any other event.
+
+## The continuous kick (⚡ toggle)
+
+The one-shot kick asked for a tap per burst; a running attack needs a
+sustained one. ⚡ on a Net ops row is now a **start/stop toggle**
+(user decision 2026-12-22): a native thread (`kickStart`/`kickLoop` in
+`whyfiusb.cpp`) sends every 250 ms — a deauth burst (4 frames, reason 7)
+and/or a 5-beacon CSA train (below) — until stopped. The kick lives only
+within a running capture: the teardown joins the thread before the radio
+dies, so it cannot outlive the adapter handle.
+
+- **Single active kick, ever.** One kick at a time phone-wide: starting on
+  another row stops the running one and starts the new one (stop + start
+  under one hold of the lifecycle mutex, so a concurrent stop cannot land
+  between the two). ⚡ on either end of the running kick's row (its AP or
+  its client) toggles it off; the Activity cell shows `⚡ kicking (mode)`
+  while it runs. Target switching is just this rule — no queue, the newest
+  tap wins.
+- **Mode chip.** The `⚡ Kick: deauth` chip on the Net ops search line
+  cycles deauth → CSA → both; nothing is persisted (user decision).
+  Changing it while a kick runs restarts the kick **live** in the new mode.
+  The chip follows only a restart that went live: a refused one (CSA with
+  no usable channel, below) leaves the *old* kick running and the chip on
+  the current mode (`MonitorKickUi.modeAfterRestart`) — the chip never lies
+  about what is on the air.
+- **Channel hold.** While a kick runs, the hop loop holds the target AP's
+  *announced* channel (DS Parameter Set / HT Operation from its own
+  beacons — not the heard channel, which bleeds onto neighbours at 1 Mbps).
+  A tick sends only once the radio is on the held channel; the survey hop
+  pattern is otherwise untouched, so the device table keeps updating.
+- **Unknown channel.** When the AP's channel is unknown (or not one the
+  picker regards as holdable), the deauth kick still runs **unheld**: the
+  radio keeps hopping and the kick sends wherever the hopper is — the
+  sustained version of the one-shot kick. The start toast says so
+  ("AP channel unknown — hopping") so nobody is surprised by a slow kill.
+  CSA cannot run this way — it must announce *from* the real channel — and
+  refuses instead (toast hint: "CSA needs the AP's channel — deauth still
+  works"), as does an SSID past the 32-octet 802.11 limit (the beacon
+  builder would refuse every tick; the gate turns a silent no-op into a
+  visible refusal).
+- **Hunt interaction.** 🧭 gives way to ⚡: both want the radio's channel.
+  Starting a kick stops a showing hunt; starting a hunt while a kick runs
+  is refused with a toast ("A kick is running — stop it before hunting").
+- **Audit.** `kick_start` (AP, client or all, mode) when a kick goes live;
+  `kick_stop` (frames sent, `reason=user` for the ⚡ toggle,
+  `reason=capture-end` when the capture's teardown stops it) — both render
+  in the mission log and the PDF timeline, alongside the one-shot `kick`
+  events.
+
+## CSA kick — the PMF bypass (AngryOxide)
+
+802.11w (Protected Management Frames) is the direct counter to the deauth
+kick: it MACs deauth/disassoc with an MME, so a client silently drops our
+spoofed ones. But **beacons are broadcast and carry no MME** — a client
+cannot tell a forged beacon from its AP's own. That is the CSA kick:
+forge beacons "from" the AP carrying a Channel-Switch Announcement (IE 37)
+that moves the BSS to an adjacent channel; the clients follow, and the AP
+is not there. The same technique AngryOxide uses
+([attack summaries](https://github.com/Ragnt/AngryOxide/wiki/2.-Attack-Summaries)).
+
+Our version: where a deauth kick sends 4 frames per 250 ms tick, a CSA
+kick sends a 5-beacon train with the switch count stepping 5→1, announcing
+the adjacent channel (`csaAdjacentChannel`), with sequence numbers assigned
+in order — a countdown a client's driver accepts as its AP herding it.
+The forged beacons copy the AP's SSID and announced channel from our own
+beacon record, so they look like the real ones. "Both" runs the burst and
+the train each tick — the mode for a target whose PMF state is unknown.
+
+The gate (above) keeps it honest: an unknown channel, no valid adjacent
+channel or an over-long SSID refuse the start before anything is stopped,
+so a CSA attempt can never silently do nothing. And the detection
+symmetry is intentional: our own kick is exactly what the ⚠ Threats CSA
+rule (IE 37, > 30 frames / 5 s) flags on another whyfi phone in range —
+we emit the attack we know how to catch.
 
 ## Where it hooks into what exists
 

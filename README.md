@@ -130,6 +130,10 @@ log. Use it only within your authorization (see
 [`DISCLAIMER.md`](DISCLAIMER.md)); other active Wi-Fi tests are on the
 [roadmap](docs/roadmap.md).
 
+⚡ is a start/stop toggle for a continuous kick, and the `⚡ Kick:` chip on
+the Net ops search line picks deauth, CSA (a forged channel-switch that
+also works on PMF networks) or both.
+
 Passively, ⚠ **Threats** (Net ops) watches the capture for attacks around
 the team: deauth/disassoc floods, channel-switch (CSA) abuse and evil
 twins, each one-shot per subject with a notification while capturing and a
