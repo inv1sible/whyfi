@@ -105,49 +105,11 @@ fun UsbMonitorTestDialog(
     }
     var sendMessage by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
-    // ZeroCD: ejecting a stick that presents itself as an installer CD.
+    // ZeroCD: ejecting a stick that presents itself as an installer CD, then
+    // testing the Wi-Fi adapter it becomes ("Switch & Test"). The function
+    // lives below startTest (local funs declare before use).
     var switching by remember { mutableStateOf(false) }
     var switchStatus by remember { mutableStateOf<String?>(null) }
-
-    fun switchZeroCd(device: UsbDevice) {
-        switching = true
-        switchStatus = null
-        scope.launch {
-            val outcome = withContext(Dispatchers.IO) { runCatching {
-                if (!usbManager.hasPermission(device) && !requestPermission(context, usbManager, device))
-                    return@withContext "USB permission denied"
-                val connection = usbManager.openDevice(device) ?: return@withContext "openDevice returned null"
-                try {
-                    // The mass-storage (BBB) interface: class 8, subclass 6,
-                    // protocol 0x50.
-                    val msc = (0 until device.interfaceCount)
-                        .map { device.getInterface(it) }
-                        .firstOrNull { it.interfaceClass == 8 && it.interfaceSubclass == 6 && it.interfaceProtocol == 0x50 }
-                        ?: return@withContext "No mass-storage interface — not a ZeroCD stick"
-                    if (!connection.claimInterface(msc, true)) return@withContext "claimInterface failed"
-                    val out = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
-                        .firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
-                        ?: return@withContext "No bulk-OUT endpoint"
-                    val inp = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
-                        .firstOrNull { it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
-                        ?: return@withContext "No bulk-IN endpoint"
-                    val tag = 0x57464920  // "WFI "
-                    val sent = connection.bulkTransfer(out, UsbZeroCd.ejectCbw(tag), 31, 5_000)
-                    if (sent != 31) return@withContext "eject command not accepted ($sent bytes)"
-                    val csw = ByteArray(13)
-                    val got = connection.bulkTransfer(inp, csw, 13, 5_000)
-                    if (got != 13 || !UsbZeroCd.cswOk(csw, tag)) return@withContext "adapter refused the eject"
-                    null
-                } finally {
-                    connection.close()
-                }
-            }.getOrElse { it.message ?: it.javaClass.simpleName }
-            }
-            switchStatus = outcome ?: "Switched — the stick re-enumerates as a Wi-Fi adapter. Refresh devices, pick the new entry and Test."
-            if (outcome == null) usbDevices = usbManager.deviceList.values.toList()
-            switching = false
-        }
-    }
 
     LaunchedEffect(Unit) {
         oui = withContext(Dispatchers.IO) {
@@ -246,6 +208,76 @@ fun UsbMonitorTestDialog(
         }
     }
 
+    fun switchZeroCd(cdDevice: UsbDevice, thenTest: Boolean) {
+        switching = true
+        switchStatus = null
+        scope.launch {
+            // TEST UNIT READY first, its answer ignored: a freshly enumerated
+            // mass-storage device answers the first command with CHECK
+            // CONDITION (unit attention), so an eject judged on its own
+            // status byte reads as "refused" (bench report 2026-12-22).
+            val detail = withContext(Dispatchers.IO) { runCatching {
+                if (!usbManager.hasPermission(cdDevice) && !requestPermission(context, usbManager, cdDevice))
+                    return@withContext "USB permission denied"
+                val connection = usbManager.openDevice(cdDevice) ?: return@withContext "openDevice returned null"
+                try {
+                    // The mass-storage (BBB) interface: class 8, subclass 6,
+                    // protocol 0x50.
+                    val msc = (0 until cdDevice.interfaceCount)
+                        .map { cdDevice.getInterface(it) }
+                        .firstOrNull { it.interfaceClass == 8 && it.interfaceSubclass == 6 && it.interfaceProtocol == 0x50 }
+                        ?: return@withContext "no mass-storage interface — not a ZeroCD stick"
+                    if (!connection.claimInterface(msc, true)) return@withContext "claimInterface failed"
+                    val out = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
+                        .firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+                        ?: return@withContext "no bulk-OUT endpoint"
+                    val inp = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
+                        .firstOrNull { it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+                        ?: return@withContext "no bulk-IN endpoint"
+                    var tag = 0x57464920  // "WFI "
+                    connection.bulkTransfer(out, UsbZeroCd.unitReadyCbw(tag), 31, 5_000)
+                    val csw = ByteArray(13)
+                    connection.bulkTransfer(inp, csw, 13, 5_000)   // outcome ignored (unit attention)
+                    tag++
+                    val sent = connection.bulkTransfer(out, UsbZeroCd.ejectCbw(tag), 31, 5_000)
+                    if (sent != 31) return@withContext "eject not accepted by the stick ($sent bytes sent)"
+                    // Some sticks re-enumerate the moment the eject lands, so
+                    // a missing confirmation is not a failure — the poll below
+                    // is the judge.
+                    val got = connection.bulkTransfer(inp, csw, 13, 5_000)
+                    when {
+                        got == 13 && UsbZeroCd.cswOk(csw, tag) -> null
+                        got == 13 -> "eject sent, the stick answered status ${csw[12]} (not good) — checking whether it switched anyway"
+                        else -> "eject sent without confirmation — checking whether it switched anyway"
+                    }
+                } finally {
+                    connection.close()
+                }
+            }.getOrElse { it.message ?: it.javaClass.simpleName } }
+            // Judge by the re-enumeration, not the status byte: poll until the
+            // CD is gone and a Wi-Fi-mode Realtek device is attached.
+            var arrived: UsbDevice? = null
+            repeat(20) {
+                if (it > 0) delay(500)   // give the stick a moment first
+                val now = usbManager.deviceList.values.toList()
+                val cdGone = now.none { d -> UsbZeroCd.isZeroCd(d.vendorId, d.productId) }
+                arrived = now.firstOrNull { d ->
+                    d.vendorId == UsbZeroCd.REALTEK_VENDOR && !UsbZeroCd.isZeroCd(d.vendorId, d.productId)
+                }?.takeIf { cdGone }
+                if (arrived != null) return@repeat
+            }
+            usbDevices = usbManager.deviceList.values.toList()
+            switching = false
+            if (arrived != null) {
+                switchStatus = "Switched — testing ${describe(arrived!!)}…"
+                if (thenTest) startTest(arrived!!)
+            } else {
+                switchStatus = (detail ?: "eject sent, but the stick did not re-enumerate as a Wi-Fi adapter") +
+                    ". Replug it, or send a report."
+            }
+        }
+    }
+
     val content: @Composable () -> Unit = {
                 if (!inline) Text("USB monitor test (experimental)", style = MaterialTheme.typography.headlineSmall)
                 Text(
@@ -274,14 +306,16 @@ fun UsbMonitorTestDialog(
                 }
                 usbDevices.forEach { device ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !running, onClick = { startTest(device) }) { Text("Test") }
                         if (UsbZeroCd.isZeroCd(device.vendorId, device.productId)) {
-                            // Realtek ZeroCD: the stick presents a virtual
-                            // installer CD; eject it and it re-enumerates as
-                            // the Wi-Fi adapter (bench report 2026-12-22).
-                            OutlinedButton(enabled = !running, onClick = { switchZeroCd(device) }) {
-                                Text(if (switching) "Switching…" else "Switch to Wi-Fi mode")
+                            // Realtek ZeroCD (bench report 2026-12-22): the
+                            // stick presents a virtual installer CD — one
+                            // button ejects it and runs the test on the
+                            // Wi-Fi adapter it becomes.
+                            Button(enabled = !running && !switching, onClick = { switchZeroCd(device, thenTest = true) }) {
+                                Text(if (switching) "Switching…" else "Switch & Test")
                             }
+                        } else {
+                            Button(enabled = !running, onClick = { startTest(device) }) { Text("Test") }
                         }
                         // Selectable, with a copy button (user, 2026-12-21: "I cannot copy/paste the infos").
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -299,6 +333,30 @@ fun UsbMonitorTestDialog(
                     OutlinedButton(enabled = !running, onClick = { usbDevices = usbManager.deviceList.values.toList() }) {
                         Text("Refresh devices")
                     }
+                    // Sendable at any time (user, 2026-12-22): the attached
+                    // sticks' details, the current status/errors, and — after a
+                    // run — the full test report.
+                    TextButton(enabled = !sending, onClick = {
+                        sending = true
+                        scope.launch {
+                            try {
+                                val manual = buildString {
+                                    append("USB monitor test (spike) — manual diagnostic report\n")
+                                    append("Attached devices (${usbDevices.size}):\n")
+                                    usbDevices.forEach { append(describeLong(it)).append('\n') }
+                                    append('\n')
+                                    switchStatus?.let { append("Mode switch: $it\n") }
+                                    status?.let { append("Test status: $it\n") }
+                                    append('\n')
+                                    append(lastRun?.let { UsbMonitorReport.format(it.copy(includeDeviceDetails = includeDetails)) }
+                                        ?: "No test was run in this session.")
+                                }
+                                sendMessage = CrashReportSender.send(backendUrl, token, DiagnosticTrace.isoUtc(Date()), manual)
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    }) { Text(if (sending) "Sending…" else "Send report now") }
                     if (running) {
                         OutlinedButton(onClick = { UsbMonitorNative.stop() }) { Text("Stop early") }
                     } else if (!inline) {

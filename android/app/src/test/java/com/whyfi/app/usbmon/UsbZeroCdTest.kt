@@ -40,6 +40,19 @@ class UsbZeroCdTest {
     }
 
     @Test
+    fun unitReadyCbwIsATestUnitReady() {
+        val cbw = UsbZeroCd.unitReadyCbw(tag = 0x0A0B0C0D)
+        assertEquals(31, cbw.size)
+        assertEquals(0x55, cbw[0].toInt() and 0xFF); assertEquals(0x53, cbw[1].toInt() and 0xFF)
+        assertEquals(0x42, cbw[2].toInt() and 0xFF); assertEquals(0x43, cbw[3].toInt() and 0xFF)
+        assertEquals(0x0D, cbw[4].toInt() and 0xFF); assertEquals(0x0C, cbw[5].toInt() and 0xFF)
+        assertEquals(0x0B, cbw[6].toInt() and 0xFF); assertEquals(0x0A, cbw[7].toInt() and 0xFF)
+        assertEquals(6, cbw[14].toInt())
+        assertEquals(0x00, cbw[15].toInt())   // TEST UNIT READY — all-zero CDB
+        for (i in 16..20) assertEquals(0, cbw[i].toInt())
+    }
+
+    @Test
     fun cswCheckAcceptsTagMatchAndGoodStatus() {
         val csw = byteArrayOf(0x55, 0x53, 0x42, 0x53, 1, 2, 3, 4, 0, 0, 0, 0, 0)
         assertTrue(UsbZeroCd.cswOk(csw, tag = 0x04030201))

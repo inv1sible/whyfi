@@ -32,6 +32,17 @@ object UsbZeroCd {
         // byte 20 = control 0; 21..30 = padding
     }
 
+    /** TEST UNIT READY — sent first, its answer ignored: a freshly enumerated
+     * mass-storage device answers the first command with CHECK CONDITION
+     * (unit attention), so the real eject behind it would be judged on a
+     * status byte it never got the chance to earn (bench report 2026-12-22:
+     * "adapter refused the eject" on the first try). Same CBW shape as
+     * [ejectCbw], CDB all zero. */
+    fun unitReadyCbw(tag: Int): ByteArray = ejectCbw(tag).also {
+        // TEST UNIT READY: opcode 0 and the whole CDB zero.
+        for (i in 15..20) it[i] = 0
+    }
+
     /** The 13-byte command status wrapper is the expected signature, the tag
      * we sent, and status 0 (good). A wrong tag or non-zero status means the
      * command did not take — say so rather than retry blindly. */
