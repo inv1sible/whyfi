@@ -70,9 +70,9 @@ legitimate cyber-measures tool used by its owner on their own kit.
   - Spawns a `std::thread` that, every 250 ms tick while `g_kick_active`:
     - **deauth**: 4 frames (reason 7, NOACK radiotap, existing builder);
     - **CSA**: one spoofed beacon train — 5 beacons, count field 5→1,
-      announcing an **adjacent channel** (2.4 GHz: `annCh ± 1` clamped to
-      1..11; 5 GHz: next 20 MHz channel, `annCh ± 4`, clamped inside the
-      same band group). Beacon = `mgmt_hdr(kFcBeacon, bcast, ap, ap)` +
+      announcing an **adjacent channel** (2.4 GHz: `ch + 1` while that stays
+      ≤ 11, else `ch − 1` — never the same channel; 5 GHz: next 20 MHz
+      channel, `annCh ± 4`, clamped inside the same band group). Beacon = `mgmt_hdr(kFcBeacon, bcast, ap, ap)` +
       timestamp + interval (100 TU) + capabilities + SSID IE + DS Param IE
       (current channel) + CSA IE (37: mode 1, new channel, count);
       sequence numbers via `assign_seq` (beacons are the seq-numbered case).

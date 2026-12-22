@@ -44,7 +44,7 @@ Pinned in tasks where automatable; the rest are the phone checklist in Task 6:
 **Interfaces:**
 - Produces (all `inline`, `namespace whyfi`):
   - `std::vector<uint8_t> buildCsaBeacon(const uint8_t bssid[6], const std::string& ssid, int currentCh, int newCh, int count)` — beacon = `devourer::sta::mgmt_hdr(kFcBeacon, broadcast, bssid, bssid)` + 8-byte zero timestamp + beacon interval 100 TU (le16) + capability 0x0001 (ESS) + SSID IE (via `append_ssid`) + DS Parameter Set IE (id 3, body `[currentCh]`) + CSA IE (id 37, body `[mode=1, newCh, count]`, via `append_ie`).
-  - `int csaAdjacentChannel(int ch)` — 2.4 GHz (1–14): `ch + 1` if `ch < 11` else `ch - 1`, clamped to 1..11; 5 GHz groups {36..64}, {100..144}, {149..165}: `ch + 4` if `ch + 4` stays in the same group else `ch - 4`; anything else (0, invalid): return 0.
+  - `int csaAdjacentChannel(int ch)` — 2.4 GHz (1–14): `ch + 1` while that stays ≤ 11, else `ch - 1` (so 11→10, 12→11, 13→12, 14→13 — never the same channel, never a region-restricted +1 past 11); 5 GHz groups {36..64}, {100..144}, {149..165}: `ch + 4` if `ch + 4` stays in the same group else `ch - 4`; anything else (0, invalid): return 0.
   - `bool parseCsaIe(const uint8_t* ies, size_t len, int& mode, int& newCh, int& count)` — walk element-id/length pairs; first element 37 fills the three outputs; false if absent or body < 3.
 - Consumes: `devourer::sta` builders from `devourer/src/sta/Dot11.h` (header-only).
 
