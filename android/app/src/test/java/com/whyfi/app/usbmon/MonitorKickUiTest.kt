@@ -32,7 +32,7 @@ class MonitorKickUiTest {
     fun startToastFollowsKickStartsReturnCodeContract() {
         assertEquals("⚡ Kicking 11:22:33:44:55:66 — CSA, ch 6",
             MonitorKickUi.startToast(pair, MonitorKickMode.CSA, 6))
-        assertEquals("⚡ Kicking aa:bb:cc:dd:ee:ff — both, AP channel unknown — hopping",
+        assertEquals("⚡ Kicking aa:bb:cc:dd:ee:ff — both, AP channel unknown or not holdable — hopping",
             MonitorKickUi.startToast(bss, MonitorKickMode.BOTH, 0))
         assertEquals("Kick failed — adapter missing or TX not armed (start a capture)",
             MonitorKickUi.startToast(pair, MonitorKickMode.DEAUTH, -1))

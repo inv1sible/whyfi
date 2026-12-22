@@ -53,6 +53,12 @@ object UsbMonitorNative {
      * running. */
     external fun kickStop(): Int
 
+    /** ⚡ The frames the kick a new [kickStart] replaced had sent — read once
+     * after a successful start (0 = nothing was replaced), for the replaced
+     * kick's kick_stop event: the loop's counter is restarted from zero at
+     * the same moment, so this is the only surviving copy. */
+    external fun kickReplaced(): Int
+
     /** Hunt: buffer every frame [mac] sends and stay on [channel] (0 = keep
      * hopping). An empty [mac] ends the hunt. Works before and during a run. */
     external fun setHunt(mac: String, channel: Int)

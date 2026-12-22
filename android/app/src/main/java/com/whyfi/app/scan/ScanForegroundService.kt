@@ -1213,6 +1213,11 @@ class ScanForegroundService : Service() {
         if (!_monitorState.value.running) return -1
         val code = runCatching { UsbMonitorNative.kickStart(target.ap, target.client, mode.native) }.getOrDefault(-1)
         if (code >= 0) {
+            // A replaced kick's stop precedes the new start in the timeline —
+            // the old loop's frames survive only in this one-shot read.
+            val replaced = runCatching { UsbMonitorNative.kickReplaced() }.getOrDefault(0)
+            if (replaced > 0)
+                logMonitorEvent(KICK_STOP_EVENT, "frames=$replaced reason=replaced")
             logMonitorEvent(KICK_START_EVENT,
                 "ap=${target.ap} client=${if (target.broadcast) "all" else target.client} mode=${mode.label}")
             _monitorState.update { it.copy(kick = KickState(target.ap, target.client, mode.label)) }
@@ -1220,10 +1225,15 @@ class ScanForegroundService : Service() {
         return code
     }
 
-    /** ⚡ Stops the running continuous kick (explicit stop — the capture's
-     * own end logs reason=capture-end). Logs the frames it sent and clears
-     * [MonitorUiState.kick]; works also after the capture ended. */
+    /** ⚡ Stops the running continuous kick (explicit stop — a replacement
+     * logs reason=replaced, the capture's own end reason=capture-end). Logs
+     * the frames it sent and clears [MonitorUiState.kick]; works also after
+     * the capture ended (native keeps the counter alive). */
     fun kickStop(): Int {
+        // No kick in the state = nothing to stop (the capture-end path keeps
+        // its own condition and calls native itself): return early rather
+        // than log a spurious stop.
+        if (_monitorState.value.kick == null) return 0
         val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
         logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=user")
         _monitorState.update { it.copy(kick = null) }

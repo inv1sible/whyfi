@@ -20,12 +20,13 @@ object MonitorKickUi {
         ap != null && (rowMac == ap || rowMac == client)
 
     /** The start toast per [code] — the service's kickStart contract:
-     * ≥ 1 the held channel, 0 running unheld, -1 no capture / TX not
-     * armed, -2 CSA with no usable channel (a hint, not a failure). */
+     * ≥ 1 the held channel, 0 running unheld (AP channel unknown or not
+     * holdable), -1 no capture / TX not armed, -2 CSA with no usable
+     * channel (a hint, not a failure). */
     fun startToast(target: MonitorKick.Target, mode: MonitorKickMode, code: Int): String = when {
         code == -2 -> "CSA needs the AP's channel — deauth still works"
         code == -1 -> "Kick failed — adapter missing or TX not armed (start a capture)"
-        code == 0 -> "⚡ Kicking ${toastMac(target)} — ${mode.label}, AP channel unknown — hopping"
+        code == 0 -> "⚡ Kicking ${toastMac(target)} — ${mode.label}, AP channel unknown or not holdable — hopping"
         code > 0 -> "⚡ Kicking ${toastMac(target)} — ${mode.label}, ch $code"
         // Defensive: anything else unreadable is today's failure text.
         else -> "Kick failed — adapter missing or TX not armed (start a capture)"

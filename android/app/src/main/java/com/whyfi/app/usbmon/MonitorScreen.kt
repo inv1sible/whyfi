@@ -1034,7 +1034,11 @@ private fun MonitorWorkspace(
                 // itself, and refuses (-2) before touching it, so a refused
                 // restart leaves the old mode running and the chip unchanged.
                 com.whyfi.app.mission.MapLayerChip("⚡ Kick: ${kickModeNow.label}", true) {
-                    val next = kickModeNow.next()
+                    // Parse the live string, not the composed kickModeNow (the
+                    // estimateMethod pattern): two taps before a recomposition
+                    // would otherwise both cycle the same stale mode.
+                    val cur = MonitorKickMode.entries.firstOrNull { it.name == kickMode } ?: MonitorKickMode.DEAUTH
+                    val next = cur.next()
                     val active = state.kick
                     if (active == null) kickMode = next.name
                     else {
@@ -1042,7 +1046,7 @@ private fun MonitorWorkspace(
                         scope.launch {
                             val code = withContext(Dispatchers.IO) { service?.kickStart(target, next) } ?: -1
                             // The chip follows only a start that went live.
-                            kickMode = MonitorKickUi.modeAfterRestart(kickModeNow, next, code).name
+                            kickMode = MonitorKickUi.modeAfterRestart(cur, next, code).name
                             Toast.makeText(context, MonitorKickUi.startToast(target, next, code), Toast.LENGTH_SHORT).show()
                         }
                     }

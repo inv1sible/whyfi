@@ -108,7 +108,7 @@ dies, so it cannot outlive the adapter handle.
   picker regards as holdable), the deauth kick still runs **unheld**: the
   radio keeps hopping and the kick sends wherever the hopper is — the
   sustained version of the one-shot kick. The start toast says so
-  ("AP channel unknown — hopping") so nobody is surprised by a slow kill.
+  ("AP channel unknown or not holdable — hopping") so nobody is surprised by a slow kill.
   CSA cannot run this way — it must announce *from* the real channel — and
   refuses instead (toast hint: "CSA needs the AP's channel — deauth still
   works"), as does an SSID past the 32-octet 802.11 limit (the beacon
@@ -119,7 +119,8 @@ dies, so it cannot outlive the adapter handle.
   is refused with a toast ("A kick is running — stop it before hunting").
 - **Audit.** `kick_start` (AP, client or all, mode) when a kick goes live;
   `kick_stop` (frames sent, `reason=user` for the ⚡ toggle,
-  `reason=capture-end` when the capture's teardown stops it) — both render
+  `reason=capture-end` when the capture's teardown stops it,
+  `reason=replaced` when a new kickStart supersedes the running one) — both render
   in the mission log and the PDF timeline, alongside the one-shot `kick`
   events.
 
