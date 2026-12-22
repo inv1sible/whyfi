@@ -130,6 +130,78 @@ internal object MonitorTileMap {
         return tilesDrawn
     }
 
+    /**
+     * A hunt's walk on OSM tiles (HuntReport): every step as a dot in its
+     * own colour, S at the start, ★ at [strongest]. Indoors a walk spans a
+     * few metres, so tiles of zoom 19 are scaled up to fit (up to 8×).
+     */
+    fun drawWalk(context: Context, canvas: Canvas, area: RectF, points: List<Triple<Double, Double, Int>>, strongest: Int?): Int {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(230, 239, 240) }
+        canvas.drawRect(area, paint)
+        if (points.isEmpty()) return 0
+        val minLat = points.minOf { it.first }; val maxLat = points.maxOf { it.first }
+        val minLng = points.minOf { it.second }; val maxLng = points.maxOf { it.second }
+        val cLat = (minLat + maxLat) / 2; val cLng = (minLng + maxLng) / 2
+        val zoom = 19
+        val spanX = pixelX(maxLng, zoom) - pixelX(minLng, zoom)
+        val spanY = pixelY(minLat, zoom) - pixelY(maxLat, zoom)
+        val usableH = area.height() - 18f
+        val scale = min(8.0, max(1.0, min((area.width() - 40) / max(spanX, 1.0), (usableH - 40) / max(spanY, 1.0))))
+        val left = pixelX(cLng, zoom) - area.width() / 2 / scale
+        val top = pixelY(cLat, zoom) - usableH / 2 / scale
+        fun px(lng: Double) = area.left + ((pixelX(lng, zoom) - left) * scale).toFloat()
+        fun py(lat: Double) = area.top + ((pixelY(lat, zoom) - top) * scale).toFloat()
+        canvas.save()
+        canvas.clipRect(area)
+        var tilesDrawn = 0
+        var allowNetwork = true
+        val tileOnPage = (TILE_SIZE * scale).toFloat()
+        for (tx in floor(left / TILE_SIZE).toInt()..floor((left + area.width() / scale) / TILE_SIZE).toInt()) {
+            for (ty in floor(top / TILE_SIZE).toInt()..floor((top + usableH / scale) / TILE_SIZE).toInt()) {
+                val tile = cachedTile(context, zoom, tx, ty, allowNetwork)
+                allowNetwork = tile.networkAvailable
+                val bitmap = tile.file?.let { BitmapFactory.decodeFile(it.absolutePath) } ?: continue
+                val x = area.left + ((tx * TILE_SIZE - left) * scale).toFloat()
+                val y = area.top + ((ty * TILE_SIZE - top) * scale).toFloat()
+                canvas.drawBitmap(bitmap, null, RectF(x, y, x + tileOnPage, y + tileOnPage), paint)
+                bitmap.recycle()
+                tilesDrawn++
+            }
+        }
+        paint.style = Paint.Style.STROKE; paint.strokeJoin = Paint.Join.ROUND
+        val line = android.graphics.Path().apply {
+            moveTo(px(points[0].second), py(points[0].first))
+            points.drop(1).forEach { lineTo(px(it.second), py(it.first)) }
+        }
+        paint.color = Color.WHITE; paint.strokeWidth = 4f
+        canvas.drawPath(line, paint)
+        paint.color = Color.rgb(24, 43, 51); paint.strokeWidth = 1.6f
+        canvas.drawPath(line, paint)
+        paint.style = Paint.Style.FILL
+        points.drop(1).forEach { (lat, lng, color) -> paint.color = color; canvas.drawCircle(px(lng), py(lat), 2.6f, paint) }
+        fun mark(i: Int, text: String, color: Int) {
+            val (lat, lng, _) = points[i]
+            paint.style = Paint.Style.FILL; paint.color = Color.WHITE
+            canvas.drawCircle(px(lng), py(lat), 7f, paint)
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.4f; paint.color = color
+            canvas.drawCircle(px(lng), py(lat), 7f, paint)
+            paint.style = Paint.Style.FILL; paint.textSize = 8f
+            canvas.drawText(text, px(lng) - paint.measureText(text) / 2, py(lat) + 3f, paint)
+        }
+        mark(0, "S", Color.rgb(24, 43, 51))
+        mark(points.size - 1, "E", Color.rgb(24, 43, 51))
+        strongest?.let { mark(it, "★", Color.rgb(230, 81, 0)) }
+        val mpp = metresPerPixel(cLat, zoom) / scale
+        val metres = listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0).lastOrNull { it / mpp <= area.width() / 4 } ?: 1.0
+        paint.color = Color.rgb(24, 43, 51); paint.strokeWidth = 1.5f; paint.style = Paint.Style.STROKE
+        canvas.drawLine(area.left + 10f, usableH + area.top - 8f, area.left + 10f + (metres / mpp).toFloat(), usableH + area.top - 8f, paint)
+        paint.style = Paint.Style.FILL; paint.textSize = 8f
+        canvas.drawText("%.0f m".format(metres), area.left + 14f + (metres / mpp).toFloat(), usableH + area.top - 5f, paint)
+        legendBar(canvas, area, tilesDrawn, "walk from steps, lined up by hand  |  dots: signal per step", paint)
+        canvas.restore()
+        return tilesDrawn
+    }
+
     private fun legendBar(canvas: Canvas, area: RectF, tilesDrawn: Int, legend: String, paint: Paint) {
         if (tilesDrawn == 0) {
             paint.color = Color.rgb(70, 91, 99)

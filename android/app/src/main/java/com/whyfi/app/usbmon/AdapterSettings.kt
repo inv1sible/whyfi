@@ -23,12 +23,27 @@ import androidx.compose.ui.unit.dp
 import com.whyfi.app.BuildConfig
 import com.whyfi.app.data.SettingsRepository
 import com.whyfi.app.ui.SettingsSection
+import com.whyfi.app.ui.SettingsHeader
+import com.whyfi.app.ui.ServerConnectionSection
+import com.whyfi.app.ui.CrashLogSection
+import com.whyfi.app.ui.ScanLogSection
 import com.whyfi.app.update.AppUpdateSettings
 
 /** Settings that only concern the external USB adapter, shown in the
  * adapter workspace's Settings tab, folded like the phone's (SettingsSection). */
 @Composable
-fun AdapterSettings(settingsRepository: SettingsRepository) {
+fun AdapterSettings(
+    settingsRepository: SettingsRepository,
+    themePreference: com.whyfi.app.data.ThemePreference,
+    onThemePreferenceChange: (com.whyfi.app.data.ThemePreference) -> Unit,
+) {
+    // Same frame as the phone's Settings (user, 2026-12-21: harmonize):
+    // version and theme, app update, server; then the adapter's own
+    // sections; crash log and scan log last.
+    SettingsHeader(themePreference, onThemePreferenceChange)
+    AppUpdateSettings(settingsRepository)
+    ServerConnectionSection(settingsRepository)
+
     var monitorTestPassed by remember { mutableStateOf(settingsRepository.monitorTestPassed) }
     var noisePatterns by remember { mutableStateOf(settingsRepository.monitorNoisePatterns) }
     var noiseMessage by remember { mutableStateOf<String?>(null) }
@@ -75,8 +90,6 @@ fun AdapterSettings(settingsRepository: SettingsRepository) {
         }
     }
 
-    AppUpdateSettings(settingsRepository)
-
     var autoUpload by remember { mutableStateOf(settingsRepository.monitorAutoUpload) }
     SettingsSection("Mission upload", if (!settingsRepository.isConfigured) "No server set" else if (autoUpload) "After every Stop" else "Manual") {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -86,4 +99,7 @@ fun AdapterSettings(settingsRepository: SettingsRepository) {
             Switch(autoUpload, { autoUpload = it; settingsRepository.monitorAutoUpload = it })
         }
     }
+
+    CrashLogSection()
+    ScanLogSection()
 }

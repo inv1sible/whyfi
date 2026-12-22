@@ -84,7 +84,7 @@ private enum class MonitorSection(val label: String, val icon: String) {
     // Same tabs as the phone workspace where they match: Scan 🔍, Mission 🎯
     // (the map), Settings ⚙️. Saved missions are a sub view of Scan; Net ops
     // lists devices by category until it gets its own features.
-    LIVE("Scan", "🔍"), MAP("Mission", "🎯"), NET_OPS("Net ops", "🛰️"), SETUP("Settings", "⚙️"),
+    LIVE("Scan", "🔍"), MAP("Track", "🎯"), NET_OPS("Net ops", "🛰️"), SETUP("Settings", "⚙️"),
 }
 
 private fun sectionOf(tab: MonitorTab): MonitorSection = when (tab) {
@@ -329,13 +329,15 @@ private fun MonitorWorkspace(
         ?.let { if (it == MonitorTab.NET_OPS) DEVICE_CATEGORIES.firstOrNull { c -> c.name == lastCategoryName } ?: MonitorTab.NET_OPS else it }
         ?: MonitorTab.NEARBY
     val newestHeardMs = displayDevices.maxOfOrNull { it.first.lastMs } ?: 0L
+    // "latest session" (the slider's left end) as a plain window in minutes.
+    val seenWindowMin = MonitorAgeFilter.effectiveMinutes(seenWithinMin) { displayDevices.map { it.first.lastMs } }
     val searchKeep = remember(displayDevices, replayDevices, searchQuery, favorites, resolvedHiddenAps, deviceStatus) {
         MonitorSearch.keep((displayDevices + replayDevices).distinctBy { it.first.mac }, searchQuery, deviceStatus, favorites) {
             MonitorApVisibility.isHidden(it, resolvedHiddenAps)
         }
     }
     val recentDevices = displayDevices.filter {
-        MonitorAgeFilter.keep(it.first, newestHeardMs, seenWithinMin, it.first.mac in favorites) &&
+        MonitorAgeFilter.keep(it.first, newestHeardMs, seenWindowMin, it.first.mac in favorites) &&
             (searchKeep == null || it.first.mac in searchKeep)
     }
     val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter {
@@ -347,7 +349,9 @@ private fun MonitorWorkspace(
     }
     // ⏱ Seen: one setting for Scan, Net ops and the Mission map.
     val ageBase = if (replaying) replayDevices else displayDevices
-    val staleMacs = remember(ageBase, seenWithinMin, favorites) { MonitorAgeFilter.staleMacs(ageBase, seenWithinMin, favorites) }
+    val staleMacs = remember(ageBase, seenWithinMin, favorites) {
+        MonitorAgeFilter.staleMacs(ageBase, MonitorAgeFilter.effectiveMinutes(seenWithinMin) { ageBase.map { it.first.lastMs } }, favorites)
+    }
     val categoryDevices = (if (replaying) replayDevices else displayDevices)
         .filter { it.first.mac !in staleMacs && (searchKeep == null || it.first.mac in searchKeep) }
         .filter { (focusedKind == null || sectionOf(selected) == MonitorSection.NET_OPS || it.second.kind == focusedKind) && (replaying || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps)) }
@@ -509,7 +513,8 @@ private fun MonitorWorkspace(
         val channel = device?.first?.let { it.lastRssiChannel ?: it.channels.firstOrNull() }
         val label = locationTargets.firstOrNull { it.mac == mac }?.label
             ?: device?.let { MonitorMission.deviceName(it.first, it.second) } ?: mac
-        hunt.start(com.whyfi.app.hunt.HuntTarget(mac, label, com.whyfi.app.hunt.UsbHuntSource(mac, channel)))
+        hunt.start(com.whyfi.app.hunt.HuntTarget(mac, label, com.whyfi.app.hunt.UsbHuntSource(mac, channel),
+            device?.let { (d, g) -> huntDetails(d, g) }.orEmpty()))
         hunt.showing = true
     }
     // Hunting follows Start/Stop (the capture): stopped, the view stays frozen.
@@ -683,7 +688,11 @@ private fun MonitorWorkspace(
         } else if (selected == MonitorTab.MISSIONS) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ selectTab(MonitorTab.NEARBY) }) { Text("← Back") }
-                Text("🎯 Missions", style = MaterialTheme.typography.titleMedium)
+                Text("🎯 Missions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                // The adapter's saved hunts, each with its walk to line up on the map.
+                var hunts by remember { mutableStateOf(false) }
+                TextButton({ hunts = true }) { Text("🗂 Hunts") }
+                if (hunts) com.whyfi.app.hunt.HuntArchiveDialog(source = com.whyfi.app.hunt.UsbHuntSource.NAME) { hunts = false }
             }
             BackHandler { selectTab(MonitorTab.NEARBY) }
             MissionView(context, settingsRepository, missions, missionsLoading, { missionRevision++ }, vendorTable,
@@ -721,6 +730,8 @@ private fun MonitorWorkspace(
                 }, activeLogPath = state.missionLogPath.takeIf { state.running },
                 modifier = Modifier.weight(1f))
         } else if (selected == MonitorTab.MAPPING) {
+          // No search line on the map, so a query typed in a list tab doesn't filter it.
+          @Suppress("NAME_SHADOWING") val searchKeep: Set<String>? = null
           // The hunted device counts as a map target even while the map (which
           // reports the targets) isn't shown, and when it isn't a favorite.
           val huntingTarget = hunt.state.collectAsState().value.target
@@ -737,7 +748,7 @@ private fun MonitorWorkspace(
                   selectedLocationMac = mac
                   if (mac == null) focusedKind = null else followMe = false
               },
-              seenWithinMin, setSeenWithin,
+              seenWithinMin, {},
               trailing = if (focusMac == null || replaying) null else ({
                   com.whyfi.app.hunt.MapHuntToggle(hunt.showing, { on ->
                       if (on) startHunt(focusMac) else hunt.showing = false
@@ -763,7 +774,8 @@ private fun MonitorWorkspace(
                 }, onFavoriteAp = toggleFavorite,
                 Modifier.fillMaxSize(), onUserPan = { followMe = false }, liveLocations = frozenLocations.orEmpty(),
                 onLocationPermissionChanged = { locationPermissionRevision++ },
-                layers = MonitorMapLayers(mapAccuracy, mapCones, mapReadings, mapPath))
+                layers = MonitorMapLayers(mapAccuracy, mapCones, mapReadings, mapPath),
+                )
             // Same buttons and layers as the phone's Mission map, on the map
             // itself, live and in replay (mission.MapOverlayControls).
             com.whyfi.app.mission.MapOverlayControls(
@@ -855,8 +867,9 @@ private fun MonitorWorkspace(
                             else Button(startMonitor, enabled = !starting && continuingMissionId == null && selectedDevice != null) {
                                 Text(if (starting) "Starting…" else "Start")
                             }
-                            Text(locationSummary, modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            // The time slider; the status it replaced is in ⓘ (user, 2026-12-21).
+                            com.whyfi.app.mission.TimeRangeSlider(seenWithinMin,
+                                "${ageBase.size - staleMacs.size}/${ageBase.size}", setSeenWithin, Modifier.weight(1f))
                         }
                     } else {
                         Text(if (selected == MonitorTab.MAPPING) locationSummary
@@ -901,7 +914,8 @@ private fun MonitorWorkspace(
                 }
             }
         }
-        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) MonitorSearchBar(searchQuery,
+        // Not on the map (user, 2026-12-21: "remove the search line in map view").
+        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP && selected != MonitorTab.MAPPING) MonitorSearchBar(searchQuery,
             searchKeep?.let { keep -> "${ageBase.count { it.first.mac in keep }}/${ageBase.size}" }) { searchQuery = it }
         // MAPPING: the device focus is a dropdown above the map (MonitorMapTargetSelector).
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.MAPPING && selected != MonitorTab.SETUP) {
@@ -1302,7 +1316,7 @@ private fun DeviceCard(
                     LocalSeenSpans.current[device.mac]?.let { span -> Text(seenLine(span), style = MaterialTheme.typography.bodySmall) }
                 }
                 if (onLocate != null) IconButton({ onLocate(device.mac) },
-                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Show on Mission map" }) {
+                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Show on Track map" }) {
                     Text("📍", style = MaterialTheme.typography.titleMedium)
                 }
                 LocalHuntAction.current?.let { hunt ->
@@ -1457,3 +1471,22 @@ private fun seenLine(span: MonitorSeenClock.Span, nowMs: Long = System.currentTi
     }
     return "first ${at(span.firstMs)} · last ${at(span.lastMs)} (${MonitorSeenClock.ago((nowMs - span.lastMs).coerceAtLeast(0))})"
 }
+
+/** The Hunt card's facts about a target, most telling first: kind and
+ * vendor, then what it announces (WPS maker, model, number), security,
+ * channels, the APs it talks to, how much was heard. */
+internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): List<String> = listOfNotNull(
+    listOfNotNull(g.kind.label, g.vendor ?: if (d.randomized) "randomized MAC (no vendor)" else "vendor unknown").joinToString(" · "),
+    listOf(d.wpsManufacturer, d.wpsModel, d.wpsModelNumber.takeIf { it.isNotBlank() }?.let { "#$it" } ?: "", d.wpsName)
+        .filter { it.isNotBlank() }.distinct().joinToString(" ").takeIf { it.isNotBlank() },
+    d.ssid.takeIf { it.isNotBlank() }?.let { "SSID $it" },
+    d.securityDetails.takeIf { it.isNotBlank() },
+    d.channels.takeIf { it.isNotEmpty() }?.let { "channels ${it.sorted().joinToString(",")}" },
+    d.bssids.filter { !it.equals(d.mac, ignoreCase = true) }.takeIf { it.isNotEmpty() }
+        ?.let { "with AP ${it.take(3).joinToString(", ") { b -> b.uppercase() }}" },
+    d.probed.takeIf { it.isNotEmpty() }?.let { "probes ${it.take(4).joinToString(", ")}" },
+    "${d.frames} frames" + (d.bestRssi?.let { " · best $it dBm" } ?: ""),
+    d.wpsDetails.takeIf { it.isNotBlank() }?.let { "WPS $it" },
+    g.reasons.takeIf { it.isNotEmpty() }?.let { "why: ${it.joinToString("; ")}" },
+)
+

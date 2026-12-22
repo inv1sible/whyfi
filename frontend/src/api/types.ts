@@ -171,6 +171,7 @@ export interface CrashReport {
   os_version: string;
   stack_trace: string;
   created_at: string;
+  kind?: "crash" | "log";
 }
 
 export interface AccessPoint {

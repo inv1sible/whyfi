@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -58,12 +59,33 @@ fun MapHuntToggle(hunting: Boolean, onChange: (Boolean) -> Unit, modifier: Modif
 }
 
 /** Hunt's buttons in the line above the view, where the map has its ⏱
- * filter: Reset starts over (peak, history, direction ring), 🔊/🔇 the sound. */
+ * filter: ↺ starts over (peak, history, direction ring), 🗂 saved hunts, 🔊/🔇 the Geiger sound. */
 @Composable
 fun HuntBarActions(session: HuntSession) {
     val s by session.state.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.TextButton({ session.reset() }) { Text("Reset") }
+        // Compact, so 🔊 (the Geiger sound, last in the row) keeps its room
+        // next to Aim on the USB adapter (user, 2026-12-21: "bring back the
+        // Geiger button"). The report lives in 🗂 (user: "remove the report
+        // button in the hunt view").
+        androidx.compose.material3.IconButton({ session.reset() }, Modifier.size(40.dp)) {
+            Text("↺", style = MaterialTheme.typography.titleLarge)
+        }
+        // Saved hunts of this source: line their walks up on the map afterwards.
+        var archive by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.material3.IconButton({ archive = true }, Modifier.size(40.dp)) {
+            Text("🗂", style = MaterialTheme.typography.titleMedium)
+        }
+        if (archive) HuntArchiveDialog(source = s.target?.source?.name) { archive = false }
+        // Aim: which port has the directional antenna, tap to cycle off → A → B.
+        // Only with two antennas that both deliver (s.antennas, found by the source).
+        if (s.target?.source?.supportsAim == true && s.antennas != 1) {
+            androidx.compose.material3.TextButton({
+                session.setAim(AimAntenna.entries[(s.aim.ordinal + 1) % AimAntenna.entries.size])
+            }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                Text("Aim ${s.aim.label}", maxLines = 1)
+            }
+        }
         androidx.compose.material3.IconButton({ session.setSound(!s.soundOn) }, Modifier.size(40.dp)) {
             Text(if (s.soundOn) "🔊" else "🔇", style = MaterialTheme.typography.titleMedium)
         }
@@ -82,6 +104,7 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        s.target?.let { TargetCard(it) }
         Text(
             s.error ?: listOfNotNull(
                 s.channel?.takeIf { !s.lost }?.let { "ch $it" },
@@ -90,7 +113,7 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                     s.lost -> (if (s.readings == 0) "waiting" else "not heard") + (s.info?.let { " · $it" } ?: "…")
                     else -> "%.0f/s".format(s.perSecond)
                 },
-                if (s.chainA != null && s.chainB != null) "A ${s.chainA} · B ${s.chainB}" else null,
+                if (s.antennas == 1) "1 antenna" else if (s.chainA != null && s.chainB != null) "A ${s.chainA} · B ${s.chainB}" else null,
             ).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, maxLines = 1,
             color = when {
@@ -100,6 +123,13 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
+        // Walk check: steps while walking, then what the walk showed.
+        (if (s.walkSteps > 0 && !s.paused) "🚶 walking · ${s.walkSteps} steps" else s.walkNote)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                color = if (it.contains("reflection") || it.contains("colder")) Color(0xFF1565C0)
+                        else if (it.contains("on track") || it.contains("warmer")) Color(0xFFE65100)
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         val dim = s.lost || s.paused
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(s.smoothed?.let { "%.0f".format(it) } ?: "—", fontSize = 52.sp, fontWeight = FontWeight.Bold,
@@ -116,14 +146,50 @@ fun HuntScreen(session: HuntSession, modifier: Modifier = Modifier) {
                             else -> MaterialTheme.colorScheme.onSurface
                         }
                     })
-                Text("dBm" + (s.lastRaw?.let { " · last $it" } ?: "") + (s.peak?.let { " · peak %.0f".format(it) } ?: ""),
+                Text("dBm" + (if (s.meterOmni) " omni" else s.lastRaw?.let { " · last $it" } ?: "") +
+                    (s.peak?.let { " · peak %.0f".format(it) } ?: ""),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
         SignalMeter(s.smoothed, s.peak, dim)
+        if (s.aiming) AimMeter(s.aimDb?.takeIf { !s.paused }?.let { it - s.aimCentre })
         Sparkline(s.history, Modifier.fillMaxWidth().height(36.dp))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             DirectionRing(s, Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
+        }
+    }
+}
+
+/** Who is hunted, in full: name and kind, the whole MAC (selectable to
+ * copy), vendor and model; tap for every known fact. The bar's chip cuts
+ * the label off (user, 2026-12-21: "MAC addresses that are cut off where it
+ * gets interesting"). */
+@Composable
+private fun TargetCard(target: HuntTarget) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable(target.id) { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.Surface(
+        onClick = { open = !open },
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(target.label, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(target.id.uppercase(), style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+                val facts = if (open) target.details else target.details.take(2)
+                if (facts.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(facts.joinToString(if (open) "\n" else " · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (open) Int.MAX_VALUE else 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+            com.whyfi.app.ui.SendScanLogButton("📤 Log", compact = true)
         }
     }
 }
@@ -145,6 +211,30 @@ private fun SignalMeter(dbm: Float?, peak: Float?, lost: Boolean) {
             val x = size.width * HuntMath.level(it)
             drawLine(onSurface, Offset(x, -4f), Offset(x, size.height + 4f), strokeWidth = 3f)
         }
+    }
+}
+
+/** Aim: directional minus omni, centred on 0 dB, ±15 dB to the ends;
+ * right and orange = pointing at it. */
+@Composable
+private fun AimMeter(db: Float?) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val mark = MaterialTheme.colorScheme.onSurface
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("aim", style = MaterialTheme.typography.labelMedium)
+        Canvas(Modifier.weight(1f).height(16.dp)) {
+            val r = size.height / 2
+            drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+            val mid = size.width / 2
+            db?.let {
+                val x = mid + mid * (it / 15f).coerceIn(-1f, 1f)
+                val color = if (it >= 3f) Color(0xFFE65100) else if (it <= -3f) Color(0xFF1565C0) else Color(0xFF9E9E9E)
+                drawRect(color, topLeft = Offset(minOf(mid, x), 0f), size = Size(kotlin.math.abs(x - mid).coerceAtLeast(4f), size.height))
+            }
+            drawLine(mark, Offset(mid, -4f), Offset(mid, size.height + 4f), strokeWidth = 3f)
+        }
+        Text(db?.let { "%+.0f dB".format(it) } ?: "—", style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.widthIn(min = 52.dp))
     }
 }
 
@@ -205,6 +295,38 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
                     val p = Offset(c.x + (radius - band / 2) * cos(a).toFloat(), c.y + (radius - band / 2) * sin(a).toFloat())
                     drawCircle(Color.Black, band * 0.42f, p, style = Stroke(4f))
                 }
+                // Walk arrow: where the last walks say it gets warmer. A full
+                // arrow (dashed look: tertiary colour) when the ring has none,
+                // else just a marker outside the ring.
+                s.walkBearing?.let { deg ->
+                    val a = Math.toRadians((deg - 90f).toDouble())
+                    val walkColor = Color(0xFF26A69A)
+                    if (s.direction.bearingDeg == null) {
+                        val tip = Offset(c.x + (radius - band - 12f) * cos(a).toFloat(), c.y + (radius - band - 12f) * sin(a).toFloat())
+                        drawLine(walkColor, c, tip, strokeWidth = 10f, cap = StrokeCap.Round,
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(28f, 18f)))
+                        for (sgn in listOf(-1, 1)) {
+                            val b = a + sgn * Math.toRadians(150.0)
+                            drawLine(walkColor, tip, Offset(tip.x + 38f * cos(b).toFloat(), tip.y + 38f * sin(b).toFloat()),
+                                strokeWidth = 10f, cap = StrokeCap.Round)
+                        }
+                    } else {
+                        val p = Offset(c.x + (radius + 14f) * cos(a).toFloat(), c.y + (radius + 14f) * sin(a).toFloat())
+                        drawCircle(walkColor, 9f, p)
+                    }
+                }
+                // The second lobe: thinner, half transparent (maybe the real one).
+                s.direction.secondDeg?.let { deg ->
+                    val a = Math.toRadians((deg - 90f).toDouble())
+                    val tip = Offset(c.x + (radius - band - 12f) * cos(a).toFloat(), c.y + (radius - band - 12f) * sin(a).toFloat())
+                    val second = arrow.copy(alpha = 0.45f)
+                    drawLine(second, c, tip, strokeWidth = 7f, cap = StrokeCap.Round)
+                    for (sgn in listOf(-1, 1)) {
+                        val b = a + sgn * Math.toRadians(150.0)
+                        drawLine(second, tip, Offset(tip.x + 30f * cos(b).toFloat(), tip.y + 30f * sin(b).toFloat()),
+                            strokeWidth = 7f, cap = StrokeCap.Round)
+                    }
+                }
                 s.direction.bearingDeg?.let { deg ->
                     val a = Math.toRadians((deg - 90f).toDouble())
                     val tip = Offset(c.x + (radius - band - 12f) * cos(a).toFloat(), c.y + (radius - band - 12f) * sin(a).toFloat())
@@ -220,9 +342,18 @@ private fun DirectionRing(s: HuntState, modifier: Modifier) {
             // You face up.
             drawCircle(text, 8f, c)
         }
+        val close = (s.smoothed ?: -100f) >= HuntMath.CLOSE_DBM && !s.lost
+        val bearing = s.direction.bearingDeg
         Text(
-            s.direction.bearingDeg?.let { "%.0f°".format(it) }
-                ?: if (s.direction.coverageDeg < 180) "turn around · ${s.direction.coverageDeg}°" else "no clear direction",
+            when {
+                bearing != null && s.headingDeg != null -> HuntMath.turnLabel(HuntMath.turn(bearing, s.headingDeg)) +
+                    (if (close) " · very close" else "") +
+                    (s.direction.secondDeg?.let { "\nthin arrow: " + HuntMath.turnLabel(HuntMath.turn(it, s.headingDeg)) } ?: "")
+                close -> "very close: walk and follow the number"
+                s.walkBearing != null && s.headingDeg != null -> "🚶 from your walks: " + HuntMath.turnLabel(HuntMath.turn(s.walkBearing, s.headingDeg))
+                s.direction.coverageDeg < (if (s.aiming) 90 else 180) -> "turn slowly · ${s.direction.coverageDeg}° so far, or walk a few steps"
+                else -> "no clear direction: move a few metres"
+            },
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.align(Alignment.BottomCenter),
         )

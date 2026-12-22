@@ -7,10 +7,54 @@ package com.whyfi.app.usbmon
  * filters the same way. Favorites always stay.
  */
 object MonitorAgeFilter {
-    /** Minutes offered; 0 = all devices. */
-    val OPTIONS = listOf(0, 1, 2, 5, 10, 60)
+    /** Minutes offered by the list tabs' chip; 0 = all devices. */
+    val OPTIONS = listOf(0, -1, 1, 2, 5, 10, 60)  // -1 = LATEST
 
-    fun label(minutes: Int): String = if (minutes <= 0) "⏱ Seen: any time" else "⏱ Seen ≤ $minutes min"
+    /** Setting value for "latest session": the newest activity back to the
+     * first gap over [SESSION_GAP_MS] (the phone's former "Latest" layer). */
+    const val LATEST = -1
+    const val SESSION_GAP_MS = 30 * 60 * 1000L
+
+    /** The maps' time slider, left to right (user, 2026-12-21: "latest
+     * session as the most left step … until the all at the very right");
+     * 0 = all. */
+    val SLIDER_STEPS = listOf(LATEST, 1, 2, 5, 10, 30, 60, 120, 360, 720, 1440, 2880, 10080, 43200, 0)
+
+    /** Nearest slider step to [minutes] (older settings may hold any value). */
+    fun sliderIndex(minutes: Int): Int = when {
+        minutes == 0 -> SLIDER_STEPS.lastIndex
+        minutes < 0 -> 0
+        else -> SLIDER_STEPS.withIndex().filter { it.value > 0 }.minBy { kotlin.math.abs(it.value - minutes) }.index
+    }
+
+    /** How many minutes the latest session spans, from devices' last-heard
+     * times: the newest back to the first gap over [gapMs]; at least 1. */
+    fun sessionMinutes(lastMs: List<Long>, gapMs: Long = SESSION_GAP_MS): Int {
+        val sorted = lastMs.sortedDescending()
+        if (sorted.isEmpty()) return 1
+        var oldest = sorted.first()
+        for (t in sorted.drop(1)) { if (oldest - t > gapMs) break; oldest = t }
+        return maxOf(1, ((sorted.first() - oldest + 59_999) / 60_000).toInt())
+    }
+
+    /** [minutes] as a plain window: [LATEST] becomes the session's span. */
+    fun effectiveMinutes(minutes: Int, lastMs: () -> List<Long>): Int =
+        if (minutes == LATEST) sessionMinutes(lastMs()) else minutes
+
+    /** "latest", "5 min", "2 h", "7 d", "all". */
+    fun span(minutes: Int): String = when {
+        minutes < 0 -> "latest"
+        minutes == 0 -> "all"
+        minutes < 60 -> "$minutes min"
+        minutes < 1440 -> "${minutes / 60} h"
+        else -> "${minutes / 1440} d"
+    }
+
+    fun label(minutes: Int): String = when {
+        minutes == 0 -> "⏱ Seen: any time"
+        minutes < 0 -> "⏱ Seen: latest session"
+        else -> "⏱ Seen ≤ ${span(minutes)}"
+    }
 
     /** Devices of [rows] the filter leaves out, by MAC (for the map). */
     fun staleMacs(rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>, minutes: Int, favorites: Set<String>): Set<String> {

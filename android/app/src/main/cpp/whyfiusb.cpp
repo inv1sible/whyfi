@@ -27,7 +27,8 @@
 #include <time.h>
 #include <vector>
 
-#include "IRtlDevice.h"
+#include "IRadio.h"
+#include "jaguar1/RtlJaguarDevice.h"
 #include "RxPacket.h"
 #include "SelectedChannel.h"
 #include "UsbOpen.h"
@@ -67,6 +68,21 @@ std::atomic<int> g_hunt_channel{0};             // 0 = keep hopping
 // 2.4 GHz (a 1 Mbps frame is heard several channels away), so a lock
 // prefers this one. 0 = not known.
 std::atomic<int> g_hunt_beacon_channel{0};
+// Per-antenna readings for a directional + omni antenna pair (Hunt "aim").
+// OFDM frames report each RX path; CCK frames (the 1 Mbps beacons on
+// 2.4 GHz) report only one combined value, so on 2.4 GHz the hop thread
+// receives on one antenna at a time (RX path mask, Jaguar1 0x808: 0x11 = A,
+// 0x22 = B), switching every HUNT_PATH_DWELL_MS, and each reading counts for
+// the antenna that was on.
+std::atomic<bool> g_hunt_split{false};
+std::atomic<int> g_hunt_path{-1};             // -1 = all paths (normal); 0 = A only; 1 = B only
+std::atomic<long long> g_hunt_path_at{0};     // bootMs of the last switch
+std::atomic<int> g_rx_chains{-1};             // RX chains of the running adapter (-1 = none running)
+std::atomic<bool> g_path_switchable{false};   // Jaguar1 with 2+ chains: aim can alternate paths on 2.4 GHz
+constexpr long long HUNT_PATH_DWELL_MS = 300;
+// Frames already in the USB pipeline at a switch were received on the
+// previous antenna: not attributed for this long.
+constexpr long long HUNT_PATH_SETTLE_MS = 40;
 std::mutex g_hunt_mu;
 std::vector<long long> g_hunt_buf;  // flat [bootMs, rssi, chainA, chainB, channel]
 constexpr size_t HUNT_BUF_MAX = 5 * 2000;
@@ -286,6 +302,8 @@ struct HuntDiag {
     long long cck = 0, ofdm = 0;
     int minCck = 0, maxCck = -1000, minGain = 0, maxGain = -1000, minPwdb = 0, maxPwdb = -1000;
     int lastRate = -1, lastAgc = -1, lastGainA = -1, lastPwdb = -1;
+    long long pathA = 0, pathB = 0, switches = 0;  // per-antenna readings (aim)
+    int minA = 0, maxA = -1000, minB = 0, maxB = -1000;
 };
 HuntDiag g_hunt_diag;  // guarded by g_hunt_mu
 
@@ -490,7 +508,22 @@ void onFrame(const Packet &packet) {
         g_stats[HUNT_WITH_RSSI]++;
         std::lock_guard<std::mutex> hl(g_hunt_mu);
         if (g_hunt_buf.size() >= HUNT_BUF_MAX) g_hunt_buf.erase(g_hunt_buf.begin(), g_hunt_buf.begin() + 5);
-        g_hunt_buf.insert(g_hunt_buf.end(), {bootMs(), rssi, chainRssi(a, 0), chainRssi(a, 1), ch});
+        int chainA = chainRssi(a, 0), chainB = chainRssi(a, 1);
+        const int path = g_hunt_path.load();
+        if (path >= 0) {
+            // One antenna at a time: the frame's own value belongs to it
+            // (OFDM: that path's report, the other path is masked off).
+            const long long now = bootMs();
+            const int v = now - g_hunt_path_at.load() < HUNT_PATH_SETTLE_MS ? -1000
+                        : isCck(a) ? rssi : chainRssi(a, path);
+            chainA = path == 0 ? v : -1000;
+            chainB = path == 1 ? v : -1000;
+        }
+        auto &dg = g_hunt_diag;
+        auto range = [](int v, int &lo, int &hi) { if (hi == -1000 || v < lo) lo = v; if (v > hi) hi = v; };
+        if (chainA != -1000) { dg.pathA++; range(chainA, dg.minA, dg.maxA); }
+        if (chainB != -1000) { dg.pathB++; range(chainB, dg.minB, dg.maxB); }
+        g_hunt_buf.insert(g_hunt_buf.end(), {bootMs(), rssi, chainA, chainB, ch});
     }
     const long long t = nowMs() - g_start_ms;
 
@@ -667,12 +700,12 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     g_stats[STAGE] = 3;
     trace("creating devourer radio");
     WiFiDriver driver(logger);
-    std::unique_ptr<IRtlDevice> radio = driver.CreateRtlDevice(handle, ctx, lock);
+    std::unique_ptr<IRadio> radio = driver.CreateRadio(handle, ctx, lock);
     if (!radio) {
         libusb_release_interface(handle, 0);
         libusb_close(handle);
         libusb_exit(ctx);
-        return "devourer has no driver for this chip (Jaguar1 = 8812AU/8811AU/8821AU only in this build)";
+        return "devourer has no driver for this chip (this build: Jaguar1 = 8812AU/8811AU/8821AU/8814AU)";
     }
 
     g_stats[STAGE] = 4;
@@ -700,6 +733,29 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
                              : "no frame within 10 s of bring-up (continuing to hop)");
 
     g_stats[STAGE] = 5;
+    // Aim on 2.4 GHz: alternate the RX path mask (see g_hunt_split). Only on
+    // Jaguar1 with two or more RX chains; the mask is put back afterwards.
+    auto *jaguar = dynamic_cast<RtlJaguarDevice *>(radio.get());
+    const int rxChains = radio->GetAdapterCaps().rx_chains;
+    int savedMask = -1;
+    g_hunt_path = -1;
+    auto setPath = [&](int path) {
+        if (path == g_hunt_path.load()) return;
+        if (path >= 0 && savedMask < 0) savedMask = jaguar->GetRxPathMask() & 0xFF;
+        jaguar->SetRxPathMask(static_cast<uint8_t>(path == 0 ? 0x11 : path == 1 ? 0x22 : savedMask));
+        g_hunt_path_at = bootMs();
+        g_hunt_path = path;
+        if (path >= 0) { std::lock_guard<std::mutex> hl(g_hunt_mu); g_hunt_diag.switches++; }
+        else {
+            char m[8];
+            std::snprintf(m, sizeof m, "0x%02x", savedMask);
+            trace(std::string("aim: both antennas again (RX path mask ") + m + ")");
+        }
+    };
+    g_rx_chains = rxChains;
+    g_path_switchable = jaguar && rxChains >= 2;
+    trace(jaguar && rxChains >= 2 ? "aim: " + std::to_string(rxChains) + " RX chains, per-antenna 2.4 GHz available"
+                                  : "aim: per-antenna 2.4 GHz not available on this adapter");
     const auto start = std::chrono::steady_clock::now();
     size_t i = 0;
     while (!g_stop && !rxDone &&
@@ -712,9 +768,14 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
                 radio->FastRetune(static_cast<uint8_t>(huntCh), true);
                 g_stats[CURRENT_CHANNEL] = huntCh;
             }
+            if (g_hunt_split && jaguar && rxChains >= 2 && huntCh <= 14) {
+                const int path = g_hunt_path.load();
+                if (path < 0 || bootMs() - g_hunt_path_at.load() >= HUNT_PATH_DWELL_MS) setPath(path == 0 ? 1 : 0);
+            } else if (g_hunt_path.load() >= 0) setPath(-1);
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
+        if (g_hunt_path.load() >= 0) setPath(-1);
         const int ch = channels[i++ % channels.size()];
         if (i > 1 || g_stats[CURRENT_CHANNEL] != ch) {
             radio->FastRetune(static_cast<uint8_t>(ch), true);
@@ -737,6 +798,9 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     } else trace("time limit reached");
 
     g_stats[STAGE] = 6;
+    if (g_hunt_path.load() >= 0) setPath(-1);
+    g_rx_chains = -1;
+    g_path_switchable = false;
     trace("stopping RX");
     radio->StopRxLoop();
     rx.join();
@@ -884,6 +948,17 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_setHunt(JNIEnv *env, jobject, jstring
                                 : "hunt ended: hopping again");
 }
 
+// RX chains of the running adapter, -1 while none runs.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_rxChains(JNIEnv *, jobject) { return g_rx_chains.load(); }
+
+// Aim: per-antenna readings (directional + omni antenna pair) on or off.
+extern "C" JNIEXPORT void JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_setHuntSplit(JNIEnv *, jobject, jboolean on) {
+    if (g_hunt_split.exchange(on == JNI_TRUE) != (on == JNI_TRUE) && g_running)
+        trace(on ? "aim: per-antenna readings on" : "aim: per-antenna readings off");
+}
+
 // Readings since the last call, flat [bootMs, rssi, chainA, chainB, channel, ...]
 // (-1000 = that path had no signal).
 extern "C" JNIEXPORT jlongArray JNICALL
@@ -901,7 +976,8 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_huntReadings(JNIEnv *env, jobject) {
 
 // Hunt diagnostics since the last call, then reset: [cck, ofdm, minCck,
 // maxCck, minGain, maxGain, minPwdb, maxPwdb, lastRate, lastAgc, lastGainA,
-// lastPwdb] (dBm; max -1000 = none).
+// lastPwdb, pathA, minA, maxA, pathB, minB, maxB, switches, split on, path
+// now, rx chains, path switchable] (dBm; max -1000 = none).
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_huntDiag(JNIEnv *env, jobject) {
     HuntDiag d;
@@ -910,9 +986,11 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_huntDiag(JNIEnv *env, jobject) {
         d = g_hunt_diag;
         g_hunt_diag = HuntDiag{};
     }
-    jlong out[12] = {d.cck, d.ofdm, d.minCck, d.maxCck, d.minGain, d.maxGain, d.minPwdb, d.maxPwdb,
-                     d.lastRate, d.lastAgc, d.lastGainA, d.lastPwdb};
-    jlongArray arr = env->NewLongArray(12);
-    env->SetLongArrayRegion(arr, 0, 12, out);
+    jlong out[23] = {d.cck, d.ofdm, d.minCck, d.maxCck, d.minGain, d.maxGain, d.minPwdb, d.maxPwdb,
+                     d.lastRate, d.lastAgc, d.lastGainA, d.lastPwdb,
+                     d.pathA, d.minA, d.maxA, d.pathB, d.minB, d.maxB, d.switches,
+                     g_hunt_split.load() ? 1 : 0, g_hunt_path.load(), g_rx_chains.load(), g_path_switchable.load() ? 1 : 0};
+    jlongArray arr = env->NewLongArray(23);
+    env->SetLongArrayRegion(arr, 0, 23, out);
     return arr;
 }

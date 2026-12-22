@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -55,17 +57,55 @@ import androidx.core.content.ContextCompat
 fun SeenFilterChip(minutes: Int, counts: String?, onChange: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        FilterChip(minutes > 0, { open = true }, label = {
-            Text(com.whyfi.app.usbmon.MonitorAgeFilter.label(minutes) + (counts?.takeIf { minutes > 0 }?.let { " ($it)" } ?: ""), maxLines = 1)
+        FilterChip(minutes != 0, { open = true }, label = {
+            Text(com.whyfi.app.usbmon.MonitorAgeFilter.label(minutes) + (counts?.takeIf { minutes != 0 }?.let { " ($it)" } ?: ""), maxLines = 1)
         })
         DropdownMenu(open, { open = false }) {
             com.whyfi.app.usbmon.MonitorAgeFilter.OPTIONS.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(if (option == 0) "Any time" else "Seen in the last $option min") },
+                    text = { Text(when { option == 0 -> "Any time"; option < 0 -> "Latest session"; else -> "Seen in the last ${com.whyfi.app.usbmon.MonitorAgeFilter.span(option)}" }) },
                     onClick = { open = false; onChange(option) },
                 )
             }
         }
+    }
+}
+
+/** The maps' one time control (user, 2026-12-21: "move the time thing in
+ * one place only"), next to Start/Stop on both maps: only what was heard in
+ * the last 1 min … 30 d, or all at the right end. [counts] e.g. "12/40". */
+@Composable
+fun TimeRangeSlider(minutes: Int, counts: String?, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val steps = com.whyfi.app.usbmon.MonitorAgeFilter.SLIDER_STEPS
+    var index by remember { mutableStateOf(com.whyfi.app.usbmon.MonitorAgeFilter.sliderIndex(minutes).toFloat()) }
+    // Set from outside (the list tabs' ⏱ chip shares the setting): follow it.
+    androidx.compose.runtime.LaunchedEffect(minutes) {
+        if (steps[kotlin.math.round(index).toInt().coerceIn(0, steps.lastIndex)] != minutes)
+            index = com.whyfi.app.usbmon.MonitorAgeFilter.sliderIndex(minutes).toFloat()
+    }
+    val showing = steps[kotlin.math.round(index).toInt().coerceIn(0, steps.lastIndex)]
+    androidx.compose.foundation.layout.Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(76.dp)) {
+            Text("⏱ " + com.whyfi.app.usbmon.MonitorAgeFilter.span(showing),
+                style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            counts?.takeIf { showing != 0 }?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        androidx.compose.material3.Slider(
+            value = index,
+            // The map follows while dragging, one step at a time (user,
+            // 2026-12-21: "reflect the movement directly on the map").
+            onValueChange = {
+                index = it
+                val step = steps[kotlin.math.round(it).toInt().coerceIn(0, steps.lastIndex)]
+                if (step != minutes) onChange(step)
+            },
+            valueRange = 0f..steps.lastIndex.toFloat(),
+            steps = steps.size - 2,
+            modifier = Modifier.weight(1f).height(36.dp).semantics { contentDescription = "Time range" },
+        )
     }
 }
 

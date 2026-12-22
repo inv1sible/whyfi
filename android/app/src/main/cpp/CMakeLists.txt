@@ -22,10 +22,9 @@ target_include_directories(usb1 PUBLIC ${LIBUSB}/libusb)
 target_compile_options(usb1 PRIVATE -pthread)
 target_link_libraries(usb1 PUBLIC log)
 
-# --- devourer (GPL-2.0) at bb03774, the commit PixelPilot ships on Android
-# (newer master needs std::jthread, experimental in NDK 27 libc++).
-# Generation-agnostic core + Jaguar1 only
-# (RTL8812AU / 8811AU / 8821AU). Lists mirror devourer/CMakeLists.txt's
+# --- devourer (GPL-2.0), upstream master (std::jthread via
+# -fexperimental-library below). Generation-agnostic core + Jaguar1
+# (RTL8812AU / 8811AU / 8821AU) + RTL8814AU. Lists mirror devourer/CMakeLists.txt's
 # add_library(devourer ...) core and if(DEVOURER_JAGUAR1) groups; its own
 # CMakeLists can't be used directly because it resolves libusb via
 # pkg-config, which the NDK build doesn't have.
@@ -80,6 +79,7 @@ add_library(devourer STATIC
         ${DVR}/src/LinkHealth.cpp
         ${DVR}/src/chanmig/ChannelScore.cpp
         ${DVR}/src/chanmig/MigGate.cpp
+        ${DVR}/src/sensing/SenseWindow.cpp
         ${DVR}/src/SignalStop.cpp
         ${DVR}/src/WiFiDriver.cpp
         ${DVR}/src/LaCapture.cpp
@@ -98,11 +98,18 @@ add_library(devourer STATIC
         ${DVR}/src/jaguar1/PhydmWatchdog.cpp
         ${DVR}/src/jaguar1/PowerTracking8812a.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp
-        ${DVR}/src/jaguar1/BbDbgportReader.cpp)
+        ${DVR}/src/jaguar1/BbDbgportReader.cpp
+        ${DVR}/hal/hal8814a_fw.c
+        ${DVR}/hal/Hal8814PwrSeq.c
+        ${DVR}/hal/phydm/rtl8814a/Hal8814_PhyTables.c
+        ${DVR}/src/jaguar1/Iqk8814a.cpp)
 target_compile_features(devourer PUBLIC cxx_std_20)
-target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_JAGUAR1=1)
-target_include_directories(devourer PUBLIC ${DVR}/hal ${DVR}/src)
-# The patched EepromManager.cpp copy resolves its quoted includes from here.
+# Upstream uses std::jthread/std::stop_token, experimental in NDK 27's libc++:
+# -fexperimental-library enables them (and links libc++experimental).
+target_compile_options(devourer PUBLIC -fexperimental-library)
+target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_JAGUAR1=1 DEVOURER_HAVE_8814=1)
+target_include_directories(devourer PUBLIC ${DVR}/hal ${DVR}/hal/phydm/rtl8814a ${DVR}/src)
+# The patched EepromManager.cpp / FrameParser.cpp copies resolve their quoted includes from here.
 target_include_directories(devourer PRIVATE ${DVR}/src/jaguar1)
 target_link_libraries(devourer PUBLIC usb1 log)
 
@@ -111,3 +118,4 @@ add_library(whyfiusb SHARED whyfiusb.cpp)
 target_compile_features(whyfiusb PRIVATE cxx_std_20)
 target_compile_options(whyfiusb PRIVATE -fno-omit-frame-pointer)
 target_link_libraries(whyfiusb devourer usb1 log)
+target_link_options(whyfiusb PRIVATE -fexperimental-library)

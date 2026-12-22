@@ -64,7 +64,11 @@ fun RecordingsScreen(uiState: ScanUiState, onBack: () -> Unit, track: List<com.w
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("← Back") }
-            Text("🎯 Missions", style = MaterialTheme.typography.headlineSmall)
+            Text("🎯 Missions", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            // Saved hunts, each with its walk to line up on the map.
+            var hunts by remember { mutableStateOf(false) }
+            TextButton({ hunts = true }) { Text("🗂 Hunts") }
+            if (hunts) com.whyfi.app.hunt.HuntArchiveDialog(source = com.whyfi.app.hunt.BleHuntSource.NAME) { hunts = false }
         }
         usage?.let { u ->
             Text(

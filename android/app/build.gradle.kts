@@ -135,4 +135,6 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for unit tests (android.jar only has stubs): HuntStore round trip.
+    testImplementation("org.json:json:20240303")
 }

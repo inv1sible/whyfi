@@ -6,18 +6,25 @@ package com.whyfi.app.scan
  * returns false when throttled rather than throwing. This tracks a local
  * sliding window so the UI can show a countdown instead of a scan that
  * silently does nothing.
+ *
+ * [osThrottled] false (Developer options → Wi-Fi scan throttling off,
+ * readable since Android 11) lifts the local limit too.
  */
 class ScanThrottleController(
     private val maxScansPerWindow: Int = 4,
     private val windowMs: Long = 2 * 60 * 1000,
+    private val osThrottled: () -> Boolean = { true },
 ) {
     private val scanTimestamps = ArrayDeque<Long>()
 
     @Synchronized
     fun canScanNow(): Boolean {
         prune()
-        return scanTimestamps.size < maxScansPerWindow
+        return scanTimestamps.size < maxScansPerWindow || !osThrottled()
     }
+
+    /** False when the user turned Android's Wi-Fi scan throttling off. */
+    fun limited(): Boolean = osThrottled()
 
     @Synchronized
     fun recordScanAttempt() {
@@ -29,7 +36,7 @@ class ScanThrottleController(
     @Synchronized
     fun nextAllowedScanAtMs(): Long {
         prune()
-        return if (scanTimestamps.size < maxScansPerWindow) 0L else scanTimestamps.first() + windowMs
+        return if (scanTimestamps.size < maxScansPerWindow || !osThrottled()) 0L else scanTimestamps.first() + windowMs
     }
 
     private fun prune() {

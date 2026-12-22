@@ -4,6 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,13 +62,6 @@ fun SettingsScreen(
     service: ScanForegroundService?,
 ) {
     val serverConfigured = rememberServerConfigured()
-    // Pre-filled from the build (WHYFI_PUBLIC_URL, set when this APK was
-    // built) if nothing's been saved yet — still just a starting point,
-    // fully editable. Never pre-filled with a token; see MEMORY.md.
-    var backendUrl by remember {
-        mutableStateOf(settingsRepository.backendUrl ?: BuildConfig.DEFAULT_BACKEND_URL)
-    }
-    var token by remember { mutableStateOf(settingsRepository.sensorToken ?: "") }
     var savedMessage by remember { mutableStateOf<String?>(null) }
     var quotaMb by remember { mutableStateOf(settingsRepository.outboxQuotaMb.toString()) }
     var adaptiveScan by remember { mutableStateOf(settingsRepository.adaptiveScanEnabled) }
@@ -87,17 +81,8 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Compact: one line per section, details on tap (SettingsSection).
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SelectionContainer {
-                Text("whyfi ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f))
-            }
-            ThemeOption("System", ThemePreference.SYSTEM, themePreference, onThemePreferenceChange)
-            ThemeOption("Light", ThemePreference.LIGHT, themePreference, onThemePreferenceChange)
-            ThemeOption("Dark", ThemePreference.DARK, themePreference, onThemePreferenceChange)
-        }
+        SettingsHeader(themePreference, onThemePreferenceChange)
+
 
         AppUpdateSettings(settingsRepository)
 
@@ -154,104 +139,8 @@ fun SettingsScreen(
                 }
         }
 
-        // -- Backend connection (no header — continues the flow from remote control) --
-        SettingsSection(if (serverConfigured) "Server connection" else "Connect to a server (optional)", if (serverConfigured) "Connected to ${android.net.Uri.parse(backendUrl).host ?: backendUrl}" else "Not connected: whyfi works on its own") {
-                Text(
-                    "whyfi works on its own: scans, labels, reports and missions all stay on this phone. Connecting your " +
-                        "self-hosted whyfi server adds the web map, history across devices, better Mission estimates and remote control. " +
-                        "Scan the setup QR code from Settings → Sensors in whyfi in your browser.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+        ServerConnectionSection(settingsRepository)
 
-                val qrScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-                    val raw = result.contents
-                    when {
-                        raw == null -> Unit // user backed out of the scanner; nothing to report
-                        !raw.startsWith(SETUP_QR_PREFIX) -> savedMessage = "That QR code isn't a whyfi setup code."
-                        else -> runCatching {
-                            val payload = JSONObject(raw.removePrefix(SETUP_QR_PREFIX))
-                            val newBackend = payload.getString("backend")
-                            val newToken = payload.getString("token")
-                            val name = payload.optString("name", "")
-                            backendUrl = newBackend
-                            token = newToken
-                            settingsRepository.backendUrl = newBackend
-                            settingsRepository.sensorToken = newToken
-                            savedMessage = if (name.isNotBlank()) "Configured for \"$name\" and saved." else "Configured and saved."
-                        }.onFailure { e ->
-                            savedMessage = "Could not read that QR code: ${e.message}"
-                        }
-                    }
-                }
-                Button(onClick = {
-                    qrScanLauncher.launch(
-                        ScanOptions()
-                            .setPrompt("Scan the setup QR code from Settings → Sensors on the whyfi web UI")
-                            .setBeepEnabled(false)
-                            .setOrientationLocked(false),
-                    )
-                }) {
-                    Text("Scan QR to configure")
-                }
-
-                // Paste alternative for devices without a camera (emulator)
-                // or when copying the setup string from the web UI is easier.
-                // Accepts the same whyfi-setup:{...} payload the QR encodes.
-                var pasteField by remember { mutableStateOf("") }
-                OutlinedTextField(
-                    value = pasteField,
-                    onValueChange = { pasteField = it },
-                    label = { Text("Or paste setup code") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(onClick = {
-                    val raw = pasteField.trim()
-                    when {
-                        raw.isEmpty() -> savedMessage = "Paste a setup code first."
-                        !raw.startsWith(SETUP_QR_PREFIX) -> savedMessage = "That isn't a whyfi setup code."
-                        else -> runCatching {
-                            val payload = JSONObject(raw.removePrefix(SETUP_QR_PREFIX))
-                            val newBackend = payload.getString("backend")
-                            val newToken = payload.getString("token")
-                            val name = payload.optString("name", "")
-                            backendUrl = newBackend
-                            token = newToken
-                            settingsRepository.backendUrl = newBackend
-                            settingsRepository.sensorToken = newToken
-                            pasteField = ""
-                            savedMessage = if (name.isNotBlank()) "Configured for \"$name\" and saved." else "Configured and saved."
-                        }.onFailure { e ->
-                            savedMessage = "Could not read that setup code: ${e.message}"
-                        }
-                    }
-                }) {
-                    Text("Apply pasted code")
-                }
-
-                OutlinedTextField(
-                    value = backendUrl,
-                    onValueChange = { backendUrl = it },
-                    label = { Text("Backend URL (e.g. http://192.168.1.50:8000)") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    label = { Text("Sensor token") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Button(onClick = {
-                    settingsRepository.backendUrl = backendUrl
-                    settingsRepository.sensorToken = token
-                    savedMessage = "Saved."
-                }) {
-                    Text("Save")
-                }
-
-                savedMessage?.let { Text(it) }
-        }
 
         // -- Scan cadence --
         SettingsSection("Scan cadence", if (adaptiveScan) "Follows movement: $stationaryInterval / $walkingInterval / $drivingInterval s" else "One fixed interval") {
@@ -313,6 +202,7 @@ fun SettingsScreen(
                         )
                     }
                 }
+                savedMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
 
         // -- Offline storage --
@@ -352,105 +242,11 @@ fun SettingsScreen(
                 ) {
                     Text("Save storage limit")
                 }
+                savedMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
 
-        // -- Diagnostics --
-        SettingsSection("Diagnostics", if (remember { CrashLogReader.readCrashLog(context) } == null) "No crash recorded" else "A crash was recorded") {
-                Text(
-                    "If whyfi crashes, the exception is written to this app's private storage before Android's normal " +
-                        "crash handling takes over, so it can be read and sent from here afterward — no computer, adb, or " +
-                        "root needed. Reviewed and acted on from the web UI's Crash Reports page.",
-                )
-
-                var crashLogVersion by remember { mutableStateOf(0) }
-                var crashLogMessage by remember { mutableStateOf<String?>(null) }
-                var sendingCrashLog by remember { mutableStateOf(false) }
-                val crashLogText = remember(crashLogVersion) { CrashLogReader.readCrashLog(context) }
-
-                if (crashLogText == null) {
-                    Text("No crash recorded.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    // Header and exception line first; the full trace on demand.
-                    CollapsibleLog(crashLogText, collapsedLines = 6, fromEnd = false)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Crash reports go to your server: hidden when standalone.
-                        if (serverConfigured) Button(
-                            enabled = !sendingCrashLog,
-                            onClick = {
-                                val parsed = CrashLogReader.parse(crashLogText)
-                                if (parsed == null) {
-                                    crashLogMessage = "Could not parse the crash log."
-                                } else {
-                                    sendingCrashLog = true
-                                    crashLogMessage = null
-                                    scope.launch {
-                                        try {
-                                            crashLogMessage = CrashReportSender.send(
-                                                backendUrl, token, parsed.occurredAt, parsed.stackTrace,
-                                                parsed.appVersion ?: CrashReportSender.unknownVersionLabel(),
-                                            )
-                                        } finally {
-                                            sendingCrashLog = false
-                                        }
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(if (sendingCrashLog) "Sending…" else "Send to server")
-                        }
-                        TextButton(onClick = {
-                            CrashLogReader.clearCrashLog(context)
-                            crashLogVersion++
-                            crashLogMessage = "Crash log cleared."
-                        }) {
-                            Text("Clear log")
-                        }
-                    }
-                    crashLogMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-
-                // Hangs never reach the crash log: the step log shows how far
-                // the last scan passes got and what they were waiting for.
-                Text("Scan log", style = MaterialTheme.typography.titleSmall)
-                var traceVersion by remember { mutableStateOf(0) }
-                var traceMessage by remember { mutableStateOf<String?>(null) }
-                var sendingTrace by remember { mutableStateOf(false) }
-                val traceTail = remember(traceVersion) {
-                    com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, TRACE_SEND_LINES)
-                }
-                if (traceTail == null) {
-                    Text("Nothing logged yet.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    // Newest steps first matter most: collapsed shows the end.
-                    CollapsibleLog(traceTail, collapsedLines = 6, fromEnd = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (serverConfigured) Button(
-                            enabled = !sendingTrace,
-                            onClick = {
-                                sendingTrace = true
-                                traceMessage = null
-                                scope.launch {
-                                    try {
-                                        traceMessage = CrashReportSender.send(
-                                            backendUrl, token,
-                                            com.whyfi.app.diagnostics.DiagnosticTrace.isoUtc(java.util.Date()),
-                                            "Scan log — diagnostic report, not a crash\n\n" +
-                                                (com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, TRACE_SEND_LINES) ?: ""),
-                                        )
-                                    } finally {
-                                        sendingTrace = false
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(if (sendingTrace) "Sending…" else "Send scan log")
-                        }
-                        TextButton(onClick = { traceVersion++ }) { Text("Refresh") }
-                    }
-                    traceMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-
-        }
+        CrashLogSection()
+        ScanLogSection()
     }
 }
 
@@ -506,13 +302,15 @@ private fun ThemeOption(
 }
 
 /** Lines of the step log sent with "Send scan log": several passes' worth. */
-private const val TRACE_SEND_LINES = 400
+private const val TRACE_SEND_LINES = SCAN_LOG_SEND_LINES
 
 /** A long log folded to [collapsedLines] lines (its start, or its end when
  * [fromEnd]) with a toggle to show all of it. */
 @Composable
-private fun CollapsibleLog(text: String, collapsedLines: Int, fromEnd: Boolean) {
+internal fun CollapsibleLog(text: String, collapsedLines: Int, fromEnd: Boolean) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // Wrap or one line per entry with sideways scrolling (user, 2026-12-21).
+    var wrap by rememberSaveable { mutableStateOf(true) }
     val lines = remember(text) { text.lines() }
     val hidden = lines.size - collapsedLines
     val shown = when {
@@ -521,9 +319,256 @@ private fun CollapsibleLog(text: String, collapsedLines: Int, fromEnd: Boolean) 
         else -> lines.take(collapsedLines).joinToString("\n") + "\n… $hidden more lines"
     }
     SelectionContainer {
-        Text(shown, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        Text(shown, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, softWrap = wrap,
+            modifier = if (wrap) Modifier else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
     }
-    if (hidden > 0) TextButton(onClick = { expanded = !expanded }) {
-        Text(if (expanded) "Show less" else "Show all ${lines.size} lines")
+    Row {
+        if (hidden > 0) TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "Show less" else "Show all ${lines.size} lines")
+        }
+        TextButton(onClick = { wrap = !wrap }) { Text(if (wrap) "No wrap" else "Wrap") }
+    }
+}
+
+/** The version line and the theme choice, at the top of both workspaces'
+ * Settings (user, 2026-12-21: harmonize phone and USB settings). */
+@Composable
+fun SettingsHeader(themePreference: ThemePreference, onThemePreferenceChange: (ThemePreference) -> Unit) {
+    // Compact: one line per section, details on tap (SettingsSection).
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SelectionContainer {
+            Text("whyfi ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f))
+        }
+        ThemeOption("System", ThemePreference.SYSTEM, themePreference, onThemePreferenceChange)
+        ThemeOption("Light", ThemePreference.LIGHT, themePreference, onThemePreferenceChange)
+        ThemeOption("Dark", ThemePreference.DARK, themePreference, onThemePreferenceChange)
+    }
+}
+
+/** Server connection by QR code, pasted setup code or by hand; shared by
+ * both workspaces' Settings. */
+@Composable
+fun ServerConnectionSection(settingsRepository: SettingsRepository) {
+    val serverConfigured = rememberServerConfigured()
+    // Pre-filled from the build (WHYFI_PUBLIC_URL) if nothing's saved yet;
+    // never pre-filled with a token; see MEMORY.md.
+    var backendUrl by remember {
+        mutableStateOf(settingsRepository.backendUrl ?: BuildConfig.DEFAULT_BACKEND_URL)
+    }
+    var token by remember { mutableStateOf(settingsRepository.sensorToken ?: "") }
+    var savedMessage by remember { mutableStateOf<String?>(null) }
+    SettingsSection(if (serverConfigured) "Server connection" else "Connect to a server (optional)", if (serverConfigured) "Connected to ${android.net.Uri.parse(backendUrl).host ?: backendUrl}" else "Not connected: whyfi works on its own") {
+            Text(
+                "whyfi works on its own: scans, labels, reports and missions all stay on this phone. Connecting your " +
+                    "self-hosted whyfi server adds the web map, history across devices, better Track estimates and remote control. " +
+                    "Scan the setup QR code from Settings → Sensors in whyfi in your browser.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            val qrScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+                val raw = result.contents
+                when {
+                    raw == null -> Unit // user backed out of the scanner; nothing to report
+                    !raw.startsWith(SETUP_QR_PREFIX) -> savedMessage = "That QR code isn't a whyfi setup code."
+                    else -> runCatching {
+                        val payload = JSONObject(raw.removePrefix(SETUP_QR_PREFIX))
+                        val newBackend = payload.getString("backend")
+                        val newToken = payload.getString("token")
+                        val name = payload.optString("name", "")
+                        backendUrl = newBackend
+                        token = newToken
+                        settingsRepository.backendUrl = newBackend
+                        settingsRepository.sensorToken = newToken
+                        savedMessage = if (name.isNotBlank()) "Configured for \"$name\" and saved." else "Configured and saved."
+                    }.onFailure { e ->
+                        savedMessage = "Could not read that QR code: ${e.message}"
+                    }
+                }
+            }
+            Button(onClick = {
+                qrScanLauncher.launch(
+                    ScanOptions()
+                        .setPrompt("Scan the setup QR code from Settings → Sensors on the whyfi web UI")
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(false),
+                )
+            }) {
+                Text("Scan QR to configure")
+            }
+
+            // Paste alternative for devices without a camera (emulator)
+            // or when copying the setup string from the web UI is easier.
+            // Accepts the same whyfi-setup:{...} payload the QR encodes.
+            var pasteField by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = pasteField,
+                onValueChange = { pasteField = it },
+                label = { Text("Or paste setup code") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = {
+                val raw = pasteField.trim()
+                when {
+                    raw.isEmpty() -> savedMessage = "Paste a setup code first."
+                    !raw.startsWith(SETUP_QR_PREFIX) -> savedMessage = "That isn't a whyfi setup code."
+                    else -> runCatching {
+                        val payload = JSONObject(raw.removePrefix(SETUP_QR_PREFIX))
+                        val newBackend = payload.getString("backend")
+                        val newToken = payload.getString("token")
+                        val name = payload.optString("name", "")
+                        backendUrl = newBackend
+                        token = newToken
+                        settingsRepository.backendUrl = newBackend
+                        settingsRepository.sensorToken = newToken
+                        pasteField = ""
+                        savedMessage = if (name.isNotBlank()) "Configured for \"$name\" and saved." else "Configured and saved."
+                    }.onFailure { e ->
+                        savedMessage = "Could not read that setup code: ${e.message}"
+                    }
+                }
+            }) {
+                Text("Apply pasted code")
+            }
+
+            OutlinedTextField(
+                value = backendUrl,
+                onValueChange = { backendUrl = it },
+                label = { Text("Backend URL (e.g. http://192.168.1.50:8000)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = { Text("Sensor token") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Button(onClick = {
+                settingsRepository.backendUrl = backendUrl
+                settingsRepository.sensorToken = token
+                savedMessage = "Saved."
+            }) {
+                Text("Save")
+            }
+
+            savedMessage?.let { Text(it) }
+    }
+}
+
+/** The crash log kept after a crash, to read and send; both workspaces. */
+@Composable
+fun CrashLogSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settingsRepository = remember { SettingsRepository(context.applicationContext) }
+    val serverConfigured = rememberServerConfigured()
+    SettingsSection("Crash log", if (remember { CrashLogReader.readCrashLog(context) } == null) "No crash recorded" else "A crash was recorded") {
+            Text(
+                "If whyfi crashes, the exception is written to this app's private storage before Android's normal " +
+                    "crash handling takes over, so it can be read and sent from here afterward — no computer, adb, or " +
+                    "root needed. Reviewed and acted on from the web UI's Crashes & logs page.",
+            )
+
+            var crashLogVersion by remember { mutableStateOf(0) }
+            var crashLogMessage by remember { mutableStateOf<String?>(null) }
+            var sendingCrashLog by remember { mutableStateOf(false) }
+            val crashLogText = remember(crashLogVersion) { CrashLogReader.readCrashLog(context) }
+
+            if (crashLogText == null) {
+                Text("No crash recorded.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                // Header and exception line first; the full trace on demand.
+                CollapsibleLog(crashLogText, collapsedLines = 6, fromEnd = false)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Crash reports go to your server: hidden when standalone.
+                    if (serverConfigured) Button(
+                        enabled = !sendingCrashLog,
+                        onClick = {
+                            val parsed = CrashLogReader.parse(crashLogText)
+                            if (parsed == null) {
+                                crashLogMessage = "Could not parse the crash log."
+                            } else {
+                                sendingCrashLog = true
+                                crashLogMessage = null
+                                scope.launch {
+                                    try {
+                                        crashLogMessage = CrashReportSender.send(
+                                            settingsRepository.backendUrl ?: BuildConfig.DEFAULT_BACKEND_URL, settingsRepository.sensorToken ?: "", parsed.occurredAt, parsed.stackTrace,
+                                            parsed.appVersion ?: CrashReportSender.unknownVersionLabel(),
+                                        )
+                                    } finally {
+                                        sendingCrashLog = false
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (sendingCrashLog) "Sending…" else "Send to server")
+                    }
+                    TextButton(onClick = {
+                        CrashLogReader.clearCrashLog(context)
+                        crashLogVersion++
+                        crashLogMessage = "Crash log cleared."
+                    }) {
+                        Text("Clear log")
+                    }
+                }
+                crashLogMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+    }
+}
+
+/** The scan log (DiagnosticTrace): read, wrap, send; both workspaces. */
+@Composable
+fun ScanLogSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settingsRepository = remember { SettingsRepository(context.applicationContext) }
+    val serverConfigured = rememberServerConfigured()
+    SettingsSection("Scan log", "What scanning, the USB adapter and Hunt did, to send to the server") {
+            // Hangs never reach the crash log: the step log shows how far
+            // the last scan passes got and what they were waiting for.
+            var traceVersion by remember { mutableStateOf(0) }
+            var traceMessage by remember { mutableStateOf<String?>(null) }
+            var sendingTrace by remember { mutableStateOf(false) }
+            val traceTail = remember(traceVersion) {
+                com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, TRACE_SEND_LINES)
+            }
+            if (traceTail == null) {
+                Text("Nothing logged yet.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                // Newest steps first matter most: collapsed shows the end.
+                CollapsibleLog(traceTail, collapsedLines = 6, fromEnd = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (serverConfigured) Button(
+                        enabled = !sendingTrace,
+                        onClick = {
+                            sendingTrace = true
+                            traceMessage = null
+                            scope.launch {
+                                try {
+                                    traceMessage = CrashReportSender.send(
+                                        settingsRepository.backendUrl ?: BuildConfig.DEFAULT_BACKEND_URL,
+                                        settingsRepository.sensorToken ?: "",
+                                        com.whyfi.app.diagnostics.DiagnosticTrace.isoUtc(java.util.Date()),
+                                        "Scan log — diagnostic report, not a crash\n\n" +
+                                            (com.whyfi.app.diagnostics.DiagnosticTrace.tail(context, TRACE_SEND_LINES) ?: ""),
+                                    )
+                                } finally {
+                                    sendingTrace = false
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (sendingTrace) "Sending…" else "Send scan log")
+                    }
+                    TextButton(onClick = { traceVersion++ }) { Text("Refresh") }
+                }
+                traceMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+
     }
 }

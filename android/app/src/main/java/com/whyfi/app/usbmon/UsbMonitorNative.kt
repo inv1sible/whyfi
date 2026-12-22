@@ -33,10 +33,21 @@ object UsbMonitorNative {
      * channel, ...]; -1000 = that antenna path had no signal. */
     external fun huntReadings(): LongArray
 
+    /** Aim: per-antenna readings for a directional + omni antenna pair. On
+     * 2.4 GHz the adapter then receives on one antenna at a time (switching
+     * every 300 ms), so each reading carries only that antenna's value. */
+    external fun setHuntSplit(on: Boolean)
+
     /** Hunt diagnostics since the last call, then reset: [cck frames, ofdm
      * frames, min/max dBm by CCK AGC, by gain_trsw, by pwdb_all, last rate
-     * code, last AGC byte, last gain_trsw A, last pwdb_all]; max -1000 = none. */
+     * code, last AGC byte, last gain_trsw A, last pwdb_all, antenna A readings,
+     * min/max A, antenna B readings, min/max B, antenna switches, aim split on
+     * (1/0), path now (-1 both, 0 A, 1 B), RX chains (-1 none running), paths
+     * switchable (1/0)]; max -1000 = none. */
     external fun huntDiag(): LongArray
+
+    /** RX chains of the running adapter (1, 2, …), -1 while none runs. */
+    external fun rxChains(): Int
 
     /** Mirrors the Stat enum in whyfiusb.cpp — keep in sync. */
     enum class Stat {

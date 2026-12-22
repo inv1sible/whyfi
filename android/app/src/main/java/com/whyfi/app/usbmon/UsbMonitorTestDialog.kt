@@ -227,7 +227,16 @@ fun UsbMonitorTestDialog(
                 usbDevices.forEach { device ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !running, onClick = { startTest(device) }) { Text("Test") }
-                        Text(describe(device), modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        // Selectable, with a copy button (user, 2026-12-21: "I cannot copy/paste the infos").
+                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        Column(Modifier.weight(1f).padding(top = 4.dp)) {
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(describeLong(device), style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(describeLong(device)))
+                            }) { Text("Copy") }
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -307,6 +316,27 @@ fun UsbMonitorTestDialog(
         }
     }
 }
+
+/** Chip behind well-known USB IDs (whyfi's own list; the rest unknown). */
+internal fun usbChip(vendorId: Int, productId: Int): String? = when ("%04x:%04x".format(vendorId, productId)) {
+    "0bda:8812", "0bda:881a", "0bda:881b", "0bda:881c" -> "RTL8812AU (supported)"
+    "0bda:0811", "0bda:0821", "0bda:a811" -> "RTL8811AU/8821AU (should work, untested)"
+    "0bda:8813" -> "RTL8814AU (in testing)"
+    "0bda:b812", "0bda:b82c" -> "RTL8812BU/8822BU (not supported yet)"
+    "0bda:c811", "0bda:c820" -> "RTL8811CU/8821CU (not supported yet)"
+    "0e8d:7612" -> "MediaTek MT7612U (not supported yet)"
+    "0e8d:7610" -> "MediaTek MT7610U (not supported yet)"
+    "0e8d:7961", "3574:6211" -> "MediaTek MT7921AU (not supported)"
+    else -> null
+}
+
+/** Everything Android tells about an attached device, one fact per line. */
+internal fun describeLong(device: UsbDevice): String = listOfNotNull(
+    describe(device),
+    usbChip(device.vendorId, device.productId)?.let { "chip: $it" },
+    "USB ${device.version} · class ${device.deviceClass} · ${device.interfaceCount} interface(s)",
+    device.deviceName,
+).joinToString("\n")
 
 internal fun describe(device: UsbDevice): String =
     "%04x:%04x %s %s".format(

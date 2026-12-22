@@ -1,6 +1,8 @@
 package com.whyfi.app.ui
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.whyfi.app.data.FavoritesRepository
+import com.whyfi.app.data.SettingsRepository
 import com.whyfi.app.mission.MissionTarget
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,6 +42,8 @@ import com.whyfi.app.scan.ScanDiff
 import com.whyfi.app.scan.ScanForegroundService
 import com.whyfi.app.scan.ScanUiState
 import com.whyfi.app.ui.components.DataTable
+import com.whyfi.app.ui.components.PullToScan
+import com.whyfi.app.ui.components.pullScanOptions
 import com.whyfi.app.ui.components.DataTableRow
 import com.whyfi.app.ui.components.TableBadge
 import com.whyfi.app.ui.components.TableColumn
@@ -162,6 +167,9 @@ fun ScanDetailScreen(
         if (kind == RadioKind.WIFI) FavoritesRepository.wifiHidden(hidden, row.favoriteId, row.key) else row.favoriteId in hidden
     val shownRows = rows.filterNot(::isHidden)
 
+    // Pull down on the table to scan again: the ticked radios plus this one.
+    val scanSettings = remember { SettingsRepository(context.applicationContext) }
+    PullToScan(service, uiState, enabled = true, options = { pullScanOptions(scanSettings, kind) }, modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("← Back") }
@@ -264,12 +272,15 @@ fun ScanDetailScreen(
         }
 
         if (shownRows.isEmpty()) {
+            // Scrollable so the pull-to-scan gesture also works on an empty table.
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
                 if (rows.isEmpty()) "Nothing was recorded for ${kind.label} in the last scan."
                 else "Every ${kind.label} row of the last scan is hidden. See ⊘ Hidden above.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            }
         } else {
             DataTable(
                 columns = columnsFor(kind),
@@ -301,6 +312,7 @@ fun ScanDetailScreen(
                 showSearch = kind != RadioKind.CELLULAR,
             )
         }
+    }
     }
 }
 

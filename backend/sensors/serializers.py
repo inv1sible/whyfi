@@ -175,19 +175,30 @@ class CrashReportIngestSerializer(serializers.Serializer):
         return CrashReport.objects.create(sensor=self.context["sensor"], **validated_data)
 
 
+# First-line marker of a diagnostic log sent through the crash endpoint
+# ("Scan log — diagnostic report, not a crash", "USB monitor-mode test …").
+LOG_MARKER = "diagnostic report, not a crash"
+
+
 class CrashReportSerializer(serializers.ModelSerializer):
     # SerializerMethodField, not a plain source="sensor.name" CharField —
     # same reasoning as ScanSessionSerializer.get_sensor_name: this must
     # stay null-safe for a report whose sensor was deleted with
     # on_conflict="keep_data".
     sensor_name = serializers.SerializerMethodField()
+    # "crash" or "log": the app sends its diagnostic logs (scan log, USB
+    # test) through the same endpoint, marked in their first line.
+    kind = serializers.SerializerMethodField()
 
     class Meta:
         model = CrashReport
         fields = [
             "id", "sensor", "sensor_name", "occurred_at", "app_version",
-            "device_model", "os_version", "stack_trace", "created_at",
+            "device_model", "os_version", "stack_trace", "created_at", "kind",
         ]
+
+    def get_kind(self, obj):
+        return "log" if LOG_MARKER in (obj.stack_trace or "")[:300] else "crash"
 
     def get_sensor_name(self, obj):
         return obj.sensor.name if obj.sensor else None

@@ -329,6 +329,17 @@ class CrashReportTests(TestCase):
         payload.update(overrides)
         return payload
 
+    def test_kind_separates_crashes_from_diagnostic_logs(self):
+        self.ingest.post("/api/v1/crash-reports/", self._payload(), format="json")
+        self.ingest.post("/api/v1/crash-reports/", self._payload(
+            stack_trace="Scan log — diagnostic report, not a crash\n\nhunt usb: …"), format="json")
+        everything = self.client.get("/api/v1/crash-reports/").json()
+        self.assertEqual(everything["count"], 2)
+        crashes = self.client.get("/api/v1/crash-reports/?kind=crash").json()["results"]
+        logs = self.client.get("/api/v1/crash-reports/?kind=log").json()["results"]
+        self.assertEqual([r["kind"] for r in crashes], ["crash"])
+        self.assertEqual([r["kind"] for r in logs], ["log"])
+
     def test_ingest_requires_sensor_token(self):
         response = APIClient().post("/api/v1/crash-reports/", self._payload(), format="json")
         self.assertEqual(response.status_code, 401)
