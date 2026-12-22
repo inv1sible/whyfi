@@ -1172,9 +1172,10 @@ class ScanForegroundService : Service() {
         monitorMission?.let { MonitorMission.append(it, event, details) }
     }
 
-    /** ⚡ Armed kick (Net ops): spoofed deauth/disassoc from [apMac] to
-     * [clientMac] (or its whole BSS when empty). Returns frames sent, -1 when
-     * not armed. Authorized engagements only — DISCLAIMER.md. */
+    /** ⚡ Kick (Net ops): spoofed deauth/disassoc from [apMac] to
+     * [clientMac] (or its whole BSS when empty). Always available, no arm
+     * mode (user, 2026-12-22). Returns frames sent, -1 when no capture
+     * runs. Authorized engagements only — DISCLAIMER.md. */
     fun kick(apMac: String, clientMac: String, count: Int = 16, disassoc: Boolean = false): Int {
         val sent = runCatching { UsbMonitorNative.kick(apMac, clientMac, count, disassoc) }.getOrDefault(-1)
         if (sent > 0) logMonitorEvent(KICK_EVENT,
