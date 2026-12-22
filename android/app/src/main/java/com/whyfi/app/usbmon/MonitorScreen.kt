@@ -183,7 +183,9 @@ private fun MonitorWorkspace(
     var netOpsQuery by rememberSaveable { mutableStateOf("") }
     // 🔍 Live's query (Net ops has its own search line below the table).
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var focusedKind by remember { mutableStateOf<SniffedDevices.Kind?>(null) }
+    // Kind focus is multi-select now (user, 2026-12-22: "more than one
+    // button at a time"); empty = every kind.
+    var focusedKinds by remember { mutableStateOf<Set<SniffedDevices.Kind>>(emptySet()) }
     var autoUpdate by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(NearbySort.RSSI.name) }
     val nearbySort = NearbySort.entries.firstOrNull { it.name == sortName } ?: NearbySort.RSSI
@@ -358,7 +360,7 @@ private fun MonitorWorkspace(
             (searchKeep == null || it.first.mac in searchKeep)
     }
     val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter {
-        (focusedKind == null || it.second.kind == focusedKind) || (showHiddenAps && MonitorApVisibility.isHidden(it.first, resolvedHiddenAps))
+        (focusedKinds.isEmpty() || it.second.kind in focusedKinds) || (showHiddenAps && MonitorApVisibility.isHidden(it.first, resolvedHiddenAps))
     }
     val noiseCount = nearbyDevices.count { row ->
         row.first.mac !in favorites && !MonitorApVisibility.isHidden(row.first, resolvedHiddenAps) &&
@@ -738,9 +740,9 @@ private fun MonitorWorkspace(
                 LiveFilterMenu(
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
                     matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
-                    onMatchesFirst = { focusedKind = null; matchesFirst = !matchesFirst; recordAction("matches_first", matchesFirst.toString()) },
+                    onMatchesFirst = { focusedKinds = emptySet(); matchesFirst = !matchesFirst; recordAction("matches_first", matchesFirst.toString()) },
                     showHiddenAps = showHiddenAps, hiddenCount = resolvedHiddenAps.size,
-                    onHiddenAps = { focusedKind = null; showHiddenAps = !showHiddenAps },
+                    onHiddenAps = { focusedKinds = emptySet(); showHiddenAps = !showHiddenAps },
                     hideNoise = hideNoise, noiseCount = noiseCount,
                     onHideNoise = {
                         hideNoise = !hideNoise
@@ -752,10 +754,10 @@ private fun MonitorWorkspace(
                         sortName = next
                         recordAction("nearby_sort", sortName)
                     },
-                    focusedKind = focusedKind,
+                    focusedKinds = focusedKinds,
                     onKind = { kind ->
-                        focusedKind = if (focusedKind == kind) null else kind
-                        if (!replaying) recordAction("filter_focus", focusedKind?.name.orEmpty())
+                        focusedKinds = if (kind in focusedKinds) focusedKinds - kind else focusedKinds + kind
+                        if (!replaying) recordAction("filter_focus", focusedKinds.joinToString(",") { it.name })
                     },
                 )
                 OutlinedTextField(searchQuery, { searchQuery = it }, Modifier.weight(1f),
@@ -822,7 +824,7 @@ private fun MonitorWorkspace(
               focusMac,
               onSelect = { mac ->
                   selectedLocationMac = mac
-                  if (mac == null) focusedKind = null else followMe = false
+                  if (mac == null) focusedKinds = emptySet() else followMe = false
               },
               seenWithinMin, {},
               trailing = if (focusMac == null || replaying) null else ({
@@ -925,7 +927,7 @@ private fun MonitorWorkspace(
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
                     matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
                     onMatchesFirst = {
-                        focusedKind = null; matchesFirst = !matchesFirst
+                        focusedKinds = emptySet(); matchesFirst = !matchesFirst
                         recordAction("matches_first", matchesFirst.toString())
                     },
                     coTravelMinPlaces = coTravelMinPlaces,
@@ -1370,10 +1372,11 @@ private fun DeviceCard(
     }
 }
 
-/** Live's burger, in the same visual language as [NetOpsFilterMenu]: ✓ marks
- * what's on, no checkboxes, every entry toggles without closing (only the
- * burger or a tap outside closes it), cycles for Seen and Sort, and the
- * device-kind focus stays single-select. */
+/** Live's burger, in the same visual language as [NetOpsFilterMenu]: the
+ * entries are map-button-style chips ([com.whyfi.app.mission.MapLayerChip]
+ * look — emphasized when on, plain when off; user, 2026-12-22), everything
+ * multi-select, and the menu closes only on the burger or an outside tap. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun LiveFilterMenu(
     seenWithinMin: Int,
@@ -1389,7 +1392,7 @@ private fun LiveFilterMenu(
     onHideNoise: () -> Unit,
     sortName: String,
     onSort: (String) -> Unit,
-    focusedKind: SniffedDevices.Kind?,
+    focusedKinds: Set<SniffedDevices.Kind>,
     onKind: (SniffedDevices.Kind) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -1400,31 +1403,20 @@ private fun LiveFilterMenu(
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .semantics { contentDescription = "Filter which devices the list shows" })
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(
-                text = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") },
-                leadingIcon = if (seenWithinMin != 0) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null,
-                onClick = {
+            FlowRow(Modifier.padding(10.dp).widthIn(min = 300.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(seenWithinMin != 0, {
                     val options = MonitorAgeFilter.OPTIONS
                     onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
-                })
-            DropdownMenuItem(
-                text = { Text("Matches first ($matchedCount)") },
-                leadingIcon = if (matchesFirst) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null, onClick = onMatchesFirst)
-            DropdownMenuItem(
-                text = { Text("⊘ Hidden APs ($hiddenCount)") },
-                leadingIcon = if (showHiddenAps) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null, onClick = onHiddenAps)
-            DropdownMenuItem(
-                text = { Text("Hide noise ($noiseCount)") },
-                leadingIcon = if (hideNoise) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null, onClick = onHideNoise)
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text(if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first") },
-                onClick = { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) })
-            SniffedDevices.Kind.entries.forEach { kind ->
-                DropdownMenuItem(
-                    text = { Text("${kindIcon(kind)} ${kind.label}") },
-                    leadingIcon = if (focusedKind == kind) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null,
-                    onClick = { onKind(kind) })
+                }, label = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") })
+                FilterChip(matchesFirst, onMatchesFirst, label = { Text("Matches first ($matchedCount)") })
+                FilterChip(showHiddenAps, onHiddenAps, label = { Text("⊘ Hidden APs ($hiddenCount)") })
+                FilterChip(hideNoise, onHideNoise, label = { Text("Hide noise ($noiseCount)") })
+                FilterChip(false, { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) },
+                    label = { Text(if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first") })
+                SniffedDevices.Kind.entries.forEach { kind ->
+                    FilterChip(kind in focusedKinds, { onKind(kind) }, label = { Text("${kindIcon(kind)} ${kind.label}") })
+                }
             }
         }
     }
@@ -1565,6 +1557,7 @@ private fun NetOpsTable(
  * bar. Multi-select union (see [MonitorNetOpsFilter]); every entry toggles
  * without closing — the menu closes only on the burger or a tap outside
  * (user, 2026-12-22). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun NetOpsFilterMenu(
     selected: Set<MonitorNetOpsFilter.Filter>,
@@ -1611,42 +1604,29 @@ private fun NetOpsFilterMenu(
                         .semantics { contentDescription = "Deselect all categories" })
             }
             HorizontalDivider()
-            MonitorNetOpsFilter.Filter.entries.forEach { f ->
-                val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
-                DropdownMenuItem(
-                    text = { Text("${f.label} ($count)") },
-                    // Selection shows as a leading ✓ glyph — no checkboxes
-                    // (user, 2026-12-22).
-                    leadingIcon = { if (f in selected) Text("✓", color = MaterialTheme.colorScheme.primary) },
-                    onClick = { onSet(if (f in selected) selected - f else selected + f) })
-            }
-            HorizontalDivider()
-            // What the bottom chip bar used to hold.
-            DropdownMenuItem(
-                text = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") },
-                leadingIcon = { if (seenWithinMin != 0) Text("✓", color = MaterialTheme.colorScheme.primary) },
-                onClick = {
+            // Map-button-style chips ([MapLayerChip] look): emphasized when
+            // on, plain when off — no check marks (user, 2026-12-22).
+            FlowRow(Modifier.padding(10.dp).widthIn(min = 300.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                MonitorNetOpsFilter.Filter.entries.forEach { f ->
+                    val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
+                    FilterChip(f in selected,
+                        { onSet(if (f in selected) selected - f else selected + f) },
+                        label = { Text("${f.label} ($count)") })
+                }
+                // What the bottom chip bar used to hold.
+                FilterChip(seenWithinMin != 0, {
                     val options = MonitorAgeFilter.OPTIONS
                     onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
-                })
-            DropdownMenuItem(
-                text = { Text("Matches first ($matchedCount)") },
-                leadingIcon = { if (matchesFirst) Text("✓", color = MaterialTheme.colorScheme.primary) },
-                onClick = onMatchesFirst)
-            DropdownMenuItem(
-                text = { Text("👣 Heard at ≥ $coTravelMinPlaces places") },
-                onClick = {
+                }, label = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") })
+                FilterChip(matchesFirst, onMatchesFirst, label = { Text("Matches first ($matchedCount)") })
+                FilterChip(false, {
                     val options = MonitorCoTravel.PLACE_OPTIONS
                     onCoTravelPlaces(options[(options.indexOf(coTravelMinPlaces) + 1).mod(options.size)])
-                })
-            DropdownMenuItem(
-                text = { Text(if (coTravelAlerts) "🔔 With me: alerts on" else "🔕 With me: alerts off") },
-                leadingIcon = { if (coTravelAlerts) Text("✓", color = MaterialTheme.colorScheme.primary) },
-                onClick = onCoTravelAlerts)
-            DropdownMenuItem(
-                text = { Text(if (threatsAlerts) "🔔 Threats: alerts on" else "🔕 Threats: alerts off") },
-                leadingIcon = { if (threatsAlerts) Text("✓", color = MaterialTheme.colorScheme.primary) },
-                onClick = onThreatsAlerts)
+                }, label = { Text("👣 ≥ $coTravelMinPlaces places") })
+                FilterChip(coTravelAlerts, onCoTravelAlerts, label = { Text("🔔 With me") })
+                FilterChip(threatsAlerts, onThreatsAlerts, label = { Text("🔔 Threats") })
+            }
         }
     }
 }
