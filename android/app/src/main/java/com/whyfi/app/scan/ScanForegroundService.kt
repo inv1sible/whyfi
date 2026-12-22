@@ -978,6 +978,13 @@ class ScanForegroundService : Service() {
                     MonitorEvilTwin.Sighting(d.mac, d.ssid, d.announcedChannel)
                 })
                 val threatOffset = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+                // Unfiltered for the UI: an ⊘-ignored sender stays a dimmed
+                // row with its ⚠ mark (un-ignorable there); alerting and the
+                // mission log below use the filtered lists.
+                val threatListAll = threats.threats(nowBoot)
+                    .map { it.copy(firstMs = threatOffset + it.firstMs, lastMs = threatOffset + it.lastMs) }
+                val twinListAll = evilTwin.twins(nowBoot)
+                    .map { it.copy(firstMs = threatOffset + it.firstMs, lastMs = threatOffset + it.lastMs) }
                 val threatList = threats.threats(nowBoot, settingsRepository.monitorThreatsIgnored)
                     .map { it.copy(firstMs = threatOffset + it.firstMs, lastMs = threatOffset + it.lastMs) }
                 val twinList = evilTwin.twins(nowBoot, settingsRepository.monitorThreatsIgnored)
@@ -1076,8 +1083,8 @@ class ScanForegroundService : Service() {
                         locationUpdatesRegistered = locationSubscription != null,
                         geoDiagnostics = geoDiagnostics,
                         coTravel = coTravelTrails,
-                        threats = threatList,
-                        evilTwins = twinList,
+                        threats = threatListAll,
+                        evilTwins = twinListAll,
                         geoStatus = when {
                             favorites.isEmpty() -> "Radio snapshots and receiver fixes are saved for AP and client estimates"
                             currentFix == null -> "Waiting for a recent GPS/network/fused fix"

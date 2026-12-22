@@ -1,0 +1,129 @@
+package com.whyfi.app.usbmon
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Net ops unified list: multi-select category filters applied to rows. */
+class MonitorNetOpsFilterTest {
+
+    private fun device(
+        mac: String = "00:11:22:33:44:55",
+        roles: Int = SniffedDevices.ROLE_AP,
+        probeRequests: Long = 0,
+        bssids: List<String> = emptyList(),
+    ) = SniffedDevices.Device(
+        mac = mac, roles = roles, frames = 10, probeRequests = probeRequests,
+        bytesUp = 0, bytesDown = 0, bestRssi = -50, channels = listOf(6),
+        ssid = "Home", probed = emptyList(), wildcardProbe = false, bssids = bssids,
+        wpsName = "", wpsManufacturer = "", wpsModel = "", firstMs = 0, lastMs = 0,
+    )
+
+    private fun guess(kind: SniffedDevices.Kind) = SniffedDevices.Guess(kind, null, emptyList())
+
+    private fun row(
+        kind: SniffedDevices.Kind = SniffedDevices.Kind.ACCESS_POINT,
+        roles: Int = SniffedDevices.ROLE_AP,
+        probeRequests: Long = 0,
+        bssids: List<String> = emptyList(),
+        mac: String = "00:11:22:33:44:55",
+    ) = device(mac, roles, probeRequests, bssids) to guess(kind)
+
+    // ---- categories ----
+
+    @Test
+    fun anApIsAnAp() {
+        val cats = MonitorNetOpsFilter.categories(row(), emptySet(), emptySet(), emptySet())
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.ACCESS_POINTS), cats)
+    }
+
+    @Test
+    fun unassociatedProbingClientWithoutAp() {
+        // Both, like the old tabs: it appeared in Unassociated AND in
+        // Other clients (kind CLIENT, isClient).
+        val r = row(kind = SniffedDevices.Kind.CLIENT, roles = SniffedDevices.ROLE_CLIENT,
+            probeRequests = 3, bssids = emptyList())
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.UNASSOCIATED, MonitorNetOpsFilter.Filter.CLIENTS),
+            MonitorNetOpsFilter.categories(r, emptySet(), emptySet(), emptySet()))
+    }
+
+    @Test
+    fun aClientJoinedToAnApIsNotUnassociated() {
+        val r = row(kind = SniffedDevices.Kind.CLIENT, roles = SniffedDevices.ROLE_CLIENT,
+            probeRequests = 3, bssids = listOf("00:00:00:00:00:01"))
+        val cats = MonitorNetOpsFilter.categories(r, emptySet(), emptySet(), emptySet())
+        assertTrue(MonitorNetOpsFilter.Filter.UNASSOCIATED !in cats)
+        assertTrue(MonitorNetOpsFilter.Filter.CLIENTS in cats)
+    }
+
+    @Test
+    fun kindCategoriesMirrorTheOldTabs() {
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.CAMERAS),
+            MonitorNetOpsFilter.categories(row(kind = SniffedDevices.Kind.CAMERA, roles = SniffedDevices.ROLE_CLIENT), emptySet(), emptySet(), emptySet()))
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.IOT),
+            MonitorNetOpsFilter.categories(row(kind = SniffedDevices.Kind.IOT, roles = SniffedDevices.ROLE_CLIENT), emptySet(), emptySet(), emptySet()))
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.PHONES_LAPTOPS),
+            MonitorNetOpsFilter.categories(row(kind = SniffedDevices.Kind.PHONE_LAPTOP, roles = SniffedDevices.ROLE_CLIENT), emptySet(), emptySet(), emptySet()))
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.CLIENTS),
+            MonitorNetOpsFilter.categories(row(kind = SniffedDevices.Kind.CLIENT, roles = SniffedDevices.ROLE_CLIENT), emptySet(), emptySet(), emptySet()))
+    }
+
+    @Test
+    fun marksAddThreatAndCoTravelCategories() {
+        // A threat-sending camera: member of Cameras AND ⚠ Threats, so a
+        // threat focus (only ⚠ selected) still shows it.
+        val r = row(kind = SniffedDevices.Kind.CAMERA, roles = SniffedDevices.ROLE_CLIENT)
+        val cats = MonitorNetOpsFilter.categories(r, threatMacs = setOf("00:11:22:33:44:55"),
+            twinMacs = emptySet(), coTravelMacs = emptySet())
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.CAMERAS, MonitorNetOpsFilter.Filter.THREATS), cats)
+    }
+
+    @Test
+    fun aDeviceWithNoCategoryFallsIntoClientsSoItStaysHideable() {
+        // Probing-only device, no AP role: nothing would classify it today;
+        // it must not become an always-visible row.
+        val r = row(kind = SniffedDevices.Kind.CLIENT, roles = 0, probeRequests = 0)
+        assertEquals(setOf(MonitorNetOpsFilter.Filter.CLIENTS),
+            MonitorNetOpsFilter.categories(r, emptySet(), emptySet(), emptySet()))
+    }
+
+    // ---- filtering (union of selected categories) ----
+
+    @Test
+    fun allSelectedShowsEverything() {
+        val rows = listOf(
+            row(kind = SniffedDevices.Kind.CAMERA, roles = SniffedDevices.ROLE_CLIENT),
+            row(kind = SniffedDevices.Kind.IOT, roles = SniffedDevices.ROLE_CLIENT),
+        )
+        assertEquals(2, MonitorNetOpsFilter.keep(rows, MonitorNetOpsFilter.ALL, emptySet(), emptySet(), emptySet()).size)
+    }
+
+    @Test
+    fun selectingCamerasAndIotFocusesTheUnion() {
+        val rows = listOf(
+            row(mac = "a", kind = SniffedDevices.Kind.CAMERA, roles = SniffedDevices.ROLE_CLIENT),
+            row(mac = "b", kind = SniffedDevices.Kind.IOT, roles = SniffedDevices.ROLE_CLIENT),
+            row(mac = "c", kind = SniffedDevices.Kind.PHONE_LAPTOP, roles = SniffedDevices.ROLE_CLIENT),
+        )
+        val kept = MonitorNetOpsFilter.keep(rows, setOf(MonitorNetOpsFilter.Filter.CAMERAS, MonitorNetOpsFilter.Filter.IOT),
+            emptySet(), emptySet(), emptySet())
+        assertEquals(listOf("a", "b"), kept.map { it.first.mac })
+    }
+
+    @Test
+    fun threatFocusShowsOnlyMarkedRows() {
+        val rows = listOf(
+            row(mac = "ap", kind = SniffedDevices.Kind.ACCESS_POINT, roles = SniffedDevices.ROLE_AP),
+            row(mac = "cam", kind = SniffedDevices.Kind.CAMERA, roles = SniffedDevices.ROLE_CLIENT),
+        )
+        val kept = MonitorNetOpsFilter.keep(rows, setOf(MonitorNetOpsFilter.Filter.THREATS),
+            threatMacs = setOf("cam"), twinMacs = emptySet(), coTravelMacs = emptySet())
+        assertEquals(listOf("cam"), kept.map { it.first.mac })
+    }
+
+    @Test
+    fun nothingSelectedShowsNothing() {
+        val rows = listOf(row())
+        assertTrue(MonitorNetOpsFilter.keep(rows, emptySet(), emptySet(), emptySet(), emptySet()).isEmpty())
+    }
+}

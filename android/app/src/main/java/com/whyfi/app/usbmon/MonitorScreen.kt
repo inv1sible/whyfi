@@ -20,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +43,8 @@ import com.whyfi.app.scan.LocationSnapshot
 import com.whyfi.app.scan.ScanForegroundService
 import com.whyfi.app.ui.components.DataTable
 import com.whyfi.app.ui.components.DataTableRow
+import com.whyfi.app.ui.components.LeadingIcon
+import com.whyfi.app.ui.components.MapCardIcon
 import com.whyfi.app.ui.components.TableColumn
 import java.io.File
 import java.text.DateFormat
@@ -166,9 +169,14 @@ private fun MonitorWorkspace(
     // "ssid:<name>" keys) and notification toggle (Phase 2).
     var threatsIgnored by remember { mutableStateOf(settingsRepository.monitorThreatsIgnored) }
     var threatsAlerts by remember { mutableStateOf(settingsRepository.monitorThreatsAlerts) }
-    // ⚡ Armed kick (active net ops): off by default; not persisted, so a
-    // restart disarms it.
-    var kickArmed by rememberSaveable { mutableStateOf(false) }
+    // Net ops' unified list: multi-select category filters (burger menu next
+    // to the search line below the table) and that search line's query.
+    var netOpsFilters by remember {
+        mutableStateOf(settingsRepository.monitorNetOpsFilters.mapNotNull { name ->
+            MonitorNetOpsFilter.Filter.entries.firstOrNull { it.name == name }
+        }.toSet().ifEmpty { MonitorNetOpsFilter.ALL })
+    }
+    var netOpsQuery by rememberSaveable { mutableStateOf("") }
     // 🔍 one query for Live, Net ops and the Mission map.
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var focusedKind by remember { mutableStateOf<SniffedDevices.Kind?>(null) }
@@ -190,10 +198,6 @@ private fun MonitorWorkspace(
     // Read again whenever the tab changes, so patterns edited in Settings
     // apply on coming back (remembered once, they waited for an app restart).
     val noisePatterns = remember(selectedName) { MonitorNoiseFilter.compile(settingsRepository.monitorNoisePatterns).patterns }
-    // Net ops reopens on the category last looked at.
-    var lastCategoryName by rememberSaveable {
-        mutableStateOf(settingsRepository.monitorTab?.takeIf { name -> DEVICE_CATEGORIES.any { it.name == name } } ?: MonitorTab.ACCESS_POINTS.name)
-    }
     var selectedMissionLogPath by remember { mutableStateOf<String?>(null) }
     var replayMission by remember { mutableStateOf<MonitorReplayMission?>(null) }
     var replayFraction by remember { mutableFloatStateOf(1f) }
@@ -332,9 +336,10 @@ private fun MonitorWorkspace(
         HashMap(recordedSeen).also { MonitorSeenClock.merge(it, liveSeen) }
     }
     val replaying = selectedMissionLogPath != null
-    // Net ops shows the device category tables.
+    // Net ops is one unified device list now; old persisted category tabs
+    // (and NET_OPS picking up the last category) map onto it.
     val selected = MonitorTab.entries.firstOrNull { it.name == selectedName }
-        ?.let { if (it == MonitorTab.NET_OPS) DEVICE_CATEGORIES.firstOrNull { c -> c.name == lastCategoryName } ?: MonitorTab.NET_OPS else it }
+        ?.let { if (it in DEVICE_CATEGORIES) MonitorTab.NET_OPS else it }
         ?: MonitorTab.NEARBY
     val newestHeardMs = displayDevices.maxOfOrNull { it.first.lastMs } ?: 0L
     // "latest session" (the slider's left end) as a plain window in minutes.
@@ -360,9 +365,13 @@ private fun MonitorWorkspace(
     val staleMacs = remember(ageBase, seenWithinMin, favorites) {
         MonitorAgeFilter.staleMacs(ageBase, MonitorAgeFilter.effectiveMinutes(seenWithinMin) { ageBase.map { it.first.lastMs } }, favorites)
     }
+    // Net ops' unified list — its only consumer. The Live tab's searchQuery
+    // and focusedKind chips no longer reach it (its search line is gone from
+    // Net ops; the one search line below the table owns filtering via
+    // netOpsQuery).
     val categoryDevices = (if (replaying) replayDevices else displayDevices)
-        .filter { it.first.mac !in staleMacs && (searchKeep == null || it.first.mac in searchKeep) }
-        .filter { (focusedKind == null || sectionOf(selected) == MonitorSection.NET_OPS || it.second.kind == focusedKind) && (replaying || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps)) }
+        .filter { it.first.mac !in staleMacs }
+        .filter { replaying || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }
     val newDevices = state.devices.count { incoming -> displayDevices.none { it.first.mac == incoming.first.mac } }
     // Trails: live from the capture service; in replay (and for a stopped
     // mission after an app restart) from the mission log's readings.
@@ -383,12 +392,31 @@ private fun MonitorWorkspace(
     }
     val coTravelTrails = (if (replaying || state.coTravel.isEmpty()) loggedTrails else state.coTravel)
         .filter { it.qualifies(coTravelMinPlaces) && (searchKeep == null || it.mac in searchKeep) }
-    // ⚠ Threats live from the running capture; replay of an old mission gets
-    // them from its event log lines, not a second fold.
-    val threatList = (if (replaying) emptyList() else state.threats)
-        .filter { searchKeep == null || it.sender in searchKeep }
-    val twinList = (if (replaying) emptyList() else state.evilTwins)
-        .filter { searchKeep == null || it.bssids.any { m -> m in searchKeep } }
+    // ⚠ Threats live from the running capture (unfiltered: ⊘ in the list
+    // dims the row instead of hiding it); replay of an old mission gets them
+    // from its event log lines, not a second fold.
+    val threatList = if (replaying) emptyList() else state.threats
+    val twinList = if (replaying) emptyList() else state.evilTwins
+    // Per-device marks for the unified Net ops list: ⚠ senders and evil-twin
+    // members, 👣 co-travellers, with the compact annotation for the Activity
+    // cell and the MAC sets MonitorNetOpsFilter needs.
+    val threatNotes = HashMap<String, String>()
+    threatList.groupBy { it.sender }.forEach { (mac, ts) ->
+        threatNotes[mac] = ts.joinToString(" · ") { "⚠ ${it.kind.label} ${it.count}/${MonitorThreats.WINDOW_MS / 1000}s" }
+    }
+    val twinNotes = HashMap<String, String>()
+    val twinMacs = HashSet<String>()
+    twinList.forEach { tw ->
+        tw.bssids.forEach { mac ->
+            twinMacs += mac
+            twinNotes[mac] = (twinNotes[mac]?.plus(" · ") ?: "") +
+                if (tw.kind == MonitorEvilTwin.Kind.SAME_SSID) "👥 twin ${tw.bssids.size} APs" else "👥 twin ch ${tw.channels.joinToString(",")}"
+        }
+    }
+    val coTravelNotes = HashMap<String, String>()
+    coTravelTrails.forEach { t ->
+        coTravelNotes[t.mac] = "👣 ${t.places.size} places"
+    }
 
     val recordAction: (String, String) -> Unit = { event, details ->
         if (state.running) service?.logMonitorEvent(event, details)
@@ -542,11 +570,10 @@ private fun MonitorWorkspace(
 
     val section = sectionOf(selected)
     val selectTab: (MonitorTab) -> Unit = { picked ->
-        val tab = if (picked == MonitorTab.NET_OPS) DEVICE_CATEGORIES.firstOrNull { it.name == lastCategoryName } ?: MonitorTab.NET_OPS else picked
+        val tab = if (picked in DEVICE_CATEGORIES) MonitorTab.NET_OPS else picked
         settingsRepository.monitorTab = tab.name
         if (tab != MonitorTab.MAPPING) showLocationDetails = false
         if (tab == MonitorTab.MISSIONS || tab == MonitorTab.NEARBY || tab == MonitorTab.SETUP) replayPlaying = false
-        if (tab in DEVICE_CATEGORIES || tab == MonitorTab.NET_OPS) lastCategoryName = tab.name
         selectedName = tab.name
     }
     val currentSelectTab by rememberUpdatedState(selectTab)
@@ -807,63 +834,63 @@ private fun MonitorWorkspace(
                 com.whyfi.app.mission.MapLayerChip("Path", mapPath) { mapPath = !mapPath }
             }
           }
-        } else if (selected == MonitorTab.CO_TRAVEL) {
-            CoTravelTable(coTravelTrails, (if (replaying) replayDevices else displayDevices).associateBy { it.first.mac },
-                coTravelMinPlaces, coTravelIgnored, favorites, Modifier.weight(1f).padding(12.dp),
-                nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
-                onIgnore = { mac ->
-                    coTravelIgnored = if (mac in coTravelIgnored) coTravelIgnored - mac else coTravelIgnored + mac
-                    settingsRepository.monitorCoTravelIgnored = coTravelIgnored
-                    if (!replaying) recordAction("co_travel_ignored", "$mac:${mac in coTravelIgnored}")
-                },
-                onFavorite = toggleFavorite,
-                onOpen = { mac ->
-                    // Map, focused on this device: where it was heard along the route.
-                    selectedLocationMac = mac
-                    followMe = false
-                    selectedName = MonitorTab.MAPPING.name
-                    locationRecenter++
-                })
-        } else if (selected == MonitorTab.THREATS) {
-            val toggleIgnore: (String) -> Unit = { key ->
-                threatsIgnored = if (key in threatsIgnored) threatsIgnored - key else threatsIgnored + key
-                settingsRepository.monitorThreatsIgnored = threatsIgnored
-                if (!replaying) recordAction("threat_ignored", "$key:${key in threatsIgnored}")
-            }
-            ThreatsTable(threatList, twinList, (if (replaying) replayDevices else displayDevices).associateBy { it.first.mac },
-                threatsIgnored, Modifier.weight(1f).padding(12.dp), replaying,
-                nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
-                onIgnore = toggleIgnore)
         } else {
             if (replaying && activeReplay?.snapshots?.isEmpty() == true) Text(
                 "This older mission did not save device roles or category snapshots.",
                 modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-            MonitorTable(selected, categoryDevices, Modifier.weight(1f).padding(12.dp),
+            // Net ops: one unified device list. The multi-select filter menu
+            // and the single search line sit below the table.
+            val netOpsRows = MonitorNetOpsFilter.keep(
+                categoryDevices,
+                netOpsFilters,
+                threatNotes.keys, twinMacs, coTravelNotes.keys,
+            ).filter { netOpsQuery.isBlank() || (it.first.mac + " " + SniffedDevices.displayName(it.first, it.second) +
+                " " + it.first.ssid + " " + it.first.probed.joinToString(" ") + " " + it.second.vendor.orEmpty())
+                .contains(netOpsQuery, ignoreCase = true) }
+            NetOpsTable(netOpsRows,
+                threatNotes, twinNotes, coTravelNotes,
+                threatsIgnored, coTravelIgnored,
+                Modifier.weight(1f).padding(12.dp),
                 referenceMs = replayReferenceMs.takeIf { replaying },
                 matches = if (replaying) emptySet() else matchedMacs, matchesFirst = matchesFirst,
                 deviceStatus = if (replaying) emptyMap() else deviceStatus,
                 seen = if (replaying) replaySeen else seenSpans,
                 nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
-                onOpenApLocation = { mac ->
-                    // ⚡ While Kick is armed, a row tap kicks instead of
-                    // opening the map (Net ops tables only).
-                    val row = if (kickArmed && !replaying && section == MonitorSection.NET_OPS)
-                        (if (replaying) replayDevices else displayDevices).firstOrNull { it.first.mac == mac } else null
-                    val target = row?.let { MonitorKick.target(it) }
-                    if (target != null) {
-                        val sent = service?.kick(target.ap, target.client) ?: -1
-                        Toast.makeText(context, if (sent > 0)
-                            "⚡ ${if (target.broadcast) "Kicked the BSS of" else "Kicked"} $mac ($sent frames)"
-                        else "Kick failed — is a capture running?", Toast.LENGTH_SHORT).show()
-                    } else if (kickArmed && !replaying && section == MonitorSection.NET_OPS) {
-                        Toast.makeText(context, "No AP known for $mac — nothing to spoof", Toast.LENGTH_SHORT).show()
-                    } else {
-                        selectedLocationMac = mac
-                        followMe = false
-                        selectedName = MonitorTab.MAPPING.name
-                        locationRecenter++
-                    }
+                replaying = replaying,
+                onIgnoreThreat = { key ->
+                    threatsIgnored = if (key in threatsIgnored) threatsIgnored - key else threatsIgnored + key
+                    settingsRepository.monitorThreatsIgnored = threatsIgnored
+                    if (!replaying) recordAction("threat_ignored", "$key:${key in threatsIgnored}")
+                },
+                onIgnoreCoTravel = { mac ->
+                    coTravelIgnored = if (mac in coTravelIgnored) coTravelIgnored - mac else coTravelIgnored + mac
+                    settingsRepository.monitorCoTravelIgnored = coTravelIgnored
+                    if (!replaying) recordAction("co_travel_ignored", "$mac:${mac in coTravelIgnored}")
+                },
+                onOpenMap = { mac ->
+                    selectedLocationMac = mac
+                    followMe = false
+                    selectedName = MonitorTab.MAPPING.name
+                    locationRecenter++
+                },
+                onKick = { row ->
+                    val target = MonitorKick.target(row) ?: return@NetOpsTable
+                    val sent = service?.kick(target.ap, target.client) ?: -1
+                    Toast.makeText(context, if (sent > 0)
+                        "⚡ ${if (target.broadcast) "Kicked the BSS of" else "Kicked"} ${row.first.mac} ($sent frames)"
+                    else "Kick failed — is a capture running?", Toast.LENGTH_SHORT).show()
                 })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The filter menu (burger) left of the single search line.
+                NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
+                    onSet = { filters ->
+                        netOpsFilters = filters
+                        settingsRepository.monitorNetOpsFilters = filters.map { it.name }.toSet()
+                        if (!replaying) recordAction("netops_filters", filters.joinToString(",") { it.name })
+                    })
+                OutlinedTextField(netOpsQuery, { netOpsQuery = it }, Modifier.weight(1f),
+                    placeholder = { Text("Search ${netOpsRows.size} devices…") }, singleLine = true)
+            }
         }
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) {
             if (replaying && selected != MonitorTab.NEARBY && timeline.second > timeline.first) {
@@ -952,8 +979,10 @@ private fun MonitorWorkspace(
                 }
             }
         }
-        // Not on the map (user, 2026-12-21: "remove the search line in map view").
-        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP && selected != MonitorTab.MAPPING) MonitorSearchBar(searchQuery,
+        // Not on the map (user, 2026-12-21: "remove the search line in map
+        // view") and not in Net ops (user, 2026-12-22: one search line, below
+        // the table, next to the filter menu).
+        if (selected == MonitorTab.NEARBY) MonitorSearchBar(searchQuery,
             searchKeep?.let { keep -> "${ageBase.count { it.first.mac in keep }}/${ageBase.size}" }) { searchQuery = it }
         // MAPPING: the device focus is a dropdown above the map (MonitorMapTargetSelector).
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.MAPPING && selected != MonitorTab.SETUP) {
@@ -970,9 +999,11 @@ private fun MonitorWorkspace(
                     settingsRepository.monitorHideNoise = hideNoise
                     recordAction("noise_filter", if (hideNoise) "on" else "off")
                 }, label = { Text("Hide noise ($noiseCount)") })
-                // Net ops: the device categories, in this one bar (the old
-                // top bar is gone). Tap again to show every device.
-                if (selected == MonitorTab.CO_TRAVEL) {
+                // Net ops: the category filters moved into the burger menu
+                // next to the search line below the table; ⚡ Kick is a
+                // per-row icon now, no arm mode. What stays here is
+                // configuration: the 👣 threshold and the 🔔 alert toggles.
+                if (section == MonitorSection.NET_OPS) {
                     var placesMenu by remember { mutableStateOf(false) }
                     Box {
                         FilterChip(true, { placesMenu = true }, label = { Text(MonitorCoTravel.chipLabel(coTravelMinPlaces)) })
@@ -991,32 +1022,12 @@ private fun MonitorWorkspace(
                         coTravelAlerts = !coTravelAlerts
                         settingsRepository.monitorCoTravelAlerts = coTravelAlerts
                         if (!replaying) recordAction("co_travel_alerts", if (coTravelAlerts) "on" else "off")
-                    }, label = { Text(if (coTravelAlerts) "🔔 Alerts on" else "🔕 Alerts off") })
-                }
-                if (selected == MonitorTab.THREATS) FilterChip(threatsAlerts, {
-                    threatsAlerts = !threatsAlerts
-                    settingsRepository.monitorThreatsAlerts = threatsAlerts
-                    if (!replaying) recordAction("threat_alerts", if (threatsAlerts) "on" else "off")
-                }, label = { Text(if (threatsAlerts) "🔔 Alerts on" else "🔕 Alerts off") })
-                fun tabCount(tab: MonitorTab): Int = when (tab) {
-                    MonitorTab.CO_TRAVEL -> coTravelTrails.size
-                    MonitorTab.THREATS -> threatList.size + twinList.size
-                    else -> monitorRows(tab, categoryDevices).size
-                }
-                if (section == MonitorSection.NET_OPS) DEVICE_CATEGORIES.forEach { tab ->
-                    FilterChip(tab == selected, {
-                        if (tab == selected) selectTab(MonitorTab.NET_OPS.also { lastCategoryName = it.name }) else selectTab(tab)
-                    }, label = { Text("${tab.label} (${tabCount(tab)})") })
-                }
-                if (section == MonitorSection.NET_OPS) {
-                    // ⚡ Armed kick (active net ops): while on, tapping a
-                    // device row in the Net ops tables sends spoofed deauths
-                    // instead of opening the map. Off by default — an
-                    // explicitly armed, scoped action (DISCLAIMER.md).
-                    FilterChip(kickArmed, {
-                        kickArmed = !kickArmed
-                        if (!replaying) recordAction("kick_armed", if (kickArmed) "on" else "off")
-                    }, label = { Text(if (kickArmed) "⚡ Kick: tap a device" else "⚡ Kick") })
+                    }, label = { Text(if (coTravelAlerts) "🔔 With me: alerts on" else "🔕 With me: alerts off") })
+                    FilterChip(threatsAlerts, {
+                        threatsAlerts = !threatsAlerts
+                        settingsRepository.monitorThreatsAlerts = threatsAlerts
+                        if (!replaying) recordAction("threat_alerts", if (threatsAlerts) "on" else "off")
+                    }, label = { Text(if (threatsAlerts) "🔔 Threats: alerts on" else "🔕 Threats: alerts off") })
                 }
                 if (section != MonitorSection.NET_OPS) SniffedDevices.Kind.entries.forEach { kind ->
                     FilterChip(kind == focusedKind, {
@@ -1120,94 +1131,7 @@ private fun ChannelPanel(
     if (state.running) Text("Changes apply to the next session.", style = MaterialTheme.typography.bodySmall)
 }
 
-private fun monitorRows(
-    tab: MonitorTab,
-    devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
-): List<Pair<SniffedDevices.Device, SniffedDevices.Guess>> = devices.filter { (device, guess) -> when (tab) {
-        MonitorTab.ACCESS_POINTS -> device.isAp
-        MonitorTab.UNASSOCIATED -> device.isClient && device.probeRequests > 0 && device.bssids.isEmpty()
-        MonitorTab.IOT -> guess.kind == SniffedDevices.Kind.IOT
-        MonitorTab.CAMERAS -> guess.kind == SniffedDevices.Kind.CAMERA
-        MonitorTab.PHONES_LAPTOPS -> guess.kind == SniffedDevices.Kind.PHONE_LAPTOP
-        MonitorTab.CLIENTS -> device.isClient && guess.kind == SniffedDevices.Kind.CLIENT
-        MonitorTab.NET_OPS -> true
-        MonitorTab.CO_TRAVEL -> false // its own table, from MonitorCoTravel trails
-        MonitorTab.THREATS -> false // its own table, from MonitorThreats
-        MonitorTab.NEARBY, MonitorTab.MAPPING, MonitorTab.MISSIONS, MonitorTab.SETUP -> false
-    } }.sortedWith(
-        compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.lastMs }
-            .thenByDescending { it.first.bestRssi ?: -1000 },
-    )
 
-@Composable
-private fun MonitorTable(
-    tab: MonitorTab,
-    devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
-    modifier: Modifier,
-    referenceMs: Long? = null,
-    matches: Set<String> = emptySet(),
-    matchesFirst: Boolean = false,
-    deviceStatus: Map<String, String> = emptyMap(),
-    onOpenApLocation: (String) -> Unit = {},
-    seen: Map<String, MonitorSeenClock.Span> = emptyMap(),
-    nowWallMs: Long = System.currentTimeMillis(),
-) {
-    val clock = remember { DateFormat.getTimeInstance(DateFormat.MEDIUM) }
-    val day = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    fun wall(ms: Long) = (if (nowWallMs - ms > 86_400_000) day else clock).format(Date(ms))
-    val rows = monitorRows(tab, devices).let { if (matchesFirst) it.sortedWith(MonitorInventory.matchOrder(matches)) else it }
-    val newest = referenceMs ?: rows.filter { deviceStatus[it.first.mac] != "Recorded" }.maxOfOrNull { it.first.lastMs } ?: 0
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (tab == MonitorTab.PHONES_LAPTOPS) {
-            Text("Current frame metadata cannot reliably distinguish phones from laptops.", style = MaterialTheme.typography.bodySmall)
-        }
-        if (tab == MonitorTab.CAMERAS && rows.isEmpty()) {
-            Text("No camera evidence identified. ${devices.count { it.second.vendor != null }} devices have a known manufacturer; " +
-                "${devices.count { it.first.wpsPrimaryType.isNotBlank() }} advertise a WPS device type. Encrypted traffic may not reveal cameras.",
-                style = MaterialTheme.typography.bodySmall)
-        }
-        DataTable(
-            columns = listOf(
-                TableColumn("Device", 150.dp),
-                TableColumn("MAC", 150.dp),
-                TableColumn("Last seen", 150.dp),
-                TableColumn("Manufacturer", 180.dp),
-                TableColumn("History", 100.dp),
-                TableColumn("RSSI", 70.dp),
-                TableColumn("Channel", 80.dp),
-                TableColumn("Security", 170.dp),
-                TableColumn("WPS", 180.dp),
-                TableColumn("First seen", 110.dp),
-                TableColumn("Activity", 190.dp),
-                TableColumn("Classification evidence", 240.dp),
-            ),
-            rows = rows.map { (device, guess) ->
-                DataTableRow(
-                    key = device.mac,
-                    onClick = { onOpenApLocation(device.mac) },
-                    cells = listOf(
-                        SniffedDevices.displayName(device, guess) + "  ↗ map",
-                        device.mac,
-                        seen[device.mac]?.let { "${wall(it.lastMs)} · ${MonitorSeenClock.ago((nowWallMs - it.lastMs).coerceAtLeast(0))}" }
-                            ?: if (deviceStatus[device.mac] == "Recorded") "Recorded"
-                            else MonitorSeenClock.ago((newest - device.lastMs).coerceAtLeast(0)),
-                        guess.vendor ?: "—",
-                        deviceStatus[device.mac] ?: if (referenceMs == null) "New" else "Replay",
-                        device.bestRssi?.let { "$it dBm" } ?: "—",
-                        device.channels.joinToString().ifBlank { "—" },
-                        device.securityDetails.ifBlank { "—" },
-                        device.wpsDetails.ifBlank { "—" },
-                        seen[device.mac]?.let { wall(it.firstMs) } ?: "—",
-                        SniffedDevices.activity(device).ifBlank { guess.kind.label },
-                        guess.reasons.joinToString("; ").ifBlank { "No identifying evidence" },
-                    ),
-                )
-            },
-            modifier = Modifier.weight(1f),
-            showBadgeColumn = false,
-        )
-    }
-}
 
 private fun formatPcapBytes(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
@@ -1455,169 +1379,6 @@ private fun MonitorSearchBar(query: String, counts: String?, onChange: (String) 
         }))
 }
 
-/**
- * 👣 With me: devices heard at several places of the route (MonitorCoTravel).
- * Tap a row for the map; ⊘ stops alerts for a device (own phone, car), ★ pins it.
- */
-@Composable
-private fun CoTravelTable(
-    trails: List<MonitorCoTravel.Trail>,
-    devices: Map<String, Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
-    minPlaces: Int,
-    ignored: Set<String>,
-    favorites: Set<String>,
-    modifier: Modifier,
-    nowWallMs: Long,
-    onIgnore: (String) -> Unit,
-    onFavorite: (String) -> Unit,
-    onOpen: (String) -> Unit,
-) {
-    val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-    val apNames = devices.values.filter { it.first.isAp && it.first.ssid.isNotBlank() }.associate { it.first.mac to it.first.ssid }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Heard at ≥ $minPlaces places at least ${MonitorCoTravel.SEPARATION_M.toInt()} m apart, over ≥ 10 min, " +
-            "by where this phone was. Tap a row for the map. Devices that rotate their MAC split into several rows.",
-            style = MaterialTheme.typography.bodySmall)
-        if (trails.isEmpty()) Text("No device has travelled with you yet. It needs location fixes while moving.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DataTable(
-            columns = listOf(
-                TableColumn("Device", 150.dp),
-                TableColumn("MAC", 150.dp),
-                TableColumn("Places", 70.dp),
-                TableColumn("Over", 90.dp),
-                TableColumn("First seen", 90.dp),
-                TableColumn("Last seen", 130.dp),
-                TableColumn("Type", 130.dp),
-                TableColumn("Connected to", 200.dp),
-                TableColumn("Readings", 80.dp),
-            ),
-            rows = trails.map { trail ->
-                val row = devices[trail.mac]
-                DataTableRow(
-                    key = trail.mac,
-                    onClick = { onOpen(trail.mac) },
-                    dimmed = trail.mac in ignored,
-                    isHidden = trail.mac in ignored,
-                    onHideToggle = { onIgnore(trail.mac) },
-                    isFavorite = trail.mac in favorites,
-                    onFavoriteToggle = { onFavorite(trail.mac) },
-                    cells = listOf(
-                        (row?.let { SniffedDevices.displayName(it.first, it.second) } ?: "Device") + "  ↗ map",
-                        trail.mac,
-                        trail.places.size.toString(),
-                        MonitorCoTravel.spanLabel(trail.spanMs),
-                        clock.format(Date(trail.firstMs)),
-                        "${clock.format(Date(trail.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - trail.lastMs).coerceAtLeast(0))}",
-                        row?.second?.kind?.label ?: "—",
-                        row?.first?.bssids?.joinToString { b -> apNames[b]?.let { "$it ($b)" } ?: b }?.ifBlank { null } ?: "—",
-                        trail.readings.toString(),
-                    ),
-                )
-            },
-            modifier = Modifier.weight(1f),
-            showBadgeColumn = false,
-        )
-    }
-}
-
-@Composable
-private fun ThreatsTable(
-    threats: List<MonitorThreats.Threat>,
-    twins: List<MonitorEvilTwin.Twin>,
-    devices: Map<String, Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
-    ignored: Set<String>,
-    modifier: Modifier,
-    replaying: Boolean,
-    nowWallMs: Long,
-    onIgnore: (String) -> Unit,
-) {
-    val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-    val window = (MonitorThreats.WINDOW_MS / 1000).toInt()
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Deauth/disassoc senders over the rate thresholds in the last $window s " +
-            "(> ${MonitorThreats.UNICAST_PER_WINDOW} from one sender, ≥ ${MonitorThreats.BROADCAST_PER_WINDOW} broadcast), " +
-            "channel-switch bursts (> ${MonitorThreats.CSA_PER_WINDOW}), and evil twins below. " +
-            "Receive-only: these are attacks and misbehaving APs happening around you, " +
-            "not actions by this phone. Mission replay lists them as logged events.",
-            style = MaterialTheme.typography.bodySmall)
-        if (threats.isEmpty()) Text(
-            if (replaying) "Replay shows logged threat events in the mission log, not this table."
-            else "Nothing over the thresholds right now. A calm network sends a trickle of these frames.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DataTable(
-            columns = listOf(
-                TableColumn("What", 130.dp),
-                TableColumn("From", 150.dp),
-                TableColumn("Sender MAC", 150.dp),
-                TableColumn("Target", 150.dp),
-                TableColumn("Frames / $window s", 100.dp),
-                TableColumn("Last seen", 130.dp),
-                TableColumn("Channel", 80.dp),
-                TableColumn("Reason", 70.dp),
-            ),
-            rows = threats.map { t ->
-                val row = devices[t.sender]
-                DataTableRow(
-                    key = "${t.kind.name} ${t.sender}",
-                    onClick = {},
-                    dimmed = t.sender in ignored,
-                    isHidden = t.sender in ignored,
-                    onHideToggle = { onIgnore(t.sender) },
-                    cells = listOf(
-                        if (t.broadcast) "broadcast ${t.kind.label}s" else t.kind.label + "s",
-                        row?.let { SniffedDevices.displayName(it.first, it.second) } ?: "Device",
-                        t.sender,
-                        if (t.broadcast) "everyone (${t.target})" else t.target,
-                        t.count.toString(),
-                        "${clock.format(Date(t.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - t.lastMs).coerceAtLeast(0))}",
-                        t.channel.toString(),
-                        // A CSA's reason is the channel it herds to.
-                        if (t.kind == MonitorThreats.Kind.CSA) "→ ${t.lastReason}" else t.lastReason.toString(),
-                    ),
-                )
-            },
-            modifier = Modifier.weight(1f),
-            showBadgeColumn = false,
-        )
-        if (twins.isNotEmpty()) {
-            Text("Evil twins — the same SSID on several BSSIDs, or one BSSID on two channels " +
-                "(sustained > ${MonitorEvilTwin.SUSTAIN_MS / 1000} s; a mesh or a roaming switch can look like this too).",
-                style = MaterialTheme.typography.bodySmall)
-            DataTable(
-                columns = listOf(
-                    TableColumn("What", 130.dp),
-                    TableColumn("SSID", 150.dp),
-                    TableColumn("BSSIDs", 210.dp),
-                    TableColumn("Channels", 100.dp),
-                    TableColumn("Since", 130.dp),
-                    TableColumn("Last seen", 130.dp),
-                ),
-                rows = twins.map { t ->
-                    val key = "ssid:${t.ssid}"
-                    DataTableRow(
-                        key = "${t.kind.name} ${t.ssid}",
-                        onClick = {},
-                        dimmed = key in ignored || t.bssids.any { it in ignored },
-                        isHidden = key in ignored,
-                        onHideToggle = { onIgnore(key) },
-                        cells = listOf(
-                            if (t.kind == MonitorEvilTwin.Kind.SAME_SSID) "same ssid, ${t.bssids.size} APs" else "1 AP, 2 channels",
-                            t.ssid,
-                            t.bssids.joinToString(", "),
-                            t.channels.joinToString(", "),
-                            clock.format(Date(t.firstMs)),
-                            "${clock.format(Date(t.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - t.lastMs).coerceAtLeast(0))}",
-                        ),
-                    )
-                },
-                modifier = Modifier.weight(1f),
-                showBadgeColumn = false,
-            )
-        }
-    }
-}
-
 /** "first 09:12 · last 15:48 (3m ago)"; times on another day carry their date. */
 private fun seenLine(span: MonitorSeenClock.Span, nowMs: Long = System.currentTimeMillis()): String {
     val today = java.util.Calendar.getInstance().run { timeInMillis = nowMs; get(java.util.Calendar.DAY_OF_YEAR) to get(java.util.Calendar.YEAR) }
@@ -1647,3 +1408,133 @@ internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): Lis
     g.reasons.takeIf { it.isNotEmpty() }?.let { "why: ${it.joinToString("; ")}" },
 )
 
+
+@Composable
+private fun NetOpsTable(
+    devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+    threatNotes: Map<String, String>,
+    twinNotes: Map<String, String>,
+    coTravelNotes: Map<String, String>,
+    threatsIgnored: Set<String>,
+    coTravelIgnored: Set<String>,
+    modifier: Modifier,
+    referenceMs: Long? = null,
+    matches: Set<String> = emptySet(),
+    matchesFirst: Boolean = false,
+    deviceStatus: Map<String, String> = emptyMap(),
+    onIgnoreThreat: (String) -> Unit = {},
+    onIgnoreCoTravel: (String) -> Unit = {},
+    seen: Map<String, MonitorSeenClock.Span> = emptyMap(),
+    nowWallMs: Long = System.currentTimeMillis(),
+    replaying: Boolean = false,
+    onOpenMap: (String) -> Unit = {},
+    onKick: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
+) {
+    val clock = remember { DateFormat.getTimeInstance(DateFormat.MEDIUM) }
+    val day = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    fun wall(ms: Long) = (if (nowWallMs - ms > 86_400_000) day else clock).format(Date(ms))
+    val rows = devices.let { if (matchesFirst) it.sortedWith(MonitorInventory.matchOrder(matches)) else it }
+    val newest = referenceMs ?: rows.filter { deviceStatus[it.first.mac] != "Recorded" }.maxOfOrNull { it.first.lastMs } ?: 0
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DataTable(
+            columns = listOf(
+                TableColumn("Device", 150.dp),
+                TableColumn("MAC", 150.dp),
+                TableColumn("Last seen", 150.dp),
+                TableColumn("Manufacturer", 180.dp),
+                TableColumn("History", 100.dp),
+                TableColumn("RSSI", 70.dp),
+                TableColumn("Channel", 80.dp),
+                TableColumn("Security", 170.dp),
+                TableColumn("WPS", 180.dp),
+                TableColumn("First seen", 110.dp),
+                TableColumn("Activity", 190.dp),
+                TableColumn("Classification evidence", 240.dp),
+            ),
+            rows = rows.map { row ->
+                val (device, guess) = row
+                val marked = device.mac in threatNotes || device.mac in twinNotes || device.mac in coTravelNotes
+                val threatMark = device.mac in threatNotes || device.mac in twinNotes
+                val threatIgnored = threatMark && device.mac in threatsIgnored
+                val coTravelIgnoredNow = !threatMark && device.mac in coTravelNotes && device.mac in coTravelIgnored
+                val annotations = listOfNotNull(threatNotes[device.mac], twinNotes[device.mac], coTravelNotes[device.mac])
+                DataTableRow(
+                    key = device.mac,
+                    onClick = { onOpenMap(device.mac) },
+                    dimmed = threatIgnored || coTravelIgnoredNow,
+                    isHidden = threatIgnored || coTravelIgnoredNow,
+                    onHideToggle = if (marked) ({
+                        if (threatMark) onIgnoreThreat(device.mac) else onIgnoreCoTravel(device.mac)
+                    }) else null,
+                    leadingIcons = buildList {
+                        add(LeadingIcon("Show on the Track map", vector = MapCardIcon, onClick = { onOpenMap(device.mac) }))
+                        // ⚡ Always available (user, 2026-12-22: no arm mode);
+                        // only during live capture — replay can't transmit.
+                        if (!replaying && MonitorKick.target(row) != null) {
+                            add(LeadingIcon("Kick — spoofed deauth from its AP", glyph = "⚡", onClick = { onKick(row) }))
+                        }
+                        if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
+                        if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
+                    },
+                    cells = listOf(
+                        SniffedDevices.displayName(device, guess),
+                        device.mac,
+                        seen[device.mac]?.let { "${wall(it.lastMs)} · ${MonitorSeenClock.ago((nowWallMs - it.lastMs).coerceAtLeast(0))}" }
+                            ?: if (deviceStatus[device.mac] == "Recorded") "Recorded"
+                            else MonitorSeenClock.ago((newest - device.lastMs).coerceAtLeast(0)),
+                        guess.vendor ?: "—",
+                        deviceStatus[device.mac] ?: if (referenceMs == null) "New" else "Replay",
+                        device.bestRssi?.let { "$it dBm" } ?: "—",
+                        device.channels.joinToString().ifBlank { "—" },
+                        device.securityDetails.ifBlank { "—" },
+                        device.wpsDetails.ifBlank { "—" },
+                        seen[device.mac]?.let { wall(it.firstMs) } ?: "—",
+                        (SniffedDevices.activity(device).ifBlank { guess.kind.label } +
+                            annotations.joinToString(separator = " · ").let { if (it.isBlank()) "" else " · $it" }),
+                        guess.reasons.joinToString("; ").ifBlank { "No identifying evidence" },
+                    ),
+                )
+            },
+            modifier = Modifier.weight(1f),
+            showBadgeColumn = false,
+            showSearch = false,
+        )
+    }
+}
+
+/** The burger next to the search line: which categories the unified Net ops
+ * list shows. Multi-select; every entry is a union member (see
+ * [MonitorNetOpsFilter]). */
+@Composable
+private fun NetOpsFilterMenu(
+    selected: Set<MonitorNetOpsFilter.Filter>,
+    allRows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+    threatMacs: Set<String>,
+    twinMacs: Set<String>,
+    coTravelMacs: Set<String>,
+    onSet: (Set<MonitorNetOpsFilter.Filter>) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Text("☰", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier
+                .clickable { open = true }
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .semantics { contentDescription = "Filter which devices the list shows" })
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(text = {
+                Text(if (selected.size == MonitorNetOpsFilter.Filter.entries.size) "✓ All categories" else "Select all")
+            }, onClick = { open = false; onSet(MonitorNetOpsFilter.ALL) })
+            HorizontalDivider()
+            MonitorNetOpsFilter.Filter.entries.forEach { f ->
+                val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
+                DropdownMenuItem(text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(f in selected, null, Modifier.size(18.dp))
+                        Text("${f.label} ($count)")
+                    }
+                }, onClick = { onSet(if (f in selected) selected - f else selected + f) })
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Net ops: threats detection and the armed kick
+# Net ops: threats detection and the kick
 
 Status:
 - **⚠ Threats (passive detection)** — Phase 1 shipped in test APK v154:
@@ -14,8 +14,8 @@ Status:
   `threat` and `kick` events. Phase 3 (jamming heuristic,
   sequence-number spoof check) follows.
 - **⚡ Kick (active)** — shipped the same day: spoofed deauth/disassoc from
-  an observed AP to its BSS or one client, an armed Net ops action, logged
-  to the mission. The MAC-connect path stays parked (see below).
+  an observed AP to its BSS or one client, a per-row ⚡ icon in the Net ops
+  list (no arm mode), logged to the mission. The MAC-connect path stays parked (see below).
 
 ## Context
 
@@ -36,20 +36,20 @@ Net ops asked three things on 2026-12-22:
    [`DISCLAIMER.md`](../DISCLAIMER.md)).
 3. **Stealth for the ops team.** The capture path transmits nothing by
    default; passive OpSec hardening is tracked separately. The kick is the
-   one deliberate exception, and only while armed.
+   one deliberate exception, per explicit row tap.
 
 This document covers both sides of #2: **detecting** attacks on the air
-around the team (⚠ Threats), and the **armed kick** as the active measure.
+around the team (⚠ Threats), and the **kick** as the active measure.
 
 ## Principle
 
 Detection is **receive-only**: it reads frames already captured in monitor
-mode. The kick is the only thing that transmits, and only while explicitly
-armed during a running capture — every use lands in the mission log, so the
+mode. The kick is the only thing that transmits, and only on an explicit
+row tap during a running capture — every use lands in the mission log, so the
 mission PDF answers "what did this phone do on the air" (kicks it sent)
 and "what happened around it" (threats it observed).
 
-## The armed kick (⚡)
+## The kick (⚡)
 
 - **Native** (`whyfiusb.cpp`): the capture brings the adapter up through
   `InitWrite` + `StartRxLoop` (TX and RX share the claimed handle, the
@@ -62,8 +62,9 @@ and "what happened around it" (threats it observed).
 - **Kotlin**: `MonitorKick.target()` decides who a row kicks — an AP row
   kicks its whole BSS (broadcast), a client row with a known AP kicks that
   pair; a client with no known AP cannot be kicked (nothing credible to
-  spoof). In Net ops, the ⚡ chip arms the mode; a tap on a device row then
-  kicks instead of opening the map, with a toast confirmation. Default 16
+  spoof). In Net ops, every row carries a ⚡ icon (no arm mode, user
+  decision 2026-12-22); tapping it kicks, with a toast confirmation. The 🗺
+  map-card icon opens the map. Default 16
   frames; disassoc available as the milder variant.
 - **Audit**: every kick appends a `kick` mission event (AP, client or all,
   frame count) — it shows in the mission log and PDF like any other event.
@@ -137,9 +138,12 @@ Rebuilds via the devourer/NDK path already in the builder.
   `MonitorCoTravel`/`MonitorAgeFilter`.
 - **`MonitorState`**: add `threats: List<Threat>`; populate in the poll
   loop (~976) next to `coTravel`.
-- **UI**: a **⚠ Threats** entry in `DEVICE_CATEGORIES` (Net ops), a table
-  (kind, who, how often, last-seen, channel) with a ⊘ to ignore a subject,
-  reusing `MonitorAgeFilter`/search like the other category tabs.
+- **UI** (2026-12-22 rework): Net ops is one unified device list. The
+  category tabs became a multi-select filter menu (burger) beside the single
+  search line below the table; ⚠ senders, evil-twin members and 👣
+  co-travellers are leading icons (map card / ⚡ / ⚠ / 👣) on their rows
+  with a compact annotation in the Activity cell, and ⊘ on a marked row
+  ignores that sender.
 - **Notification**: reuse the co-travel alert path (`coTravelAlerted` set +
   `NotificationCompat`) for "deauth burst near you", one-shot per subject,
   with a 🔕 chip to silence.

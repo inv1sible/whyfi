@@ -1,5 +1,6 @@
 package com.whyfi.app.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -39,12 +43,29 @@ data class TableColumn(val label: String, val width: Dp)
 
 data class TableBadge(val text: String, val color: Color)
 
+/**
+ * One pinned-left icon on a row ([DataTableRow.leadingIcons]): an action
+ * (clickable — map, kick) or a passive mark (⚠ threat, 👣 co-traveller).
+ * Exactly one of [glyph] (emoji/text) and [vector] (drawn, e.g.
+ * [MapCardIcon]) is set; [tint] colors a vector mark.
+ */
+data class LeadingIcon(
+    val description: String,
+    val glyph: String? = null,
+    val vector: ImageVector? = null,
+    val tint: Color? = null,
+    val onClick: (() -> Unit)? = null,
+)
+
 data class DataTableRow(
     val key: String,
     val cells: List<String>,
     val badge: TableBadge? = null,
     /** Rendered faded, for rows describing something no longer present. */
     val dimmed: Boolean = false,
+    /** Icons before the first cell, in their own pinned column (user
+     * 2026-12-22: "icons in front in a separate column"). */
+    val leadingIcons: List<LeadingIcon> = emptyList(),
     /** Set (with [onFavoriteToggle]) only for WiFi rows with a real SSID —
      * see ui/ScanDetailScreen.kt. Null on every other radio kind's rows,
      * which renders no star at all. */
@@ -73,6 +94,7 @@ private val BADGE_COLUMN_WIDTH = 62.dp
 private val FAVORITE_COLUMN_WIDTH = 36.dp
 private val ACTION_COLUMN_WIDTH = 34.dp
 private val RANGE_COLUMN_WIDTH = 56.dp
+private val LEADING_ICON_WIDTH = 30.dp
 
 /** First number found anywhere in a cell — "Ch 6 (2.4GHz)" -> 6, "-72 dBm"
  * -> -72. Falls back to plain string comparison when either side has no
@@ -128,6 +150,10 @@ fun DataTable(
     val showHideColumn = rows.any { it.onHideToggle != null }
     val showRangeColumn = rows.any { it.onRange != null }
     val rangeWidth = if (showRangeColumn) RANGE_COLUMN_WIDTH else 0.dp
+    // Leading icons (map / kick / alert marks), widest row decides the
+    // column, like the other pinned columns.
+    val leadingIconCount = rows.maxOfOrNull { it.leadingIcons.size } ?: 0
+    val leadingIconsWidth = LEADING_ICON_WIDTH * leadingIconCount
 
     // rememberSaveable, not remember: rotating the phone shouldn't silently
     // clear a search you were mid-typing.
@@ -163,6 +189,7 @@ fun DataTable(
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (leadingIconCount > 0) Box(Modifier.width(leadingIconsWidth))
             if (showLocateColumn) Box(Modifier.width(ACTION_COLUMN_WIDTH))
             if (showHuntColumn) Box(Modifier.width(ACTION_COLUMN_WIDTH))
             if (showHideColumn) Box(Modifier.width(ACTION_COLUMN_WIDTH))
@@ -215,6 +242,11 @@ fun DataTable(
                         .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (leadingIconCount > 0) {
+                        Row(Modifier.width(leadingIconsWidth), verticalAlignment = Alignment.CenterVertically) {
+                            row.leadingIcons.forEach { icon -> LeadingIconButton(icon) }
+                        }
+                    }
                     if (showLocateColumn) {
                         Box(Modifier.width(ACTION_COLUMN_WIDTH), contentAlignment = Alignment.Center) {
                             row.onLocate?.let { ActionGlyph("📍", "Show on Track map", it) }
@@ -267,6 +299,29 @@ fun DataTable(
                 HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun LeadingIconButton(icon: LeadingIcon) {
+    val modifier = Modifier
+        .clickable(enabled = icon.onClick != null, onClick = icon.onClick ?: {})
+        .padding(4.dp)
+        .semantics { contentDescription = icon.description }
+    if (icon.vector != null) {
+        Image(
+            imageVector = icon.vector,
+            contentDescription = null,  // on the semantics wrapper
+            modifier = modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(icon.tint ?: MaterialTheme.colorScheme.onSurfaceVariant),
+        )
+    } else {
+        Text(
+            icon.glyph.orEmpty(),
+            modifier = modifier,
+            style = MaterialTheme.typography.titleMedium,
+            color = icon.tint ?: MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

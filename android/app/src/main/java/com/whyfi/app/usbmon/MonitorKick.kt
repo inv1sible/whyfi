@@ -2,9 +2,9 @@ package com.whyfi.app.usbmon
 
 /**
  * ⚡ Active net ops (docs/net-ops-threats.md): which (AP, client) pair a
- * device row kicks when Kick mode is armed. Pure logic; the frames are
- * built and sent natively (whyfiusb.cpp kick()). Authorized engagements
- * only — see DISCLAIMER.md.
+ * device row's ⚡ icon kicks — always available, no arm mode (user
+ * 2026-12-22). Pure logic; the frames are built and sent natively
+ * (whyfiusb.cpp kick()). Authorized engagements only — see DISCLAIMER.md.
  */
 object MonitorKick {
 

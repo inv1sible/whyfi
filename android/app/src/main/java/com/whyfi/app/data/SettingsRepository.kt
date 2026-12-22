@@ -210,6 +210,12 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean("monitor_threats_alerts", true)
         set(value) = prefs.edit { putBoolean("monitor_threats_alerts", value) }
 
+    /** Net ops' unified list: which MonitorNetOpsFilter.Filter names are
+     * checked in the filter menu (empty = nothing; the UI defaults to all). */
+    var monitorNetOpsFilters: Set<String>
+        get() = prefs.getStringSet("monitor_netops_filters", null).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet("monitor_netops_filters", value) }
+
     /** Phone Mission map "⏱ Seen" filter in minutes, 0 = any time. */
     var missionSeenWithinMin: Int
         get() = prefs.getInt("mission_seen_within_min", 0)

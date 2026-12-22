@@ -124,10 +124,11 @@ setup QR code.
 
 whyfi listens, records and locates — and Net ops can go active: **⚡ Kick**
 sends spoofed deauthentication/disassociation frames at an AP's BSS or a
-single client during a capture, an explicitly armed action (Net ops → ⚡
-Kick, then tap a device). Every kick is written to the mission log. Use it
-only within your authorization (see [`DISCLAIMER.md`](DISCLAIMER.md));
-other active Wi-Fi tests are on the [roadmap](docs/roadmap.md).
+single client during a capture, a per-row ⚡ icon in the Net ops device
+list (no arm mode; a deliberate tap). Every kick is written to the mission
+log. Use it only within your authorization (see
+[`DISCLAIMER.md`](DISCLAIMER.md)); other active Wi-Fi tests are on the
+[roadmap](docs/roadmap.md).
 
 Passively, ⚠ **Threats** (Net ops) watches the capture for attacks around
 the team: deauth/disassoc floods, channel-switch (CSA) abuse and evil
