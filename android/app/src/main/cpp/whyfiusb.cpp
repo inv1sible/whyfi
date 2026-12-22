@@ -1064,10 +1064,13 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kick(JNIEnv *env, jobject, jstring ap
     if (!g_running.load() || count <= 0) return -1;
     uint8_t ap[6], client[6];
     unsigned v[6];
-    if (apS.size() < 17 || std::sscanf(apS.c_str(), "%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
+    // Six octets, six specifiers: the five-%x form always returned 5 != 6 and
+    // refused every kick at MAC parsing (bench round 2026-12-22 — the two
+    // -Wformat-extra-args warnings on this line were this bug).
+    if (apS.size() < 17 || std::sscanf(apS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
         return -1;
     for (int i = 0; i < 6; i++) ap[i] = static_cast<uint8_t>(v[i]);
-    if (clS.size() >= 17 && std::sscanf(clS.c_str(), "%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6)
+    if (clS.size() >= 17 && std::sscanf(clS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6)
         for (int i = 0; i < 6; i++) client[i] = static_cast<uint8_t>(v[i]);
     else
         for (int i = 0; i < 6; i++) client[i] = 0xff;  // whole BSS
