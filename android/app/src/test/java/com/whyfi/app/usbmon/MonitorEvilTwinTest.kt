@@ -179,6 +179,46 @@ class MonitorEvilTwinTest {
         assertEquals(0, tracker.apCount)
     }
 
+    // ---- one-shot alert re-arming ----
+
+    @Test
+    fun aPresentTwinKeyNeverRearms() {
+        val goneSince = HashMap<String, Long>()
+        val alerted = setOf("evil_twin TWO_CHANNELS HomeNet")
+        assertEquals(emptyList<String>(),
+            MonitorEvilTwin.rearm(alerted, setOf("evil_twin TWO_CHANNELS HomeNet"), goneSince, nowBootMs = 100_000))
+        assertTrue(goneSince.isEmpty())
+    }
+
+    @Test
+    fun aGoneTwinKeyRearmsOnlyPastTheWindow() {
+        // A legit channel switch raises a transient two-channels twin; the
+        // one-shot key must not then mask a genuine twin appearing later in
+        // the same mission (commit review: detection suppression).
+        val goneSince = HashMap<String, Long>()
+        val alerted = setOf("evil_twin TWO_CHANNELS HomeNet", "deauth aa:bb:cc:00:00:01")
+        // Absent: the gone clock starts, nothing drops inside the window.
+        assertTrue(MonitorEvilTwin.rearm(alerted, emptySet(), goneSince, nowBootMs = 1_000).isEmpty())
+        assertEquals(emptyList<String>(), MonitorEvilTwin.rearm(alerted, emptySet(), goneSince, nowBootMs = 30_000))
+        // Past the window (FRESH + SUSTAIN): the evil-twin key drops, the
+        // rate-threat key never does (one-shot for the mission, by design).
+        val drop = MonitorEvilTwin.rearm(alerted, emptySet(), goneSince, nowBootMs = 32_000)
+        assertEquals(listOf("evil_twin TWO_CHANNELS HomeNet"), drop)
+    }
+
+    @Test
+    fun aReturningTwinKeyRestartsItsGoneClock() {
+        // Flapping within the window must not re-arm (alert spam).
+        val goneSince = HashMap<String, Long>()
+        val alerted = setOf("evil_twin SAME_SSID Cafe")
+        MonitorEvilTwin.rearm(alerted, emptySet(), goneSince, nowBootMs = 1_000)
+        // Present again: clock cleared.
+        MonitorEvilTwin.rearm(alerted, setOf("evil_twin SAME_SSID Cafe"), goneSince, nowBootMs = 5_000)
+        assertTrue(goneSince.isEmpty())
+        // Gone again: clock restarts from 5_000, so 10_000 later nothing drops.
+        assertTrue(MonitorEvilTwin.rearm(alerted, emptySet(), goneSince, nowBootMs = 20_000).isEmpty())
+    }
+
     // ---- ordering ----
 
     @Test

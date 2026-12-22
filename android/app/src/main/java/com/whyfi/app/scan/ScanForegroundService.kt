@@ -825,6 +825,9 @@ class ScanForegroundService : Service() {
             val threats = MonitorThreats.Tracker()
             val evilTwin = MonitorEvilTwin.Tracker()
             val threatAlerted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            // When each alerted evil-twin key's finding was last seen, for
+            // the one-shot re-arm (MonitorEvilTwin.rearm). Poll-coroutine only.
+            val twinGoneSince = HashMap<String, Long>()
             if (resumedMission != null) launch(Dispatchers.IO) {
                 runCatching {
                     val earlier = MonitorEvidence.read(mission.log)
@@ -997,7 +1000,15 @@ class ScanForegroundService : Service() {
                     }
                 }
                 // One-shot per (kind, SSID): a same-SSID finding must not
-                // suppress a later two-channels one for the same network.
+                // suppress a later two-channels one for the same network. A
+                // key whose finding has been gone past the re-arm window
+                // drops first, so a transient (legit channel switch) cannot
+                // mask a genuine twin appearing later in the same mission.
+                MonitorEvilTwin.rearm(
+                    threatAlerted,
+                    twinList.map { "evil_twin ${it.kind.name} ${it.ssid}" }.toSet(),
+                    twinGoneSince, nowBoot,
+                ).forEach { threatAlerted.remove(it) }
                 twinList.filter { "evil_twin ${it.kind.name} ${it.ssid}" !in threatAlerted }.forEach { tw ->
                     threatAlerted += "evil_twin ${tw.kind.name} ${tw.ssid}"
                     withContext(Dispatchers.IO) {

@@ -48,6 +48,37 @@ object MonitorEvilTwin {
     fun summary(t: Twin): String =
         "${t.ssid} · ${t.bssids.joinToString(", ")} · ch ${t.channels.joinToString(", ")}"
 
+    /** How long an evil-twin alert key must stay gone before its one-shot
+     * re-arms: past the freshness window plus sustain, a reappearance is a
+     * genuinely new episode, not the same finding flapping. */
+    const val REARM_MS = FRESH_MS + SUSTAIN_MS
+
+    /** One-shot alert re-arming for the capture service's poll loop: the
+     * freshness window that covers the hop cycle also lets a legitimate
+     * channel switch raise a transient two-channels twin, and that one-shot
+     * key must not then mask a genuine twin appearing later in the same
+     * mission. Returns alerted `evil_twin` keys safe to drop (their finding
+     * has been gone longer than [REARM_MS]); tracks absence start times in
+     * [goneSince], which the caller owns (cleared while present so flapping
+     * never re-arms). Rate-threat keys are untouched: those stay one-shot
+     * for the whole mission, by design. */
+    fun rearm(alerted: Collection<String>, present: Set<String>, goneSince: MutableMap<String, Long>, nowBootMs: Long): List<String> {
+        val drop = ArrayList<String>()
+        for (key in alerted) {
+            if (!key.startsWith("evil_twin ")) continue
+            if (key in present) {
+                goneSince.remove(key)
+                continue
+            }
+            val since = goneSince.getOrPut(key) { nowBootMs }
+            if (nowBootMs - since > REARM_MS) {
+                goneSince.remove(key)
+                drop += key
+            }
+        }
+        return drop
+    }
+
     /** Incremental; the capture service feeds it every poll. Thread-safe. */
     class Tracker {
         // ssid -> BSSID -> last seen (boot ms); blank SSIDs never enter.
