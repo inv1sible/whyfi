@@ -523,6 +523,11 @@ private fun MonitorWorkspace(
                 if (!usbManager.hasPermission(device) && !requestPermission(context, usbManager, device)) {
                     error = "USB permission denied"
                     showUsb = true
+                } else if (UsbZeroCd.isZeroCd(device.vendorId, device.productId)) {
+                    // The virtual installer CD, not the NIC (ZeroCD, bench
+                    // report 2026-12-22): the capture would fail NetDevOpen.
+                    error = "This stick is in CD-ROM (installer) mode — run the USB monitor test to switch it to Wi-Fi mode"
+                    showUsb = true
                 } else {
                     val connection = usbManager.openDevice(device)
                     if (connection == null) {
@@ -1110,7 +1115,9 @@ private fun UsbPanel(
     Text("USB adapter", style = MaterialTheme.typography.titleMedium)
     if (usbDevices.isEmpty()) Text("Connect an RTL8812AU/8821AU adapter via USB OTG, then refresh.")
     usbDevices.forEach { device ->
-        FilterChip(selectedDevice == device, { onDevice(device) }, enabled = !running, label = { Text(describe(device)) })
+        FilterChip(selectedDevice == device, { onDevice(device) }, enabled = !running, label = {
+            Text(describe(device) + (usbChip(device.vendorId, device.productId)?.let { " · $it" } ?: ""))
+        })
     }
     OutlinedButton(onRefresh, enabled = !running) { Text("Refresh adapters") }
 }

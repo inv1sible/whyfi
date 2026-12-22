@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
@@ -104,6 +105,49 @@ fun UsbMonitorTestDialog(
     }
     var sendMessage by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
+    // ZeroCD: ejecting a stick that presents itself as an installer CD.
+    var switching by remember { mutableStateOf(false) }
+    var switchStatus by remember { mutableStateOf<String?>(null) }
+
+    fun switchZeroCd(device: UsbDevice) {
+        switching = true
+        switchStatus = null
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) { runCatching {
+                if (!usbManager.hasPermission(device) && !requestPermission(context, usbManager, device))
+                    return@withContext "USB permission denied"
+                val connection = usbManager.openDevice(device) ?: return@withContext "openDevice returned null"
+                try {
+                    // The mass-storage (BBB) interface: class 8, subclass 6,
+                    // protocol 0x50.
+                    val msc = (0 until device.interfaceCount)
+                        .map { device.getInterface(it) }
+                        .firstOrNull { it.interfaceClass == 8 && it.interfaceSubclass == 6 && it.interfaceProtocol == 0x50 }
+                        ?: return@withContext "No mass-storage interface — not a ZeroCD stick"
+                    if (!connection.claimInterface(msc, true)) return@withContext "claimInterface failed"
+                    val out = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
+                        .firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+                        ?: return@withContext "No bulk-OUT endpoint"
+                    val inp = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
+                        .firstOrNull { it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+                        ?: return@withContext "No bulk-IN endpoint"
+                    val tag = 0x57464920  // "WFI "
+                    val sent = connection.bulkTransfer(out, UsbZeroCd.ejectCbw(tag), 31, 5_000)
+                    if (sent != 31) return@withContext "eject command not accepted ($sent bytes)"
+                    val csw = ByteArray(13)
+                    val got = connection.bulkTransfer(inp, csw, 13, 5_000)
+                    if (got != 13 || !UsbZeroCd.cswOk(csw, tag)) return@withContext "adapter refused the eject"
+                    null
+                } finally {
+                    connection.close()
+                }
+            }.getOrElse { it.message ?: it.javaClass.simpleName }
+            }
+            switchStatus = outcome ?: "Switched — the stick re-enumerates as a Wi-Fi adapter. Refresh devices, pick the new entry and Test."
+            if (outcome == null) usbDevices = usbManager.deviceList.values.toList()
+            switching = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         oui = withContext(Dispatchers.IO) {
@@ -145,6 +189,10 @@ fun UsbMonitorTestDialog(
             var result: String? = null
             if (UsbMonitorNative.loadError != null) {
                 result = "native library failed to load: ${UsbMonitorNative.loadError}"
+            } else if (UsbZeroCd.isZeroCd(device.vendorId, device.productId)) {
+                // The virtual installer CD, not the NIC: NetDevOpen would fail
+                // with a confusing error (bench report 2026-12-22).
+                result = "This stick is in CD-ROM (installer) mode — switch it to Wi-Fi mode first"
             } else if (!usbManager.hasPermission(device) && !requestPermission(context, usbManager, device)) {
                 result = "USB permission denied"
             } else {
@@ -227,6 +275,14 @@ fun UsbMonitorTestDialog(
                 usbDevices.forEach { device ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !running, onClick = { startTest(device) }) { Text("Test") }
+                        if (UsbZeroCd.isZeroCd(device.vendorId, device.productId)) {
+                            // Realtek ZeroCD: the stick presents a virtual
+                            // installer CD; eject it and it re-enumerates as
+                            // the Wi-Fi adapter (bench report 2026-12-22).
+                            OutlinedButton(enabled = !running, onClick = { switchZeroCd(device) }) {
+                                Text(if (switching) "Switching…" else "Switch to Wi-Fi mode")
+                            }
+                        }
                         // Selectable, with a copy button (user, 2026-12-21: "I cannot copy/paste the infos").
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                         Column(Modifier.weight(1f).padding(top = 4.dp)) {
@@ -251,6 +307,7 @@ fun UsbMonitorTestDialog(
                 }
 
                 status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                switchStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 if (stats.isNotEmpty()) {
                     UsbMonitorReport.summary(stats).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
@@ -324,6 +381,8 @@ internal fun usbChip(vendorId: Int, productId: Int): String? = when ("%04x:%04x"
     "0bda:8813" -> "RTL8814AU (in testing)"
     "0bda:b812", "0bda:b82c" -> "RTL8812BU/8822BU (not supported yet)"
     "0bda:c811", "0bda:c820" -> "RTL8811CU/8821CU (not supported yet)"
+    "0bda:1a2b" -> "Realtek in CD-ROM mode (switch it in the test dialog)"
+    "a69c:5725" -> "AIC8800 family (not supported by whyfi)"
     "0e8d:7612" -> "MediaTek MT7612U (not supported yet)"
     "0e8d:7610" -> "MediaTek MT7610U (not supported yet)"
     "0e8d:7961", "3574:6211" -> "MediaTek MT7921AU (not supported)"

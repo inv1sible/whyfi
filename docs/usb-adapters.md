@@ -48,4 +48,21 @@ Full chip list: [devourer README](https://github.com/OpenIPC/devourer#supported-
 - Run the **USB monitor test** first (🔌 USB adapter → Settings). It shows
   the adapter's USB ID and whether frames arrive.
 
+### Sticks that show up as a CD-ROM ("ZeroCD")
+
+Some Realtek sticks enumerate first as a virtual installer CD
+(USB ID `0bda:1a2b`, product name "Realtek DISK") and only re-enumerate as
+the Wi-Fi adapter once the CD is ejected. On a PC that is usb_modeswitch's
+job; whyfi does it in the app: the USB monitor test offers a **"Switch to
+Wi-Fi mode"** button on such a stick — after it, refresh the device list
+and pick the new (Wi-Fi) entry. A capture started against the CD entry
+fails with `NetDevOpen` and is refused up front with a hint instead
+(bench report 2026-12-22, Pixel 10a).
+
+### Not supported
+
+- **AIC8800-family sticks** (`a69c:5725`, "Aic MSC") — devourer has no AIC
+  driver; the test refuses with "no driver for this chip". A Realtek- or
+  MediaTek-chip stick is needed (see the tables above).
+
 > 🚧 **TODO (verify):** the power figures and which phones needed a hub.
