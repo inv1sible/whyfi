@@ -16,8 +16,16 @@ object MonitorEvilTwin {
     /** How long a condition must hold continuously before it is reported. */
     const val SUSTAIN_MS = 10_000L
 
-    /** A sighting older than this no longer counts as current. */
-    const val FRESH_MS = 10_000L
+    /** A sighting older than this no longer counts as current. Must cover the
+     * slowest capture hop cycle plus poll jitter: the default survey visits
+     * 36 channels at 400 ms dwell (≈ 14.5 s), so each AP is fed only about
+     * once per cycle — with a shorter window the pair's condition would break
+     * between feeds and the sustain clock would reset every cycle (final
+     * review finding: far-apart twins would effectively never flag). The
+     * accepted cost: a legitimate AP channel switch shows as a two-channels
+     * twin for the last few seconds of the window — one notification and one
+     * mission line, then it drops for good (see the unit test). */
+    const val FRESH_MS = 20_000L
 
     enum class Kind(val label: String) { SAME_SSID("same ssid"), TWO_CHANNELS("two channels") }
 

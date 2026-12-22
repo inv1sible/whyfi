@@ -355,9 +355,10 @@ struct Ies {
     std::string ssid;
     bool hasSsid = false, wildcard = false;
     int channel = 0;  // DS Parameter Set (2.4 GHz) or HT Operation primary channel
-    // Channel Switch Announcement (IE 37): count < 0 = not present. The AP
-    // tells its BSS to move to csaChannel in csaCount beacons (0 = at once).
-    int csaChannel = 0, csaCount = -1;
+    // Channel Switch Announcement (IE 37): body is [mode, new channel,
+    // count]. csaCount < 0 = element not present; the AP tells its BSS to
+    // move to csaChannel in csaCount beacons (0 = at once).
+    int csaMode = 0, csaChannel = 0, csaCount = -1;
     std::string wpsName, wpsManufacturer, wpsModel, wpsModelNumber, wpsSerial;
     std::string wpsPrimaryType, wpsConfigMethods, wpsState, wpsLocked;
     std::string security, akms, pairwiseCiphers, groupCipher, pmf;
@@ -458,7 +459,7 @@ Ies parseIes(const uint8_t *p, size_t n) {
         } else if (id == 3 && len >= 1) {
             out.channel = v[0];
         } else if (id == 37 && len >= 3) {
-            out.csaCount = v[0]; out.csaChannel = v[1];
+            out.csaMode = v[0]; out.csaChannel = v[1]; out.csaCount = v[2];
         } else if (id == 61 && len >= 1 && out.channel == 0) {
             out.channel = v[0];
         } else if (id == 48) {
@@ -660,12 +661,14 @@ void onFrame(const Packet &packet) {
                 if (g_bfi_links.size() < 4096) g_bfi_links.insert(mac(addr2) + ">" + mac(addr1));
                 g_stats[BFI_LINKS] = static_cast<long long>(g_bfi_links.size());
             }
-            // Spectrum Management (0) · Channel Switch Announcement (4):
-            // body is [new channel, switch count] — the standalone action
-            // frame herding tools broadcast.
-            if (category == 0 && action == 4 && n >= 24 + 4) {
+            // Spectrum Management (0) · Channel Switch Announcement (4): the
+            // body carries the full CSA element — [37, len, mode, new
+            // channel, count] — which is what herding tools broadcast (Pwn4C
+            // et al.; final review finding: d[26] is the element ID, the
+            // new channel sits at d[29]).
+            if (category == 0 && action == 4 && n >= 24 + 6 && d[26] == 37 && d[27] >= 2) {
                 g_stats[CSA]++;
-                pushThreat("csa", addr2, addr1, d[26], ch, rssi);
+                pushThreat("csa", addr2, addr1, d[29], ch, rssi);
             }
             if (isUnicast(addr2)) seen(device(key(addr2), t));
         } else if ((subtype == 12 || subtype == 10) && n >= 24 + 2) {

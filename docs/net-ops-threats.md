@@ -153,9 +153,12 @@ Rebuilds via the devourer/NDK path already in the builder.
 - CSA: **> 30 frames / 5 s** from one sender — a legitimate switch counts
   down at ~beacon rate for a couple of seconds; herding tools spam far more.
 - Evil twin: same SSID + ≥2 BSSIDs *or* one BSSID on two channels,
-  sustained > ~10 s (a legitimate channel switch stops beaconing on the old
-  channel, so it never sustains; a mesh legitimately shares an SSID — that
-  is what ⊘ is for).
+  sustained > ~10 s. Freshness covers the survey hop cycle (36 ch × 400 ms
+  ≈ 14.5 s), so each AP's once-per-cycle feed keeps it current; the accepted
+  cost is that a legitimate channel switch shows as a two-channels twin for
+  the last few seconds of the window — one notification, one mission line,
+  then it drops. A mesh legitimately shares an SSID — that is what ⊘ is
+  for.
 - All thresholds in one place in `MonitorThreats`/`MonitorEvilTwin` so they
   are easy to tune on real captures.
 

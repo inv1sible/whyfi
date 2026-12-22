@@ -46,26 +46,45 @@ class MonitorEvilTwinTest {
     }
 
     @Test
+    fun hopCycleCadenceDoesNotResetTheSustainClock() {
+        // The default survey hops 36 channels at 400 ms dwell ≈ 14.5 s, so
+        // each AP is fed about once per cycle, ~15 s apart (final review
+        // finding). Freshness must cover the cycle, or the pair's condition
+        // breaks between feeds and the clock resets — far-apart twins (any
+        // 2.4-vs-5 GHz pair) would effectively never flag.
+        val tracker = MonitorEvilTwin.Tracker()
+        var t = 0L
+        while (t <= 40_000) {
+            val feed = if (t % 15_000L == 0L) listOf(ap(REAL_A), ap(TWIN_B)) else emptyList()
+            tracker.add(t, feed)
+            t += 1_000
+        }
+        assertEquals(1, tracker.twins(nowBootMs = 40_000).size)
+    }
+
+    @Test
     fun aVanishingApResetsTheSustainClock() {
         val tracker = MonitorEvilTwin.Tracker()
         for (t in 0..4) tracker.add(t * 1_000L, listOf(ap(REAL_A), ap(TWIN_B)))
-        // Real AP goes quiet (only the twin keeps beaconing).
-        for (t in 5..15) tracker.add(t * 1_000L, listOf(ap(TWIN_B)))
+        // Real AP goes quiet for longer than the freshness window (only the
+        // twin keeps beaconing).
+        for (t in 5..27) tracker.add(t * 1_000L, listOf(ap(TWIN_B)))
         // It comes back; the pair must sustain again from now, not from 0.
-        for (t in 16..25) tracker.add(t * 1_000L, listOf(ap(REAL_A), ap(TWIN_B)))
-        assertTrue(tracker.twins(nowBootMs = 25_000).isEmpty())
-        for (t in 26..27) tracker.add(t * 1_000L, listOf(ap(REAL_A), ap(TWIN_B)))
-        assertEquals(1, tracker.twins(nowBootMs = 27_000).size)
+        for (t in 28..37) tracker.add(t * 1_000L, listOf(ap(REAL_A), ap(TWIN_B)))
+        assertTrue(tracker.twins(nowBootMs = 38_000).isEmpty())
+        for (t in 38..39) tracker.add(t * 1_000L, listOf(ap(REAL_A), ap(TWIN_B)))
+        assertEquals(1, tracker.twins(nowBootMs = 39_000).size)
     }
 
     @Test
     fun aVanishingApDropsAnEstablishedTwin() {
-        // A legit twin investigation moves off; the finding must not linger.
+        // A legit twin investigation moves off; the finding must not linger
+        // past the freshness window.
         val tracker = MonitorEvilTwin.Tracker()
         for (t in 0..11) tracker.add(t * 1_000L, listOf(ap(REAL_A), ap(TWIN_B)))
         assertEquals(1, tracker.twins(nowBootMs = 11_000).size)
-        for (t in 12..30) tracker.add(t * 1_000L, listOf(ap(TWIN_B)))
-        assertTrue(tracker.twins(nowBootMs = 30_000).isEmpty())
+        for (t in 12..45) tracker.add(t * 1_000L, listOf(ap(TWIN_B)))
+        assertTrue(tracker.twins(nowBootMs = 45_000).isEmpty())
     }
 
     @Test
@@ -97,13 +116,19 @@ class MonitorEvilTwinTest {
     }
 
     @Test
-    fun aLegitChannelSwitchAloneIsNotATwin() {
-        // Beacon on 6, then only on 11 — the old channel goes stale, so the
-        // one-BSSID-two-channels rule must not fire on normal AP behaviour.
+    fun aLegitChannelSwitchShowsBrieflyThenDrops() {
+        // Beacon on 6, then only on 11 — the old channel entry lives only for
+        // the freshness window, so the finding is a few seconds of row (one
+        // notification, one mission line — accepted trade-off of a freshness
+        // window long enough to cover the hop cycle; final review finding)
+        // and then drops for good.
         val tracker = MonitorEvilTwin.Tracker()
         for (t in 0..20) tracker.add(t * 1_000L, listOf(ap(REAL_A, channel = 6)))
-        for (t in 21..60) tracker.add(t * 1_000L, listOf(ap(REAL_A, channel = 11)))
-        assertTrue(tracker.twins(nowBootMs = 60_000).isEmpty())
+        for (t in 21..36) tracker.add(t * 1_000L, listOf(ap(REAL_A, channel = 11)))
+        // Evaluated in real time, like the poll loop does.
+        assertEquals(1, tracker.twins(nowBootMs = 35_000).size)   // brief, one-shot
+        for (t in 37..60) tracker.add(t * 1_000L, listOf(ap(REAL_A, channel = 11)))
+        assertTrue(tracker.twins(nowBootMs = 60_000).isEmpty())    // and gone
     }
 
     @Test
