@@ -172,7 +172,7 @@ internal fun MonitorMappingView(
     val apTargetMacs = shown?.deviceSamples.orEmpty().mapTo(mutableSetOf()) { it.mac }
     val estimateTargets = (targets + allApTargets).distinct()
     val mac = selectedMac?.takeIf { it in targets }
-    val readings = remember(shown, replay, cutoffMs, selectedMac, hiddenAps) {
+    val readings = remember(shown, replay, cutoffMs, minWallMs, selectedMac, hiddenAps) {
         val savedReadings = shown?.samples?.let { all ->
             all.filter { (!replay || it.atMs <= cutoffMs) && (it.mac !in hiddenAps || it.mac == selectedMac) &&
                 (minWallMs == Long.MIN_VALUE || it.atMs >= minWallMs) }

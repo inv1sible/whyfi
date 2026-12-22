@@ -355,7 +355,12 @@ private fun MonitorWorkspace(
     // against is the cutoff being viewed, and the spans are the mission's.
     val ageBase = if (replaying) replayDevices else displayDevices
     val seenForFilter = if (replaying) replaySeen else seenSpans
-    val filterNowMs = if (replaying) replayCutoffMs else System.currentTimeMillis()
+    // Judged against the newest activity, not the wall clock of the moment
+    // (commit review): a stopped capture keeps filtering as of its last heard
+    // frame — the original "a replayed or stopped capture filters the same
+    // way" contract — and the list and the map share this one moment.
+    val filterNowMs = if (replaying) replayCutoffMs else
+        seenForFilter.values.maxOfOrNull { it.lastMs } ?: System.currentTimeMillis()
     // "latest session" (the slider's left end) as a plain window in minutes —
     // over wall-clock last-seen when spans exist, else the capture clock.
     val seenWindowMin = MonitorAgeFilter.effectiveMinutes(seenWithinMin) {
