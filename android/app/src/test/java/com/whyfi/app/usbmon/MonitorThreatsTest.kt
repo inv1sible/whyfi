@@ -8,7 +8,7 @@ class MonitorThreatsTest {
 
     private fun deauth(
         sender: String = "aa:bb:cc:00:00:01",
-        target: String = "dd:ee:ff:00:00:02",
+        target: String = "dc:ee:ff:00:00:02",
         atMs: Long,
         reason: Int = 7,
         channel: Int = 6,
@@ -17,7 +17,7 @@ class MonitorThreatsTest {
 
     private fun disassoc(
         sender: String = "aa:bb:cc:00:00:01",
-        target: String = "dd:ee:ff:00:00:02",
+        target: String = "dc:ee:ff:00:00:02",
         atMs: Long,
         reason: Int = 5,
         channel: Int = 6,
@@ -71,7 +71,7 @@ class MonitorThreatsTest {
         val t = threats.single()
         assertEquals(MonitorThreats.Kind.DEAUTH, t.kind)
         assertEquals("aa:bb:cc:00:00:01", t.sender)
-        assertEquals("dd:ee:ff:00:00:02", t.target)
+        assertEquals("dc:ee:ff:00:00:02", t.target)
         assertEquals(21, t.count)
         assertEquals(6, t.channel)
         assertEquals(100L, t.firstMs)
@@ -119,6 +119,28 @@ class MonitorThreatsTest {
     }
 
     @Test
+    fun groupAddressedTargetsOtherThanAllOnesUseTheBroadcastThreshold() {
+        // The native side (isUnicast) classifies by the low bit of the first
+        // octet, not by all-ones; a spoofed flood aimed at e.g. 33:33:…
+        // (IPv6 multicast) must not need the unicast threshold to flag.
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..3).map { deauth(target = "33:33:00:00:00:01", atMs = it * 100L) })
+        val threats = tracker.threats(nowBootMs = 1_000)
+        assertEquals(1, threats.size)
+        assertTrue(threats.single().broadcast)
+    }
+
+    @Test
+    fun sendersWhoseWindowClosedStopBeingTracked() {
+        // Memory bound: a 12 h capture with random-MAC deauth senders must not
+        // accumulate one map entry per sender forever (security review).
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..25).map { deauth(atMs = it * 100L) })
+        tracker.threats(nowBootMs = 10 * 60_000L)
+        assertEquals(0, tracker.senderCount)
+    }
+
+    @Test
     fun unicastAndBroadcastBurstsAreSeparateThreats() {
         val tracker = MonitorThreats.Tracker()
         tracker.add((1..21).map { deauth(atMs = it * 100L) })
@@ -155,7 +177,7 @@ class MonitorThreatsTest {
     @Test
     fun summaryNamesKindCountWindowChannelAndReason() {
         val t = MonitorThreats.Threat(
-            MonitorThreats.Kind.DEAUTH, "aa:bb:cc:00:00:01", "dd:ee:ff:00:00:02", 25,
+            MonitorThreats.Kind.DEAUTH, "aa:bb:cc:00:00:01", "dc:ee:ff:00:00:02", 25,
             broadcast = false, firstMs = 100, lastMs = 2_500, channel = 6, lastReason = 7)
         assertEquals("deauths 25 in 5 s · ch 6 · reason 7", MonitorThreats.summary(t))
         val b = t.copy(broadcast = true, target = "ff:ff:ff:ff:ff:ff", count = 3, lastReason = 1)

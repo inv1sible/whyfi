@@ -1527,7 +1527,7 @@ private fun ThreatsTable(
                         if (t.broadcast) "broadcast ${t.kind.label}s" else t.kind.label + "s",
                         row?.let { SniffedDevices.displayName(it.first, it.second) } ?: "Device",
                         t.sender,
-                        if (t.broadcast) "everyone (ff:…:ff)" else t.target,
+                        if (t.broadcast) "everyone (${t.target})" else t.target,
                         t.count.toString(),
                         "${clock.format(Date(t.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - t.lastMs).coerceAtLeast(0))}",
                         t.channel.toString(),

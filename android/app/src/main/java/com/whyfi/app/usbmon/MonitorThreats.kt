@@ -12,6 +12,15 @@ object MonitorThreats {
     /** Whole-BSS kick: deauth/disassoc to the broadcast address. */
     const val BROADCAST = "ff:ff:ff:ff:ff:ff"
 
+    /** Group-addressed target (whole-BSS or multicast kick). Matches the
+     * native isUnicast: the low bit of the first octet — a spoofed flood
+     * aimed at e.g. 33:33:… must trip the broadcast threshold, not the
+     * unicast one. */
+    fun isBroadcast(target: String): Boolean {
+        val first = target.substringBefore(':').toIntOrNull(16) ?: return false
+        return (first and 1) == 1
+    }
+
     /** Rate window; see docs/net-ops-threats.md ("tunable, start
      * conservative"): normal networks send a trickle, an attack dozens to
      * hundreds a second. */
@@ -83,33 +92,40 @@ object MonitorThreats {
             }
         }
 
+        /** Distinct (kind, sender) pairs currently tracked. Senders whose
+         * window closed drop out in [threats] — a 12 h capture must not
+         * accumulate one entry per random MAC forever. */
+        val senderCount: Int get() = synchronized(this) { entries.size }
+
         /** Threats alive at [nowBootMs], most frames first. Senders in
          * [ignored] (⊘ in the table) are left out. */
         @Synchronized
         fun threats(nowBootMs: Long, ignored: Set<String> = emptySet()): List<Threat> {
-        val out = ArrayList<Threat>()
-        for ((key, list) in entries) {
-            val tab = key.indexOf('\t')
-            val kind = Kind.valueOf(key.substring(0, tab))
-            val sender = key.substring(tab + 1)
-            if (sender in ignored) continue
-            var lo = 0
-            while (lo < list.size && list[lo].bootMs < nowBootMs - WINDOW_MS) lo++
-            if (lo > 0) list.subList(0, lo).clear()
-            if (list.isEmpty()) continue
-            val uni = list.filter { it.target != BROADCAST }
-            val bcast = list.filter { it.target == BROADCAST }
-            fun threat(sub: List<Entry>, broadcast: Boolean) = Threat(
-                kind, sender, sub.last().target, sub.size, broadcast,
-                sub.first().bootMs, sub.last().bootMs, sub.last().channel, sub.last().reason,
+            val out = ArrayList<Threat>()
+            val ei = entries.entries.iterator()
+            while (ei.hasNext()) {
+                val (key, list) = ei.next()
+                val tab = key.indexOf('\t')
+                val kind = Kind.valueOf(key.substring(0, tab))
+                val sender = key.substring(tab + 1)
+                if (sender in ignored) continue
+                var lo = 0
+                while (lo < list.size && list[lo].bootMs < nowBootMs - WINDOW_MS) lo++
+                if (lo > 0) list.subList(0, lo).clear()
+                if (list.isEmpty()) { ei.remove(); continue }
+                val uni = list.filter { !isBroadcast(it.target) }
+                val bcast = list.filter { isBroadcast(it.target) }
+                fun threat(sub: List<Entry>, broadcast: Boolean) = Threat(
+                    kind, sender, sub.last().target, sub.size, broadcast,
+                    sub.first().bootMs, sub.last().bootMs, sub.last().channel, sub.last().reason,
+                )
+                if (uni.size > UNICAST_PER_WINDOW) out += threat(uni, broadcast = false)
+                if (bcast.size >= BROADCAST_PER_WINDOW) out += threat(bcast, broadcast = true)
+            }
+            return out.sortedWith(
+                compareByDescending<Threat> { it.count }.thenByDescending { it.lastMs },
             )
-            if (uni.size > UNICAST_PER_WINDOW) out += threat(uni, broadcast = false)
-            if (bcast.size >= BROADCAST_PER_WINDOW) out += threat(bcast, broadcast = true)
         }
-        return out.sortedWith(
-            compareByDescending<Threat> { it.count }.thenByDescending { it.lastMs },
-        )
-    }
     }
 
     /** Mission-log line body for a flagged threat, e.g.
