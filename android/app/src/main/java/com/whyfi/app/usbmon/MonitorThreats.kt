@@ -108,11 +108,13 @@ object MonitorThreats {
                 val tab = key.indexOf('\t')
                 val kind = Kind.valueOf(key.substring(0, tab))
                 val sender = key.substring(tab + 1)
-                if (sender in ignored) continue
+                // Prune before the ignore gate: ⊘ hides a sender's threats,
+                // it must not also pin its (possibly growing) list in memory.
                 var lo = 0
                 while (lo < list.size && list[lo].bootMs < nowBootMs - WINDOW_MS) lo++
                 if (lo > 0) list.subList(0, lo).clear()
                 if (list.isEmpty()) { ei.remove(); continue }
+                if (sender in ignored) continue
                 val uni = list.filter { !isBroadcast(it.target) }
                 val bcast = list.filter { isBroadcast(it.target) }
                 fun threat(sub: List<Entry>, broadcast: Boolean) = Threat(

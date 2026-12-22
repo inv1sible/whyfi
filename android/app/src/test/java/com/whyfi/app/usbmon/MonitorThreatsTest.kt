@@ -141,6 +141,17 @@ class MonitorThreatsTest {
     }
 
     @Test
+    fun ignoredSendersArePrunedToo() {
+        // The ignore set gates emission, not memory: an ⊘-ignored sender must
+        // also drop out once its window closes (security review follow-up).
+        val tracker = MonitorThreats.Tracker()
+        tracker.add((1..25).map { deauth(atMs = it * 100L) })
+        tracker.threats(nowBootMs = 3_000, ignored = setOf("aa:bb:cc:00:00:01"))
+        tracker.threats(nowBootMs = 10 * 60_000L, ignored = setOf("aa:bb:cc:00:00:01"))
+        assertEquals(0, tracker.senderCount)
+    }
+
+    @Test
     fun unicastAndBroadcastBurstsAreSeparateThreats() {
         val tracker = MonitorThreats.Tracker()
         tracker.add((1..21).map { deauth(atMs = it * 100L) })
