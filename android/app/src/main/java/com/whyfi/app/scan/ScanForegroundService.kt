@@ -38,6 +38,8 @@ import com.whyfi.app.usbmon.OuiTable
 import com.whyfi.app.usbmon.AdapterStatus
 import com.whyfi.app.usbmon.MonitorMission
 import com.whyfi.app.usbmon.MonitorGeoSample
+import com.whyfi.app.usbmon.MonitorKick
+import com.whyfi.app.usbmon.MonitorKickMode
 import com.whyfi.app.usbmon.MonitorReceiverFix
 import com.whyfi.app.usbmon.MonitorLocationCandidate
 import com.whyfi.app.usbmon.MonitorLocationPolicy
@@ -68,6 +70,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
+
+/** ⚡ The live continuous kick ([ScanForegroundService.kickStart]), for the
+ * Net ops status. [client] empty = the AP's whole BSS; [modeLabel] is
+ * [MonitorKickMode.label]. */
+data class KickState(val ap: String, val client: String, val modeLabel: String)
 
 data class MonitorUiState(
     val running: Boolean = false,
@@ -107,6 +114,8 @@ data class MonitorUiState(
     /** Evil-twin topology findings sustained past the window, unfiltered for
      * the same reason (MonitorEvilTwin; wall-clock ms, like [coTravel]). */
     val evilTwins: List<MonitorEvilTwin.Twin> = emptyList(),
+    /** ⚡ The running continuous kick, or null when none is (KickState). */
+    val kick: KickState? = null,
 )
 
 /** Counts each new radio reading from a pinned transmitter exactly once. */
@@ -1129,6 +1138,15 @@ class ScanForegroundService : Service() {
             } catch (e: Exception) {
                 result = e.message ?: e.javaClass.simpleName
             } finally {
+                if (_monitorState.value.kick != null) {
+                    // The kick dies with the capture — user stop or
+                    // self-termination both land here. kickStop returns the
+                    // loop's true total (the counter outlives the capture)
+                    // and joins its exited-but-unjoined native thread.
+                    val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+                    logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=capture-end")
+                    _monitorState.update { it.copy(kick = null) }
+                }
                 poller.cancelAndJoin()
                 (getSystemService(NotificationManager::class.java))?.cancel(MONITOR_MOVE_NOTIFICATION_ID)
                 locationSubscription?.close()
@@ -1182,6 +1200,34 @@ class ScanForegroundService : Service() {
         if (sent > 0) logMonitorEvent(KICK_EVENT,
             "ap=$apMac client=${if (clientMac.isBlank()) "all" else clientMac} frames=$sent ${if (disassoc) "disassoc" else "deauth"}")
         return sent
+    }
+
+    /** ⚡ Continuous kick ([mode] deauth bursts and/or a CSA beacon train,
+     * native every 250 ms) "from" [target]'s AP to its client or whole BSS,
+     * until [kickStop] or the capture ends. Returns the native code: the
+     * held channel (≥ 1), 0 when it runs unheld, -1 no capture / TX never
+     * armed / bad AP MAC, -2 CSA with no usable channel. On ≥ 0 the kick
+     * goes live ([MonitorUiState.kick]) and a kick_start mission event is
+     * logged. Authorized engagements only — DISCLAIMER.md. */
+    fun kickStart(target: MonitorKick.Target, mode: MonitorKickMode): Int {
+        if (!_monitorState.value.running) return -1
+        val code = runCatching { UsbMonitorNative.kickStart(target.ap, target.client, mode.native) }.getOrDefault(-1)
+        if (code >= 0) {
+            logMonitorEvent(KICK_START_EVENT,
+                "ap=${target.ap} client=${if (target.broadcast) "all" else target.client} mode=${mode.label}")
+            _monitorState.update { it.copy(kick = KickState(target.ap, target.client, mode.label)) }
+        }
+        return code
+    }
+
+    /** ⚡ Stops the running continuous kick (explicit stop — the capture's
+     * own end logs reason=capture-end). Logs the frames it sent and clears
+     * [MonitorUiState.kick]; works also after the capture ended. */
+    fun kickStop(): Int {
+        val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+        logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=user")
+        _monitorState.update { it.copy(kick = null) }
+        return frames
     }
 
     /** The recording passes go into while a scan runs (see RecordingStore). */
@@ -1487,6 +1533,12 @@ class ScanForegroundService : Service() {
 
         /** Mission log line for an armed kick this phone sent. */
         const val KICK_EVENT = "kick"
+
+        /** Mission log line for a continuous kick going live. */
+        const val KICK_START_EVENT = "kick_start"
+
+        /** Mission log line for a continuous kick ending (user stop or the capture's end). */
+        const val KICK_STOP_EVENT = "kick_stop"
 
         /** Slice length for [interruptibleDelay] — the worst-case latency
          * between a remote stop arriving and the loop noticing. */

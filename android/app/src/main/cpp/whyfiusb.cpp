@@ -806,7 +806,7 @@ void kickLoop(const uint8_t *ap, const uint8_t *client, int mode, int annCh, int
                         for (int count = 5; count >= 1; count--) {
                             std::vector<uint8_t> f =
                                 whyfi::buildCsaBeacon(ap, ssid, annCh, newCh, count);
-                            if (f.empty()) break;  // SSID refused — skip the beacon
+                            if (f.empty()) break;  // SSID refused — the train is aborted
                             devourer::sta::assign_seq(f, g_kick_seq++);
                             if (!kickSend(f.data(), f.size(), rt)) break;
                             sent++;

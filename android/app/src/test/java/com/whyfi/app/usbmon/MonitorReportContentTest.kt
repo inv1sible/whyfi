@@ -89,6 +89,19 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun timelineShowsKickStartAndKickStop() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(10, "kick_start", "ap=aa:bb:cc:dd:ee:ff client=all mode=deauth"),
+            MonitorMission.ReplayEvent(20, "kick_stop", "frames=12 reason=user"),
+            MonitorMission.ReplayEvent(30, "ui_action", "tap"),
+        )
+        val table = MonitorReportContent.timelineTable(events) { "t$it" }
+        assertEquals(listOf("t10", "kick start", "ap=aa:bb:cc:dd:ee:ff client=all mode=deauth"), table.rows[0])
+        assertEquals(listOf("t20", "kick stop", "frames=12 reason=user"), table.rows[1])
+        assertEquals(2, table.rows.size)
+    }
+
+    @Test
     fun boundsCoverRouteAndMarkersAndThinningKeepsTheEnd() {
         assertNull(MonitorReportContent.bounds(emptyList(), emptyList()))
         val route = List(5000) { 52.0 + it * 1e-6 to 13.0 }
