@@ -658,11 +658,6 @@ private fun MonitorWorkspace(
                     }) { Text("⟳", style = MaterialTheme.typography.headlineSmall) }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("Sort", style = MaterialTheme.typography.bodySmall)
-                TextButton({
-                    sortName = if (nearbySort == NearbySort.RSSI) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name
-                    recordAction("nearby_sort", sortName)
-                }) { Text(if (nearbySort == NearbySort.RSSI) "RSSI ↓" else "Latest ↓") }
             }
         }
         if (selected == MonitorTab.SETUP) {
@@ -735,6 +730,36 @@ private fun MonitorWorkspace(
                         locationRecenter++
                     })
             }
+            }
+            // Same pattern as Net ops (user, 2026-12-22: all views alike):
+            // the filter menu (burger) left of the single search line, below
+            // the list.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                LiveFilterMenu(
+                    seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
+                    matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
+                    onMatchesFirst = { focusedKind = null; matchesFirst = !matchesFirst; recordAction("matches_first", matchesFirst.toString()) },
+                    showHiddenAps = showHiddenAps, hiddenCount = resolvedHiddenAps.size,
+                    onHiddenAps = { focusedKind = null; showHiddenAps = !showHiddenAps },
+                    hideNoise = hideNoise, noiseCount = noiseCount,
+                    onHideNoise = {
+                        hideNoise = !hideNoise
+                        settingsRepository.monitorHideNoise = hideNoise
+                        recordAction("noise_filter", if (hideNoise) "on" else "off")
+                    },
+                    sortName = sortName,
+                    onSort = { next ->
+                        sortName = next
+                        recordAction("nearby_sort", sortName)
+                    },
+                    focusedKind = focusedKind,
+                    onKind = { kind ->
+                        focusedKind = if (focusedKind == kind) null else kind
+                        if (!replaying) recordAction("filter_focus", focusedKind?.name.orEmpty())
+                    },
+                )
+                OutlinedTextField(searchQuery, { searchQuery = it }, Modifier.weight(1f),
+                    placeholder = { Text("Search ${nearbyDevices.size} devices…") }, singleLine = true)
             }
         } else if (selected == MonitorTab.MISSIONS) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1001,11 +1026,12 @@ private fun MonitorWorkspace(
                             }
                             if (selected == MonitorTab.NEARBY) TextButton({ pendingReset = true },
                                 enabled = !state.running && !starting && !pendingStart && continuingMissionId == null) { Text("Reset") }
-                            Checkbox(recordPcap, {
-                                recordPcap = it
-                                settingsRepository.monitorRecordPcap = it
-                            }, enabled = !state.running)
-                            Text(if (recordPcap) "PCAP on" else "PCAP off", style = MaterialTheme.typography.bodySmall)
+                            // A text toggle, not a checkbox (user, 2026-12-22:
+                            // no check boxes anywhere).
+                            TextButton({
+                                recordPcap = !recordPcap
+                                settingsRepository.monitorRecordPcap = recordPcap
+                            }, enabled = !state.running) { Text(if (recordPcap) "PCAP on" else "PCAP off") }
                             Spacer(Modifier.weight(1f))
                             if (selected == MonitorTab.NEARBY) {
                                 TextButton({ showChannels = !showChannels }) {
@@ -1017,37 +1043,9 @@ private fun MonitorWorkspace(
                 }
             }
         }
-        // Not on the map (user, 2026-12-21: "remove the search line in map
-        // view") and not in Net ops (user, 2026-12-22: one search line, below
-        // the table, next to the filter menu).
-        if (selected == MonitorTab.NEARBY) MonitorSearchBar(searchQuery,
-            searchKeep?.let { keep -> "${ageBase.count { it.first.mac in keep }}/${ageBase.size}" }) { searchQuery = it }
-        // MAPPING: the device focus is a dropdown above the map (MonitorMapTargetSelector).
-        // Net ops has no chip bar anymore (user, 2026-12-22: "remove the
-        // tabs at the bottom") — its filters and toggles live in the burger
-        // menu next to the search line below the table.
-        if (selected == MonitorTab.NEARBY) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                com.whyfi.app.mission.SeenFilterChip(seenWithinMin,
-                    "${ageBase.size - staleMacs.size}/${ageBase.size}", setSeenWithin)
-                FilterChip(matchesFirst, { focusedKind = null; matchesFirst = !matchesFirst; recordAction("matches_first", matchesFirst.toString()) },
-                    label = { Text("Matches first (${matchedMacs.size})") })
-                FilterChip(showHiddenAps,
-                    { focusedKind = null; showHiddenAps = !showHiddenAps }, label = { Text("⊘ Hidden APs (${resolvedHiddenAps.size})") })
-                FilterChip(hideNoise, {
-                    hideNoise = !hideNoise
-                    settingsRepository.monitorHideNoise = hideNoise
-                    recordAction("noise_filter", if (hideNoise) "on" else "off")
-                }, label = { Text("Hide noise ($noiseCount)") })
-                SniffedDevices.Kind.entries.forEach { kind ->
-                    FilterChip(kind == focusedKind, {
-                        focusedKind = if (focusedKind == kind) null else kind
-                        if (!replaying) recordAction("filter_focus", focusedKind?.name.orEmpty())
-                    }, label = { Text("${kindIcon(kind)} ${kind.label}") })
-                }
-            }
-        }
+        // Search lines live below each list now (Net ops and Live, user
+        // 2026-12-22: all views alike); the map keeps no search line at all
+        // (user, 2026-12-21).
 
         if (pendingReset) AlertDialog(onDismissRequest = { pendingReset = false; closingFromMissions = false },
             title = { Text(if (closingFromMissions) "Close this mission?" else "Start a fresh mission?") },
@@ -1372,20 +1370,64 @@ private fun DeviceCard(
     }
 }
 
-/** 🔍 above the bottom chips; ✕ clears. [counts] is "matches/all" while searching. */
+/** Live's burger, in the same visual language as [NetOpsFilterMenu]: ✓ marks
+ * what's on, no checkboxes, every entry toggles without closing (only the
+ * burger or a tap outside closes it), cycles for Seen and Sort, and the
+ * device-kind focus stays single-select. */
 @Composable
-private fun MonitorSearchBar(query: String, counts: String?, onChange: (String) -> Unit) {
-    OutlinedTextField(query, onChange,
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-        singleLine = true, textStyle = MaterialTheme.typography.bodyMedium,
-        placeholder = { Text("🔍 Search MAC, vendor, SSID, probes, WPS, security, ch6 …", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = if (query.isEmpty()) null else ({ Text("🔍") }),
-        trailingIcon = if (query.isEmpty()) null else ({
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                counts?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                TextButton({ onChange("") }) { Text("✕") }
+private fun LiveFilterMenu(
+    seenWithinMin: Int,
+    onSeen: (Int) -> Unit,
+    matchesFirst: Boolean,
+    matchedCount: Int,
+    onMatchesFirst: () -> Unit,
+    showHiddenAps: Boolean,
+    hiddenCount: Int,
+    onHiddenAps: () -> Unit,
+    hideNoise: Boolean,
+    noiseCount: Int,
+    onHideNoise: () -> Unit,
+    sortName: String,
+    onSort: (String) -> Unit,
+    focusedKind: SniffedDevices.Kind?,
+    onKind: (SniffedDevices.Kind) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Text("☰", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier
+                .clickable { open = !open }
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .semantics { contentDescription = "Filter which devices the list shows" })
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                text = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") },
+                leadingIcon = if (seenWithinMin != 0) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null,
+                onClick = {
+                    val options = MonitorAgeFilter.OPTIONS
+                    onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
+                })
+            DropdownMenuItem(
+                text = { Text("Matches first ($matchedCount)") },
+                leadingIcon = if (matchesFirst) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null, onClick = onMatchesFirst)
+            DropdownMenuItem(
+                text = { Text("⊘ Hidden APs ($hiddenCount)") },
+                leadingIcon = if (showHiddenAps) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null, onClick = onHiddenAps)
+            DropdownMenuItem(
+                text = { Text("Hide noise ($noiseCount)") },
+                leadingIcon = if (hideNoise) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null, onClick = onHideNoise)
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first") },
+                onClick = { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) })
+            SniffedDevices.Kind.entries.forEach { kind ->
+                DropdownMenuItem(
+                    text = { Text("${kindIcon(kind)} ${kind.label}") },
+                    leadingIcon = if (focusedKind == kind) ({ Text("✓", color = MaterialTheme.colorScheme.primary) }) else null,
+                    onClick = { onKind(kind) })
             }
-        }))
+        }
+    }
 }
 
 /** "first 09:12 · last 15:48 (3m ago)"; times on another day carry their date. */
