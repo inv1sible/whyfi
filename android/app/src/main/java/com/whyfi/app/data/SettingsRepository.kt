@@ -200,6 +200,11 @@ class SettingsRepository(context: Context) {
         get() = prefs.getStringSet("monitor_cotravel_ignored", emptySet()).orEmpty().toSet()
         set(value) = prefs.edit { putStringSet("monitor_cotravel_ignored", value) }
 
+    /** Senders the user ⊘-ignored in "⚠ Threats" (a chatty AP): never flagged. */
+    var monitorThreatsIgnored: Set<String>
+        get() = prefs.getStringSet("monitor_threats_ignored", emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet("monitor_threats_ignored", value) }
+
     /** Phone Mission map "⏱ Seen" filter in minutes, 0 = any time. */
     var missionSeenWithinMin: Int
         get() = prefs.getInt("mission_seen_within_min", 0)

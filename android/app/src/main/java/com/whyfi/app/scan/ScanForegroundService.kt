@@ -43,6 +43,7 @@ import com.whyfi.app.usbmon.MonitorLocationCandidate
 import com.whyfi.app.usbmon.MonitorLocationPolicy
 import com.whyfi.app.usbmon.MonitorMovePrompt
 import com.whyfi.app.usbmon.MonitorCoTravel
+import com.whyfi.app.usbmon.MonitorThreats
 import com.whyfi.app.usbmon.MonitorEvidence
 import com.whyfi.app.usbmon.MonitorApVisibility
 import com.whyfi.app.usbmon.SniffedDevices
@@ -98,6 +99,9 @@ data class MonitorUiState(
     val startedAtElapsedMs: Long = 0,
     /** Devices heard at two or more places of this mission (MonitorCoTravel). */
     val coTravel: List<MonitorCoTravel.Trail> = emptyList(),
+    /** Deauth/disassoc senders currently over the threat thresholds
+     * (MonitorThreats; wall-clock ms, like [coTravel]). */
+    val threats: List<MonitorThreats.Threat> = emptyList(),
 )
 
 /** Counts each new radio reading from a pinned transmitter exactly once. */
@@ -810,11 +814,17 @@ class ScanForegroundService : Service() {
             val coTravel = MonitorCoTravel.Tracker()
             val coTravelFed = mutableMapOf<String, Long>()
             val coTravelAlerted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            // ⚠ "Threats near us": deauth/disassoc senders over the rate
+            // thresholds (docs/net-ops-threats.md). A continued mission does
+            // not re-log threats it already logged.
+            val threats = MonitorThreats.Tracker()
+            val threatAlerted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             if (resumedMission != null) launch(Dispatchers.IO) {
                 runCatching {
                     val earlier = MonitorEvidence.read(mission.log)
                     earlier.samples.sortedBy { it.atMs }.forEach { coTravel.add(it.mac, it.atMs, it.lat, it.lng, it.gpsAccuracyM) }
                     earlier.events.filter { it.event == CO_TRAVEL_EVENT }.forEach { coTravelAlerted += it.details.substringBefore(" ") }
+                    earlier.events.filter { it.event == THREAT_EVENT }.forEach { threatAlerted += it.details.split(' ').take(2).joinToString(" ") }
                 }
             }
             val vendorTable = withContext(Dispatchers.IO) {
@@ -939,6 +949,21 @@ class ScanForegroundService : Service() {
                     }
                 }
                 val coTravelTrails = coTravel.trails()
+                // ⚠ Threats: drain the native deauth/disassoc events and fold
+                // them; bootMs -> wall clock for the table, like coTravel.
+                val threatTsv = UsbMonitorNative.threatEvents()
+                if (threatTsv.isNotEmpty()) threats.add(MonitorThreats.parse(threatTsv))
+                val threatOffset = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+                val threatList = threats.threats(SystemClock.elapsedRealtime(), settingsRepository.monitorThreatsIgnored)
+                    .map { it.copy(firstMs = threatOffset + it.firstMs, lastMs = threatOffset + it.lastMs) }
+                val threatByMac = raw.associateBy { it.first.mac }
+                threatList.filter { "${it.kind.name} ${it.sender}" !in threatAlerted }.forEach { t ->
+                    threatAlerted += "${t.kind.name} ${t.sender}"
+                    val name = threatByMac[t.sender]?.let { MonitorMission.deviceName(it.first, it.second) } ?: ""
+                    withContext(Dispatchers.IO) {
+                        MonitorMission.append(mission, THREAT_EVENT, "${t.kind.name} ${t.sender} $name · ${MonitorThreats.summary(t)}")
+                    }
+                }
                 if (settingsRepository.monitorCoTravelAlerts) {
                     val minPlaces = settingsRepository.monitorCoTravelMinPlaces
                     val ignored = settingsRepository.monitorCoTravelIgnored
@@ -994,6 +1019,7 @@ class ScanForegroundService : Service() {
                         locationUpdatesRegistered = locationSubscription != null,
                         geoDiagnostics = geoDiagnostics,
                         coTravel = coTravelTrails,
+                        threats = threatList,
                         geoStatus = when {
                             favorites.isEmpty() -> "Radio snapshots and receiver fixes are saved for AP and client estimates"
                             currentFix == null -> "Waiting for a recent GPS/network/fused fix"
@@ -1354,6 +1380,9 @@ class ScanForegroundService : Service() {
         private const val CO_TRAVEL_CHANNEL_ID = "whyfi_cotravel"
         private const val CO_TRAVEL_NOTIFICATION_BASE = 3000
         const val CO_TRAVEL_EVENT = "co_travel_alert"
+
+        /** Mission log line for a flagged deauth/disassoc sender. */
+        const val THREAT_EVENT = "threat"
 
         /** Slice length for [interruptibleDelay] — the worst-case latency
          * between a remote stop arriving and the loop noticing. */

@@ -1,0 +1,120 @@
+package com.whyfi.app.usbmon
+
+/**
+ * "⚠ Threats near us" (docs/net-ops-threats.md): folds deauth/disassoc
+ * frames drained from the native capture into threats — a sender whose frame
+ * rate inside a short window crosses a threshold, or a burst of broadcast
+ * deauths (whole-BSS kick). Pure logic, no Android types, like
+ * [MonitorCoTravel]; the capture service feeds it every poll.
+ */
+object MonitorThreats {
+
+    /** Whole-BSS kick: deauth/disassoc to the broadcast address. */
+    const val BROADCAST = "ff:ff:ff:ff:ff:ff"
+
+    /** Rate window; see docs/net-ops-threats.md ("tunable, start
+     * conservative"): normal networks send a trickle, an attack dozens to
+     * hundreds a second. */
+    const val WINDOW_MS = 5_000L
+
+    /** Unicast frames from one sender inside [WINDOW_MS] before a threat. */
+    const val UNICAST_PER_WINDOW = 20
+
+    /** Broadcast frames from one sender inside [WINDOW_MS] before a threat. */
+    const val BROADCAST_PER_WINDOW = 3
+
+    enum class Kind(val label: String) { DEAUTH("deauth"), DISASSOC("disassoc") }
+
+    data class Event(
+        val bootMs: Long,
+        val kind: Kind,
+        val sender: String,
+        val target: String,
+        val reason: Int,
+        val channel: Int,
+        val rssi: Int,
+    )
+
+    data class Threat(
+        val kind: Kind,
+        val sender: String,
+        val target: String,
+        val count: Int,
+        val broadcast: Boolean,
+        val firstMs: Long,
+        val lastMs: Long,
+        val channel: Int,
+        val lastReason: Int,
+    )
+
+    /** Native TSV, one event per line:
+     * `bootMs\tkind\tsender\ttarget\treason\tch\trssi`. Skips malformed
+     * lines rather than throwing — a capture in progress must not die on one
+     * bad frame. */
+    fun parse(tsv: String): List<Event> {
+        if (tsv.isEmpty()) return emptyList()
+        val out = ArrayList<Event>()
+        for (rawLine in tsv.lineSequence()) {
+            val line = rawLine.trimEnd('\n', '\r')
+            if (line.isEmpty()) continue
+            val f = line.split('\t')
+            if (f.size != 7) continue
+            val kind = when (f[1]) { "deauth" -> Kind.DEAUTH; "disassoc" -> Kind.DISASSOC; else -> continue }
+            val bootMs = f[0].toLongOrNull() ?: continue
+            val reason = f[4].toIntOrNull() ?: continue
+            val channel = f[5].toIntOrNull() ?: continue
+            val rssi = f[6].toIntOrNull() ?: continue
+            out += Event(bootMs, kind, f[2], f[3], reason, channel, rssi)
+        }
+        return out
+    }
+
+    /** Incremental; the capture service feeds it every poll. Thread-safe. */
+    class Tracker {
+        private data class Entry(val bootMs: Long, val target: String, val reason: Int, val channel: Int)
+
+        private val entries = HashMap<String, MutableList<Entry>>()  // key: kind + '\t' + sender
+
+        @Synchronized
+        fun add(events: List<Event>) {
+            for (e in events) {
+                entries.getOrPut("${e.kind.name}\t${e.sender}") { mutableListOf() } +=
+                    Entry(e.bootMs, e.target, e.reason, e.channel)
+            }
+        }
+
+        /** Threats alive at [nowBootMs], most frames first. Senders in
+         * [ignored] (⊘ in the table) are left out. */
+        @Synchronized
+        fun threats(nowBootMs: Long, ignored: Set<String> = emptySet()): List<Threat> {
+        val out = ArrayList<Threat>()
+        for ((key, list) in entries) {
+            val tab = key.indexOf('\t')
+            val kind = Kind.valueOf(key.substring(0, tab))
+            val sender = key.substring(tab + 1)
+            if (sender in ignored) continue
+            var lo = 0
+            while (lo < list.size && list[lo].bootMs < nowBootMs - WINDOW_MS) lo++
+            if (lo > 0) list.subList(0, lo).clear()
+            if (list.isEmpty()) continue
+            val uni = list.filter { it.target != BROADCAST }
+            val bcast = list.filter { it.target == BROADCAST }
+            fun threat(sub: List<Entry>, broadcast: Boolean) = Threat(
+                kind, sender, sub.last().target, sub.size, broadcast,
+                sub.first().bootMs, sub.last().bootMs, sub.last().channel, sub.last().reason,
+            )
+            if (uni.size > UNICAST_PER_WINDOW) out += threat(uni, broadcast = false)
+            if (bcast.size >= BROADCAST_PER_WINDOW) out += threat(bcast, broadcast = true)
+        }
+        return out.sortedWith(
+            compareByDescending<Threat> { it.count }.thenByDescending { it.lastMs },
+        )
+    }
+    }
+
+    /** Mission-log line body for a flagged threat, e.g.
+     * "deauths 25 in 5 s · ch 6" or "broadcast disassocs 4 in 5 s · ch 11". */
+    fun summary(t: Threat): String =
+        (if (t.broadcast) "broadcast " else "") + "${t.kind.label}s ${t.count} in ${WINDOW_MS / 1000} s · ch ${t.channel}" +
+            " · reason ${t.lastReason}"
+}

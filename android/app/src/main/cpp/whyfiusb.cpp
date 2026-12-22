@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <cstdio>
 #include <ctime>
 #include <exception>
@@ -47,6 +48,7 @@ enum Stat {
     BEACON_CH_MATCH, BEACON_CH_OTHER, DEVICES, NO_RSSI, PCAP_BYTES, PCAP_TRUNCATED,
     EAPOL_KEY_FRAMES, BFI_VHT_FRAMES, BFI_HE_FRAMES, BFI_LINKS,
     HUNT_FRAMES, HUNT_WITH_RSSI,
+    DEAUTH, DISASSOC, DEAUTH_BROADCAST,
     STAT_COUNT
 };
 
@@ -90,6 +92,13 @@ std::mutex g_pcap_mu;
 FILE *g_pcap = nullptr;
 long long g_pcap_bytes = 0;
 constexpr long long MAX_PCAP_BYTES = 200LL * 1024 * 1024;
+// Threats (Net ops "⚠ Threats near us", docs/net-ops-threats.md): one TSV
+// line per deauth/disassoc frame, drained each poll by threatEvents() and
+// folded in Kotlin (MonitorThreats). Receive-only: we count what others
+// send, we never send any ourselves.
+std::mutex g_threat_mu;
+std::deque<std::string> g_threat_buf;
+constexpr size_t THREAT_BUF_MAX = 1000;
 
 void put32(FILE *f, uint32_t v) { std::fwrite(&v, sizeof v, 1, f); }
 
@@ -611,6 +620,21 @@ void onFrame(const Packet &packet) {
                 g_stats[BFI_LINKS] = static_cast<long long>(g_bfi_links.size());
             }
             if (isUnicast(addr2)) seen(device(key(addr2), t));
+        } else if ((subtype == 12 || subtype == 10) && n >= 24 + 2) {
+            // Deauthentication (12) / disassociation (10), sent in the clear
+            // in monitor mode. A flood from one sender or a broadcast burst is
+            // the classic attack signal; Kotlin's MonitorThreats folds these
+            // into threats. Reason code: body offset 0, 2 bytes LE.
+            const bool deauth = subtype == 12;
+            g_stats[deauth ? DEAUTH : DISASSOC]++;
+            if (!isUnicast(addr1)) g_stats[DEAUTH_BROADCAST]++;
+            const int reason = d[24] | (d[25] << 8);
+            if (isUnicast(addr2)) seen(device(key(addr2), t));
+            std::lock_guard<std::mutex> tl(g_threat_mu);
+            if (g_threat_buf.size() >= THREAT_BUF_MAX) g_threat_buf.pop_front();
+            g_threat_buf.push_back(std::to_string(bootMs()) + '\t' + (deauth ? "deauth" : "disassoc") +
+                '\t' + mac(addr2) + '\t' + mac(addr1) + '\t' + std::to_string(reason) + '\t' +
+                std::to_string(ch) + '\t' + std::to_string(rssi));
         } else if (isUnicast(addr2)) {
             seen(device(key(addr2), t));
         }
@@ -657,6 +681,10 @@ void resetStats() {
     g_clients.clear();
     g_bfi_links.clear();
     g_devices.clear();
+    {
+        std::lock_guard<std::mutex> tl(g_threat_mu);
+        g_threat_buf.clear();
+    }
     g_start_ms = nowMs();
     std::fill(g_per_channel.begin(), g_per_channel.end(), 0);
 }
@@ -873,6 +901,22 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_perChannel(JNIEnv *env, jobject) {
 }
 
 // One line per device, tab-separated (UsbMonitorDevices.parse — keep in sync):
+// NewStringUTF wants modified UTF-8; MACs and names are ASCII-clean but the
+// byte-array path also survives any stray bytes — the JVM decodes (and
+// replaces) properly.
+jstring newStringUtf8Bytes(JNIEnv *env, const std::string &out) {
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(out.size()));
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<const jbyte *>(out.data()));
+    jclass strClass = env->FindClass("java/lang/String");
+    jmethodID ctor = env->GetMethodID(strClass, "<init>", "([BLjava/lang/String;)V");
+    jstring charset = env->NewStringUTF("UTF-8");
+    auto result = static_cast<jstring>(env->NewObject(strClass, ctor, bytes, charset));
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(strClass);
+    return result;
+}
+
 // mac, roles, frames, probeReqs, bytesUp, bytesDown, bestRssi (or empty),
 // channels (comma), ssid, probed (|-joined), wildcard (0/1), bssids (comma),
 // wpsName, wpsManufacturer, wpsModel, firstMs, lastMs,
@@ -920,6 +964,20 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_devices(JNIEnv *env, jobject) {
     env->DeleteLocalRef(charset);
     env->DeleteLocalRef(strClass);
     return result;
+}
+
+// Threat events since the last call, one line per deauth/disassoc frame
+// (MonitorThreats.parse — keep in sync):
+// bootMs, kind (deauth/disassoc), sender, target, reason, channel, rssi
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_threatEvents(JNIEnv *env, jobject) {
+    std::string out;
+    {
+        std::lock_guard<std::mutex> tl(g_threat_mu);
+        for (const auto &line : g_threat_buf) { out += line; out += '\n'; }
+        g_threat_buf.clear();
+    }
+    return newStringUtf8Bytes(env, out);
 }
 
 // Hunt target as "aa:bb:cc:dd:ee:ff" (empty ends the hunt) and the channel

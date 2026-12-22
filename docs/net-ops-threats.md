@@ -1,7 +1,9 @@
 # Net ops: "⚠ Threats near us" — passive attack detection
 
-Status: draft plan, not yet implemented. The hunt/track on-phone test
-round is done (2026-12-22, passed); Phase 1 awaits a go from the maintainer.
+Status: Phase 1 shipped in test APK v154 (2026.12.22-1000): native
+deauth/disassoc parsing + `threatEvents()` drain, `MonitorThreats` fold,
+the ⚠ Threats table in Net ops, mission logging. Phase 2 (notification +
+🔕, CSA, evil twin, replay/PDF) and Phase 3 follow.
 
 ## Context
 

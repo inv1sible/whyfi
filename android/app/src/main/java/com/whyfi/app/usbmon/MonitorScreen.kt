@@ -70,11 +70,11 @@ fun MonitorScreen(
 private enum class MonitorTab(val label: String) {
     MISSIONS("Missions"), NEARBY("Live"), MAPPING("Map"), ACCESS_POINTS("APs"), UNASSOCIATED("Unassociated"),
     IOT("IoT"), CAMERAS("Cameras"), PHONES_LAPTOPS("Phones / laptops"), CLIENTS("Other clients"), SETUP("Settings"), NET_OPS("Net ops"),
-    CO_TRAVEL("👣 With me"),
+    CO_TRAVEL("👣 With me"), THREATS("⚠ Threats"),
 }
 
 private val DEVICE_CATEGORIES = listOf(
-    MonitorTab.CO_TRAVEL, MonitorTab.ACCESS_POINTS, MonitorTab.UNASSOCIATED, MonitorTab.IOT,
+    MonitorTab.THREATS, MonitorTab.CO_TRAVEL, MonitorTab.ACCESS_POINTS, MonitorTab.UNASSOCIATED, MonitorTab.IOT,
     MonitorTab.CAMERAS, MonitorTab.PHONES_LAPTOPS, MonitorTab.CLIENTS,
 )
 
@@ -161,6 +161,8 @@ private fun MonitorWorkspace(
     var coTravelMinPlaces by remember { mutableIntStateOf(settingsRepository.monitorCoTravelMinPlaces) }
     var coTravelAlerts by remember { mutableStateOf(settingsRepository.monitorCoTravelAlerts) }
     var coTravelIgnored by remember { mutableStateOf(settingsRepository.monitorCoTravelIgnored) }
+    // ⚠ Threats: ignored senders (MonitorThreats).
+    var threatsIgnored by remember { mutableStateOf(settingsRepository.monitorThreatsIgnored) }
     // 🔍 one query for Live, Net ops and the Mission map.
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var focusedKind by remember { mutableStateOf<SniffedDevices.Kind?>(null) }
@@ -375,6 +377,10 @@ private fun MonitorWorkspace(
     }
     val coTravelTrails = (if (replaying || state.coTravel.isEmpty()) loggedTrails else state.coTravel)
         .filter { it.qualifies(coTravelMinPlaces) && (searchKeep == null || it.mac in searchKeep) }
+    // ⚠ Threats live from the running capture; replay of an old mission gets
+    // them from its event log lines, not a second fold.
+    val threatList = (if (replaying) emptyList() else state.threats)
+        .filter { searchKeep == null || it.sender in searchKeep }
 
     val recordAction: (String, String) -> Unit = { event, details ->
         if (state.running) service?.logMonitorEvent(event, details)
@@ -810,6 +816,15 @@ private fun MonitorWorkspace(
                     selectedName = MonitorTab.MAPPING.name
                     locationRecenter++
                 })
+        } else if (selected == MonitorTab.THREATS) {
+            ThreatsTable(threatList, (if (replaying) replayDevices else displayDevices).associateBy { it.first.mac },
+                threatsIgnored, Modifier.weight(1f).padding(12.dp), replaying,
+                nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
+                onIgnore = { mac ->
+                    threatsIgnored = if (mac in threatsIgnored) threatsIgnored - mac else threatsIgnored + mac
+                    settingsRepository.monitorThreatsIgnored = threatsIgnored
+                    if (!replaying) recordAction("threat_ignored", "$mac:${mac in threatsIgnored}")
+                })
         } else {
             if (replaying && activeReplay?.snapshots?.isEmpty() == true) Text(
                 "This older mission did not save device roles or category snapshots.",
@@ -955,10 +970,15 @@ private fun MonitorWorkspace(
                         if (!replaying) recordAction("co_travel_alerts", if (coTravelAlerts) "on" else "off")
                     }, label = { Text(if (coTravelAlerts) "🔔 Alerts on" else "🔕 Alerts off") })
                 }
+                fun tabCount(tab: MonitorTab): Int = when (tab) {
+                    MonitorTab.CO_TRAVEL -> coTravelTrails.size
+                    MonitorTab.THREATS -> threatList.size
+                    else -> monitorRows(tab, categoryDevices).size
+                }
                 if (section == MonitorSection.NET_OPS) DEVICE_CATEGORIES.forEach { tab ->
                     FilterChip(tab == selected, {
                         if (tab == selected) selectTab(MonitorTab.NET_OPS.also { lastCategoryName = it.name }) else selectTab(tab)
-                    }, label = { Text("${tab.label} (${if (tab == MonitorTab.CO_TRAVEL) coTravelTrails.size else monitorRows(tab, categoryDevices).size})") })
+                    }, label = { Text("${tab.label} (${tabCount(tab)})") })
                 } else SniffedDevices.Kind.entries.forEach { kind ->
                     FilterChip(kind == focusedKind, {
                         focusedKind = if (focusedKind == kind) null else kind
@@ -1073,6 +1093,7 @@ private fun monitorRows(
         MonitorTab.CLIENTS -> device.isClient && guess.kind == SniffedDevices.Kind.CLIENT
         MonitorTab.NET_OPS -> true
         MonitorTab.CO_TRAVEL -> false // its own table, from MonitorCoTravel trails
+        MonitorTab.THREATS -> false // its own table, from MonitorThreats
         MonitorTab.NEARBY, MonitorTab.MAPPING, MonitorTab.MISSIONS, MonitorTab.SETUP -> false
     } }.sortedWith(
         compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.lastMs }
@@ -1452,6 +1473,65 @@ private fun CoTravelTable(
                         row?.second?.kind?.label ?: "—",
                         row?.first?.bssids?.joinToString { b -> apNames[b]?.let { "$it ($b)" } ?: b }?.ifBlank { null } ?: "—",
                         trail.readings.toString(),
+                    ),
+                )
+            },
+            modifier = Modifier.weight(1f),
+            showBadgeColumn = false,
+        )
+    }
+}
+
+@Composable
+private fun ThreatsTable(
+    threats: List<MonitorThreats.Threat>,
+    devices: Map<String, Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+    ignored: Set<String>,
+    modifier: Modifier,
+    replaying: Boolean,
+    nowWallMs: Long,
+    onIgnore: (String) -> Unit,
+) {
+    val clock = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val window = (MonitorThreats.WINDOW_MS / 1000).toInt()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Deauthentication and disassociation senders over the rate thresholds in the last $window s " +
+            "(> ${MonitorThreats.UNICAST_PER_WINDOW} frames from one sender, or ≥ ${MonitorThreats.BROADCAST_PER_WINDOW} " +
+            "broadcast). Receive-only: these are attacks and misbehaving APs happening around you, " +
+            "not actions by this phone. Mission replay lists them as logged events.",
+            style = MaterialTheme.typography.bodySmall)
+        if (threats.isEmpty()) Text(
+            if (replaying) "Replay shows logged threat events in the mission log, not this table."
+            else "Nothing over the thresholds right now. A calm network sends a trickle of these frames.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DataTable(
+            columns = listOf(
+                TableColumn("What", 130.dp),
+                TableColumn("From", 150.dp),
+                TableColumn("Sender MAC", 150.dp),
+                TableColumn("Target", 150.dp),
+                TableColumn("Frames / $window s", 100.dp),
+                TableColumn("Last seen", 130.dp),
+                TableColumn("Channel", 80.dp),
+                TableColumn("Reason", 70.dp),
+            ),
+            rows = threats.map { t ->
+                val row = devices[t.sender]
+                DataTableRow(
+                    key = "${t.kind.name} ${t.sender}",
+                    onClick = {},
+                    dimmed = t.sender in ignored,
+                    isHidden = t.sender in ignored,
+                    onHideToggle = { onIgnore(t.sender) },
+                    cells = listOf(
+                        if (t.broadcast) "broadcast ${t.kind.label}s" else t.kind.label + "s",
+                        row?.let { SniffedDevices.displayName(it.first, it.second) } ?: "Device",
+                        t.sender,
+                        if (t.broadcast) "everyone (ff:…:ff)" else t.target,
+                        t.count.toString(),
+                        "${clock.format(Date(t.lastMs))} · ${MonitorSeenClock.ago((nowWallMs - t.lastMs).coerceAtLeast(0))}",
+                        t.channel.toString(),
+                        t.lastReason.toString(),
                     ),
                 )
             },
