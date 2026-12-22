@@ -125,16 +125,19 @@ Dropped:
   The 🔌 USB adapter workspace unlocks after a successful adapter test.
   Captures are missions (PDF, event log, optional PCAP) kept on the phone and
   uploadable to the server.
-- The LAN scanner's TCP-connect probes are active network traffic. WiFi
-  packet injection, deauthentication, and packet crafting are not implemented.
+- The LAN scanner's TCP-connect probes are active network traffic. Net ops
+  adds the armed ⚡ Kick: spoofed deauth/disassoc during a USB capture (see
+  `docs/net-ops-threats.md`). Broader packet injection and packet crafting
+  are not implemented.
 
 ## Authorized pentesting track
 
 The external USB WiFi adapter removes the earlier hardware blocker for
 monitor mode on Android. whyfi is moving from a survey viewer toward an
-authorized assessment workflow. Monitoring, evidence, and analysis come first;
-packet injection and other active WiFi tests remain possible later. The next
-increments should be independently verifiable:
+authorized assessment workflow. Monitoring, evidence, and analysis come
+first; the first active measure (the kick) is in, and other active WiFi
+tests remain possible later. The next increments should be independently
+verifiable:
 
 1. Validate the Monitor tab on physical devices: USB permission, adapter
    compatibility, channel changes, stop behavior, long runs, and foreground

@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.location.Location
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -163,6 +164,9 @@ private fun MonitorWorkspace(
     var coTravelIgnored by remember { mutableStateOf(settingsRepository.monitorCoTravelIgnored) }
     // ⚠ Threats: ignored senders (MonitorThreats).
     var threatsIgnored by remember { mutableStateOf(settingsRepository.monitorThreatsIgnored) }
+    // ⚡ Armed kick (active net ops): off by default; not persisted, so a
+    // restart disarms it.
+    var kickArmed by rememberSaveable { mutableStateOf(false) }
     // 🔍 one query for Live, Net ops and the Mission map.
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var focusedKind by remember { mutableStateOf<SniffedDevices.Kind?>(null) }
@@ -836,10 +840,24 @@ private fun MonitorWorkspace(
                 seen = if (replaying) replaySeen else seenSpans,
                 nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
                 onOpenApLocation = { mac ->
-                    selectedLocationMac = mac
-                    followMe = false
-                    selectedName = MonitorTab.MAPPING.name
-                    locationRecenter++
+                    // ⚡ While Kick is armed, a row tap kicks instead of
+                    // opening the map (Net ops tables only).
+                    val row = if (kickArmed && !replaying && section == MonitorSection.NET_OPS)
+                        (if (replaying) replayDevices else displayDevices).firstOrNull { it.first.mac == mac } else null
+                    val target = row?.let { MonitorKick.target(it) }
+                    if (target != null) {
+                        val sent = service?.kick(target.ap, target.client) ?: -1
+                        Toast.makeText(context, if (sent > 0)
+                            "⚡ ${if (target.broadcast) "Kicked the BSS of" else "Kicked"} $mac ($sent frames)"
+                        else "Kick failed — is a capture running?", Toast.LENGTH_SHORT).show()
+                    } else if (kickArmed && !replaying && section == MonitorSection.NET_OPS) {
+                        Toast.makeText(context, "No AP known for $mac — nothing to spoof", Toast.LENGTH_SHORT).show()
+                    } else {
+                        selectedLocationMac = mac
+                        followMe = false
+                        selectedName = MonitorTab.MAPPING.name
+                        locationRecenter++
+                    }
                 })
         }
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) {
@@ -979,7 +997,18 @@ private fun MonitorWorkspace(
                     FilterChip(tab == selected, {
                         if (tab == selected) selectTab(MonitorTab.NET_OPS.also { lastCategoryName = it.name }) else selectTab(tab)
                     }, label = { Text("${tab.label} (${tabCount(tab)})") })
-                } else SniffedDevices.Kind.entries.forEach { kind ->
+                }
+                if (section == MonitorSection.NET_OPS) {
+                    // ⚡ Armed kick (active net ops): while on, tapping a
+                    // device row in the Net ops tables sends spoofed deauths
+                    // instead of opening the map. Off by default — an
+                    // explicitly armed, scoped action (DISCLAIMER.md).
+                    FilterChip(kickArmed, {
+                        kickArmed = !kickArmed
+                        if (!replaying) recordAction("kick_armed", if (kickArmed) "on" else "off")
+                    }, label = { Text(if (kickArmed) "⚡ Kick: tap a device" else "⚡ Kick") })
+                }
+                if (section != MonitorSection.NET_OPS) SniffedDevices.Kind.entries.forEach { kind ->
                     FilterChip(kind == focusedKind, {
                         focusedKind = if (focusedKind == kind) null else kind
                         if (!replaying) recordAction("filter_focus", focusedKind?.name.orEmpty())

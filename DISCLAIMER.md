@@ -3,9 +3,13 @@
 whyfi is being developed as a tool for authorized wireless surveys and
 pentesting. Its current WiFi, cellular, BLE, GNSS, and USB Monitor features
 collect observations; the USB adapter receives 802.11 frame metadata in
-monitor mode. Current WiFi functionality does not inject frames,
-deauthenticate clients, jam, or craft packets. Future active tests, if added,
-will need their own explicit controls and documentation.
+monitor mode. Net ops adds one active measure: the armed **⚡ Kick**, which
+sends spoofed deauthentication/disassociation frames from an observed AP to
+its BSS or one client during a USB capture. It is off by default, must be
+armed explicitly in the app, only works while a capture runs, and every use
+is written to the mission log — use it only against networks and clients you
+are authorized to disrupt. No jamming, and no other frame crafting, is
+implemented.
 
 The LAN scanner opens brief TCP connections to other devices on the WiFi
 network your phone is currently connected to, to

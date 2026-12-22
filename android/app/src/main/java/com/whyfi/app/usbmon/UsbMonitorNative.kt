@@ -30,6 +30,12 @@ object UsbMonitorNative {
      * [MonitorThreats.parse]. */
     external fun threatEvents(): String
 
+    /** ⚡ Armed kick: [count] spoofed deauth (or disassoc) frames "from"
+     * [apMac], to [clientMac] or its whole BSS when empty. Returns frames
+     * sent, or -1 when no capture runs / TX never armed. Authorized
+     * engagements only — DISCLAIMER.md. */
+    external fun kick(apMac: String, clientMac: String, count: Int, disassoc: Boolean): Int
+
     /** Hunt: buffer every frame [mac] sends and stay on [channel] (0 = keep
      * hopping). An empty [mac] ends the hunt. Works before and during a run. */
     external fun setHunt(mac: String, channel: Int)
@@ -62,7 +68,7 @@ object UsbMonitorNative {
         BEACON_CH_MATCH, BEACON_CH_OTHER, DEVICES, NO_RSSI, PCAP_BYTES, PCAP_TRUNCATED,
         EAPOL_KEY_FRAMES, BFI_VHT_FRAMES, BFI_HE_FRAMES, BFI_LINKS,
         HUNT_FRAMES, HUNT_WITH_RSSI,
-        DEAUTH, DISASSOC, DEAUTH_BROADCAST,
+        DEAUTH, DISASSOC, DEAUTH_BROADCAST, KICK_FRAMES,
     }
 
     /** Native STAGE values, for display. */

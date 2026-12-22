@@ -1107,6 +1107,16 @@ class ScanForegroundService : Service() {
         monitorMission?.let { MonitorMission.append(it, event, details) }
     }
 
+    /** ⚡ Armed kick (Net ops): spoofed deauth/disassoc from [apMac] to
+     * [clientMac] (or its whole BSS when empty). Returns frames sent, -1 when
+     * not armed. Authorized engagements only — DISCLAIMER.md. */
+    fun kick(apMac: String, clientMac: String, count: Int = 16, disassoc: Boolean = false): Int {
+        val sent = runCatching { UsbMonitorNative.kick(apMac, clientMac, count, disassoc) }.getOrDefault(-1)
+        if (sent > 0) logMonitorEvent(KICK_EVENT,
+            "ap=$apMac client=${if (clientMac.isBlank()) "all" else clientMac} frames=$sent ${if (disassoc) "disassoc" else "deauth"}")
+        return sent
+    }
+
     /** The recording passes go into while a scan runs (see RecordingStore). */
     @Volatile private var recordingId: String? = null
 
@@ -1383,6 +1393,9 @@ class ScanForegroundService : Service() {
 
         /** Mission log line for a flagged deauth/disassoc sender. */
         const val THREAT_EVENT = "threat"
+
+        /** Mission log line for an armed kick this phone sent. */
+        const val KICK_EVENT = "kick"
 
         /** Slice length for [interruptibleDelay] — the worst-case latency
          * between a remote stop arriving and the loop noticing. */

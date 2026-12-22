@@ -122,7 +122,9 @@ setup QR code.
 
 ## Status
 
-Receive-only today: whyfi listens, records and locates. Packet injection,
-deauthentication and other active Wi-Fi tests are on the
-[roadmap](docs/roadmap.md) as separately armed, scoped actions and are not
-implemented.
+whyfi listens, records and locates — and Net ops can go active: **⚡ Kick**
+sends spoofed deauthentication/disassociation frames at an AP's BSS or a
+single client during a capture, an explicitly armed action (Net ops → ⚡
+Kick, then tap a device). Every kick is written to the mission log. Use it
+only within your authorization (see [`DISCLAIMER.md`](DISCLAIMER.md));
+other active Wi-Fi tests are on the [roadmap](docs/roadmap.md).

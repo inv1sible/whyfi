@@ -1,39 +1,64 @@
-# Net ops: "⚠ Threats near us" — passive attack detection
+# Net ops: threats detection and the armed kick
 
-Status: Phase 1 shipped in test APK v154 (2026.12.22-1000): native
-deauth/disassoc parsing + `threatEvents()` drain, `MonitorThreats` fold,
-the ⚠ Threats table in Net ops, mission logging. Phase 2 (notification +
-🔕, CSA, evil twin, replay/PDF) and Phase 3 follow.
+Status:
+- **⚠ Threats (passive detection)** — Phase 1 shipped in test APK v154:
+  native deauth/disassoc parsing + `threatEvents()` drain, `MonitorThreats`
+  fold, the ⚠ Threats table in Net ops, mission logging. Phase 2
+  (notification + 🔕, CSA, evil twin, replay/PDF) and Phase 3 follow.
+- **⚡ Kick (active)** — shipped the same day: spoofed deauth/disassoc from
+  an observed AP to its BSS or one client, an armed Net ops action, logged
+  to the mission. The MAC-connect path stays parked (see below).
 
 ## Context
 
 Net ops asked three things on 2026-12-22:
 
-1. **Connect to a Wi-Fi via the USB adapter with a chosen MAC.** Possible in
-   principle (the source address is just a field), but the adapter is a raw
-   monitor/injection radio claimed over libusb with an app-owned fd — the
-   kernel Wi-Fi stack never sees it. Associating from here means a userspace
-   supplicant: association + the WPA2/WPA3 4-way handshake, CCMP/GCMP
-   data-frame crypto, and a small DHCP/IP path. That is a project of weeks,
-   not days, and it is parked until there is a concrete use case (carry
-   traffic, or just present an identity / test a MAC allow-list?).
+1. **Connect to a Wi-Fi via the USB adapter with a chosen MAC.** The
+   adapter is a raw monitor/injection radio claimed over libusb with an
+   app-owned fd — the kernel Wi-Fi stack never sees it. But devourer (the
+   radio layer) already ships a device-free station core: frame builders,
+   BSS table, WPA2-PSK supplicant (4-way handshake) and CCMP, proven by its
+   `sta_client` harness. What is missing on the phone is the data plane:
+   DHCP + IP over the association (Android has no usable TAP without root).
+   Parked until a concrete use case names whether the goal is carrying
+   traffic or presenting an identity / testing a MAC allow-list.
 2. **Knock specific clients off the air (deauth injection, AngryOxide
-   style).** An active technique, planned as its own later step within an
-   authorized engagement, with its own explicit controls (see
-   [`DISCLAIMER.md`](../DISCLAIMER.md)). This document plans the passive
-   side first: detection, which shares the frame parsing either way.
-3. **Stealth for the ops team.** Monitor mode transmits nothing, so the
-   capture path is radio-silent by nature; passive OpSec hardening is
-   tracked separately.
+   style).** **Implemented** — the ⚡ Kick below. An active technique
+   within an authorized engagement, with its own explicit controls (see
+   [`DISCLAIMER.md`](../DISCLAIMER.md)).
+3. **Stealth for the ops team.** The capture path transmits nothing by
+   default; passive OpSec hardening is tracked separately. The kick is the
+   one deliberate exception, and only while armed.
 
-This document plans the constructive version of #2: **detecting** active
-attacks on the air around the team, from the frames we already capture.
+This document covers both sides of #2: **detecting** attacks on the air
+around the team (⚠ Threats), and the **armed kick** as the active measure.
 
 ## Principle
 
-**Receive-only.** Everything below reads frames already captured in monitor
-mode. Nothing transmits. For a team doing tracking in the field it answers:
-*is someone messing with the air around us right now?*
+Detection is **receive-only**: it reads frames already captured in monitor
+mode. The kick is the only thing that transmits, and only while explicitly
+armed during a running capture — every use lands in the mission log, so the
+mission PDF answers "what did this phone do on the air" (kicks it sent)
+and "what happened around it" (threats it observed).
+
+## The armed kick (⚡)
+
+- **Native** (`whyfiusb.cpp`): the capture brings the adapter up through
+  `InitWrite` + `StartRxLoop` (TX and RX share the claimed handle, the
+  pattern devourer's `sta_client` proves on air). `kick(ap, client, count,
+  disassoc)` builds deauth/disassoc frames "from" the AP (`mgmt_hdr` +
+  reason 7 + `assign_seq`), prefixes a NOACK radiotap (1M CCK on 2.4 GHz
+  for the link budget, 6M OFDM elsewhere — this radio is not addr2, so
+  nobody ACKs anyway) and sends them on the current channel. Refused while
+  no capture runs or TX never armed.
+- **Kotlin**: `MonitorKick.target()` decides who a row kicks — an AP row
+  kicks its whole BSS (broadcast), a client row with a known AP kicks that
+  pair; a client with no known AP cannot be kicked (nothing credible to
+  spoof). In Net ops, the ⚡ chip arms the mode; a tap on a device row then
+  kicks instead of opening the map, with a toast confirmation. Default 16
+  frames; disassoc available as the milder variant.
+- **Audit**: every kick appends a `kick` mission event (AP, client or all,
+  frame count) — it shows in the mission log and PDF like any other event.
 
 ## Where it hooks into what exists
 
