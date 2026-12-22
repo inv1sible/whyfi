@@ -21,6 +21,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -895,6 +897,30 @@ private fun MonitorWorkspace(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The filter menu (burger) left of the single search line.
                 NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
+                    seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
+                    matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
+                    onMatchesFirst = {
+                        focusedKind = null; matchesFirst = !matchesFirst
+                        recordAction("matches_first", matchesFirst.toString())
+                    },
+                    coTravelMinPlaces = coTravelMinPlaces,
+                    onCoTravelPlaces = { n ->
+                        coTravelMinPlaces = n
+                        settingsRepository.monitorCoTravelMinPlaces = n
+                        if (!replaying) recordAction("co_travel_threshold", n.toString())
+                    },
+                    coTravelAlerts = coTravelAlerts,
+                    onCoTravelAlerts = {
+                        coTravelAlerts = !coTravelAlerts
+                        settingsRepository.monitorCoTravelAlerts = coTravelAlerts
+                        if (!replaying) recordAction("co_travel_alerts", if (coTravelAlerts) "on" else "off")
+                    },
+                    threatsAlerts = threatsAlerts,
+                    onThreatsAlerts = {
+                        threatsAlerts = !threatsAlerts
+                        settingsRepository.monitorThreatsAlerts = threatsAlerts
+                        if (!replaying) recordAction("threat_alerts", if (threatsAlerts) "on" else "off")
+                    },
                     onSet = { filters ->
                         netOpsFilters = filters
                         settingsRepository.monitorNetOpsFilters = filters.map { it.name }.toSet()
@@ -997,51 +1023,24 @@ private fun MonitorWorkspace(
         if (selected == MonitorTab.NEARBY) MonitorSearchBar(searchQuery,
             searchKeep?.let { keep -> "${ageBase.count { it.first.mac in keep }}/${ageBase.size}" }) { searchQuery = it }
         // MAPPING: the device focus is a dropdown above the map (MonitorMapTargetSelector).
-        if (selected != MonitorTab.MISSIONS && selected != MonitorTab.MAPPING && selected != MonitorTab.SETUP) {
+        // Net ops has no chip bar anymore (user, 2026-12-22: "remove the
+        // tabs at the bottom") — its filters and toggles live in the burger
+        // menu next to the search line below the table.
+        if (selected == MonitorTab.NEARBY) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 com.whyfi.app.mission.SeenFilterChip(seenWithinMin,
                     "${ageBase.size - staleMacs.size}/${ageBase.size}", setSeenWithin)
                 FilterChip(matchesFirst, { focusedKind = null; matchesFirst = !matchesFirst; recordAction("matches_first", matchesFirst.toString()) },
                     label = { Text("Matches first (${matchedMacs.size})") })
-                if (selected == MonitorTab.NEARBY) FilterChip(showHiddenAps,
+                FilterChip(showHiddenAps,
                     { focusedKind = null; showHiddenAps = !showHiddenAps }, label = { Text("⊘ Hidden APs (${resolvedHiddenAps.size})") })
-                if (selected == MonitorTab.NEARBY) FilterChip(hideNoise, {
+                FilterChip(hideNoise, {
                     hideNoise = !hideNoise
                     settingsRepository.monitorHideNoise = hideNoise
                     recordAction("noise_filter", if (hideNoise) "on" else "off")
                 }, label = { Text("Hide noise ($noiseCount)") })
-                // Net ops: the category filters moved into the burger menu
-                // next to the search line below the table; ⚡ Kick is a
-                // per-row icon now, no arm mode. What stays here is
-                // configuration: the 👣 threshold and the 🔔 alert toggles.
-                if (section == MonitorSection.NET_OPS) {
-                    var placesMenu by remember { mutableStateOf(false) }
-                    Box {
-                        FilterChip(true, { placesMenu = true }, label = { Text(MonitorCoTravel.chipLabel(coTravelMinPlaces)) })
-                        DropdownMenu(placesMenu, { placesMenu = false }) {
-                            MonitorCoTravel.PLACE_OPTIONS.forEach { n ->
-                                DropdownMenuItem(text = { Text("Heard at ≥ $n places, ≥ 10 min") }, onClick = {
-                                    placesMenu = false
-                                    coTravelMinPlaces = n
-                                    settingsRepository.monitorCoTravelMinPlaces = n
-                                    if (!replaying) recordAction("co_travel_threshold", n.toString())
-                                })
-                            }
-                        }
-                    }
-                    FilterChip(coTravelAlerts, {
-                        coTravelAlerts = !coTravelAlerts
-                        settingsRepository.monitorCoTravelAlerts = coTravelAlerts
-                        if (!replaying) recordAction("co_travel_alerts", if (coTravelAlerts) "on" else "off")
-                    }, label = { Text(if (coTravelAlerts) "🔔 With me: alerts on" else "🔕 With me: alerts off") })
-                    FilterChip(threatsAlerts, {
-                        threatsAlerts = !threatsAlerts
-                        settingsRepository.monitorThreatsAlerts = threatsAlerts
-                        if (!replaying) recordAction("threat_alerts", if (threatsAlerts) "on" else "off")
-                    }, label = { Text(if (threatsAlerts) "🔔 Threats: alerts on" else "🔕 Threats: alerts off") })
-                }
-                if (section != MonitorSection.NET_OPS) SniffedDevices.Kind.entries.forEach { kind ->
+                SniffedDevices.Kind.entries.forEach { kind ->
                     FilterChip(kind == focusedKind, {
                         focusedKind = if (focusedKind == kind) null else kind
                         if (!replaying) recordAction("filter_focus", focusedKind?.name.orEmpty())
@@ -1520,8 +1519,10 @@ private fun NetOpsTable(
 }
 
 /** The burger next to the search line: which categories the unified Net ops
- * list shows. Multi-select; every entry is a union member (see
- * [MonitorNetOpsFilter]). */
+ * list shows, plus the configuration that used to sit in the bottom chip
+ * bar. Multi-select union (see [MonitorNetOpsFilter]); every entry toggles
+ * without closing — the menu closes only on the burger or a tap outside
+ * (user, 2026-12-22). */
 @Composable
 private fun NetOpsFilterMenu(
     selected: Set<MonitorNetOpsFilter.Filter>,
@@ -1529,32 +1530,81 @@ private fun NetOpsFilterMenu(
     threatMacs: Set<String>,
     twinMacs: Set<String>,
     coTravelMacs: Set<String>,
+    seenWithinMin: Int,
+    onSeen: (Int) -> Unit,
+    matchesFirst: Boolean,
+    matchedCount: Int,
+    onMatchesFirst: () -> Unit,
+    coTravelMinPlaces: Int,
+    onCoTravelPlaces: (Int) -> Unit,
+    coTravelAlerts: Boolean,
+    onCoTravelAlerts: () -> Unit,
+    threatsAlerts: Boolean,
+    onThreatsAlerts: () -> Unit,
     onSet: (Set<MonitorNetOpsFilter.Filter>) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
         Text("☰", style = MaterialTheme.typography.titleLarge,
             modifier = Modifier
-                .clickable { open = true }
+                .clickable { open = !open }
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .semantics { contentDescription = "Filter which devices the list shows" })
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(text = { Text("Select all") },
-                onClick = { open = false; onSet(MonitorNetOpsFilter.ALL) })
-            DropdownMenuItem(text = { Text("Deselect all") },
-                onClick = { open = false; onSet(emptySet()) })
+            // Select all / nothing as icons (user, 2026-12-22) — they stay in
+            // the menu; only the burger or a tap outside closes it.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("✓", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSet(MonitorNetOpsFilter.ALL) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "Select all categories" })
+                Text("✕", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSet(emptySet()) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "Deselect all categories" })
+            }
             HorizontalDivider()
             MonitorNetOpsFilter.Filter.entries.forEach { f ->
                 val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
                 DropdownMenuItem(
                     text = { Text("${f.label} ($count)") },
-                    // leadingIcon gives the menu's own spacing, and a wired
-                    // checkbox reads as the toggle it is (user, 2026-12-22).
-                    leadingIcon = {
-                        Checkbox(f in selected, { onSet(if (f in selected) selected - f else selected + f) })
-                    },
+                    // Selection shows as a leading ✓ glyph — no checkboxes
+                    // (user, 2026-12-22).
+                    leadingIcon = { if (f in selected) Text("✓", color = MaterialTheme.colorScheme.primary) },
                     onClick = { onSet(if (f in selected) selected - f else selected + f) })
             }
+            HorizontalDivider()
+            // What the bottom chip bar used to hold.
+            DropdownMenuItem(
+                text = { Text(if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time") },
+                leadingIcon = { if (seenWithinMin != 0) Text("✓", color = MaterialTheme.colorScheme.primary) },
+                onClick = {
+                    val options = MonitorAgeFilter.OPTIONS
+                    onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
+                })
+            DropdownMenuItem(
+                text = { Text("Matches first ($matchedCount)") },
+                leadingIcon = { if (matchesFirst) Text("✓", color = MaterialTheme.colorScheme.primary) },
+                onClick = onMatchesFirst)
+            DropdownMenuItem(
+                text = { Text("👣 Heard at ≥ $coTravelMinPlaces places") },
+                onClick = {
+                    val options = MonitorCoTravel.PLACE_OPTIONS
+                    onCoTravelPlaces(options[(options.indexOf(coTravelMinPlaces) + 1).mod(options.size)])
+                })
+            DropdownMenuItem(
+                text = { Text(if (coTravelAlerts) "🔔 With me: alerts on" else "🔕 With me: alerts off") },
+                leadingIcon = { if (coTravelAlerts) Text("✓", color = MaterialTheme.colorScheme.primary) },
+                onClick = onCoTravelAlerts)
+            DropdownMenuItem(
+                text = { Text(if (threatsAlerts) "🔔 Threats: alerts on" else "🔕 Threats: alerts off") },
+                leadingIcon = { if (threatsAlerts) Text("✓", color = MaterialTheme.colorScheme.primary) },
+                onClick = onThreatsAlerts)
         }
     }
 }
