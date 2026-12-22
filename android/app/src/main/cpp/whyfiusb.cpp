@@ -51,7 +51,7 @@ enum Stat {
     BEACON_CH_MATCH, BEACON_CH_OTHER, DEVICES, NO_RSSI, PCAP_BYTES, PCAP_TRUNCATED,
     EAPOL_KEY_FRAMES, BFI_VHT_FRAMES, BFI_HE_FRAMES, BFI_LINKS,
     HUNT_FRAMES, HUNT_WITH_RSSI,
-    DEAUTH, DISASSOC, DEAUTH_BROADCAST, KICK_FRAMES,
+    DEAUTH, DISASSOC, DEAUTH_BROADCAST, KICK_FRAMES, CSA,
     STAT_COUNT
 };
 
@@ -96,8 +96,8 @@ FILE *g_pcap = nullptr;
 long long g_pcap_bytes = 0;
 constexpr long long MAX_PCAP_BYTES = 200LL * 1024 * 1024;
 // Threats (Net ops "⚠ Threats near us", docs/net-ops-threats.md): one TSV
-// line per deauth/disassoc frame, drained each poll by threatEvents() and
-// folded in Kotlin (MonitorThreats). Receive-only: we count what others
+// line per deauth/disassoc/CSA frame, drained each poll by threatEvents()
+// and folded in Kotlin (MonitorThreats). Receive-only: we count what others
 // send, we never send any ourselves.
 std::mutex g_threat_mu;
 std::deque<std::string> g_threat_buf;
@@ -205,6 +205,10 @@ struct Device {
     long long lastRssiBootMs = 0;
     int lastRssiChannel = 0;
     std::set<int> channels;
+    // The AP's own channel claim (DS Parameter Set / HT Operation primary
+    // from its beacons), unlike [channels]/[lastRssiChannel] which can bleed
+    // onto adjacent channels at 1 Mbps. 0 = not announced.
+    int annCh = 0;
     std::string ssid;                // beaconed network name (APs)
     std::set<std::string> probed;    // network names asked for (clients)
     bool wildcardProbe = false;
@@ -242,6 +246,17 @@ std::string keyMac(uint64_t k) {
 }
 
 bool isUnicast(const uint8_t *p) { return (p[0] & 0x01) == 0; }
+
+// One threat TSV line: bootMs, kind, sender, target, reason, ch, rssi
+// (MonitorThreats.parse — keep in sync).
+void pushThreat(const char *kind, const uint8_t *sender, const uint8_t *target,
+                int reason, int ch, int rssi) {
+    std::lock_guard<std::mutex> tl(g_threat_mu);
+    if (g_threat_buf.size() >= THREAT_BUF_MAX) g_threat_buf.pop_front();
+    g_threat_buf.push_back(std::to_string(bootMs()) + '\t' + kind + '\t' + mac(sender) +
+        '\t' + mac(target) + '\t' + std::to_string(reason) + '\t' +
+        std::to_string(ch) + '\t' + std::to_string(rssi));
+}
 
 // Printable, single-line, separator-free text for the TSV export.
 std::string clean(const uint8_t *p, size_t n) {
@@ -340,6 +355,9 @@ struct Ies {
     std::string ssid;
     bool hasSsid = false, wildcard = false;
     int channel = 0;  // DS Parameter Set (2.4 GHz) or HT Operation primary channel
+    // Channel Switch Announcement (IE 37): count < 0 = not present. The AP
+    // tells its BSS to move to csaChannel in csaCount beacons (0 = at once).
+    int csaChannel = 0, csaCount = -1;
     std::string wpsName, wpsManufacturer, wpsModel, wpsModelNumber, wpsSerial;
     std::string wpsPrimaryType, wpsConfigMethods, wpsState, wpsLocked;
     std::string security, akms, pairwiseCiphers, groupCipher, pmf;
@@ -439,6 +457,8 @@ Ies parseIes(const uint8_t *p, size_t n) {
             if (!out.wildcard) out.ssid = clean(v, len);
         } else if (id == 3 && len >= 1) {
             out.channel = v[0];
+        } else if (id == 37 && len >= 3) {
+            out.csaCount = v[0]; out.csaChannel = v[1];
         } else if (id == 61 && len >= 1 && out.channel == 0) {
             out.channel = v[0];
         } else if (id == 48) {
@@ -584,10 +604,18 @@ void onFrame(const Packet &packet) {
             seen(dv);
             if (dv) {
                 dv->roles |= ROLE_AP;
+                if (ies.channel > 0) dv->annCh = ies.channel;
                 if (!ies.ssid.empty()) dv->ssid = ies.ssid;
                 applyWps(dv, ies);
                 if (ies.security.empty() && dv->security.empty())
                     dv->security = ((d[34] | (d[35] << 8)) & 0x10) ? "Protected (legacy/unknown)" : "Open";
+            }
+            // Channel-Switch Announcement in a beacon/probe response: a
+            // legitimate DFS/radar move counts down; herding tools spam it.
+            // Reason field carries the announced new channel (MonitorThreats).
+            if (ies.csaCount >= 0) {
+                g_stats[CSA]++;
+                pushThreat("csa", addr2, addr1, ies.csaChannel, ch, rssi);
             }
         } else if (subtype == 4) {  // probe request: addr2 is the searching client
             g_stats[PROBE_REQ]++;
@@ -632,6 +660,13 @@ void onFrame(const Packet &packet) {
                 if (g_bfi_links.size() < 4096) g_bfi_links.insert(mac(addr2) + ">" + mac(addr1));
                 g_stats[BFI_LINKS] = static_cast<long long>(g_bfi_links.size());
             }
+            // Spectrum Management (0) · Channel Switch Announcement (4):
+            // body is [new channel, switch count] — the standalone action
+            // frame herding tools broadcast.
+            if (category == 0 && action == 4 && n >= 24 + 4) {
+                g_stats[CSA]++;
+                pushThreat("csa", addr2, addr1, d[26], ch, rssi);
+            }
             if (isUnicast(addr2)) seen(device(key(addr2), t));
         } else if ((subtype == 12 || subtype == 10) && n >= 24 + 2) {
             // Deauthentication (12) / disassociation (10), sent in the clear
@@ -643,11 +678,7 @@ void onFrame(const Packet &packet) {
             if (!isUnicast(addr1)) g_stats[DEAUTH_BROADCAST]++;
             const int reason = d[24] | (d[25] << 8);
             if (isUnicast(addr2)) seen(device(key(addr2), t));
-            std::lock_guard<std::mutex> tl(g_threat_mu);
-            if (g_threat_buf.size() >= THREAT_BUF_MAX) g_threat_buf.pop_front();
-            g_threat_buf.push_back(std::to_string(bootMs()) + '\t' + (deauth ? "deauth" : "disassoc") +
-                '\t' + mac(addr2) + '\t' + mac(addr1) + '\t' + std::to_string(reason) + '\t' +
-                std::to_string(ch) + '\t' + std::to_string(rssi));
+            pushThreat(deauth ? "deauth" : "disassoc", addr2, addr1, reason, ch, rssi);
         } else if (isUnicast(addr2)) {
             seen(device(key(addr2), t));
         }
@@ -957,7 +988,8 @@ jstring newStringUtf8Bytes(JNIEnv *env, const std::string &out) {
 // wpsName, wpsManufacturer, wpsModel, firstMs, lastMs,
 // lastRssi, lastRssiBootMs (Android elapsed-realtime clock), lastRssiChannel,
 // wpsPrimaryType, wpsModelNumber, wpsSerial, wpsConfigMethods, wpsState,
-// wpsLocked, security, akms, pairwiseCiphers, groupCipher, pmf
+// wpsLocked, security, akms, pairwiseCiphers, groupCipher, pmf, annCh
+// (annCh: the AP's announced channel from its beacons' DS/HT IE; 0 = unknown)
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_devices(JNIEnv *env, jobject) {
     std::string out;
@@ -983,7 +1015,8 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_devices(JNIEnv *env, jobject) {
                    std::to_string(dv.lastRssiChannel) + '\t' + dv.wpsPrimaryType + '\t' +
                    dv.wpsModelNumber + '\t' + dv.wpsSerial + '\t' + dv.wpsConfigMethods + '\t' +
                    dv.wpsState + '\t' + dv.wpsLocked + '\t' + dv.security + '\t' + dv.akms + '\t' +
-                   dv.pairwiseCiphers + '\t' + dv.groupCipher + '\t' + dv.pmf + '\n';
+                   dv.pairwiseCiphers + '\t' + dv.groupCipher + '\t' + dv.pmf + '\t' +
+                   std::to_string(dv.annCh) + '\n';
         }
     }
     // NewStringUTF wants modified UTF-8; clean() already reduced names to

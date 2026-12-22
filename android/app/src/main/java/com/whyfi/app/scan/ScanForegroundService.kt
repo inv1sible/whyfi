@@ -44,6 +44,7 @@ import com.whyfi.app.usbmon.MonitorLocationPolicy
 import com.whyfi.app.usbmon.MonitorMovePrompt
 import com.whyfi.app.usbmon.MonitorCoTravel
 import com.whyfi.app.usbmon.MonitorThreats
+import com.whyfi.app.usbmon.MonitorEvilTwin
 import com.whyfi.app.usbmon.MonitorEvidence
 import com.whyfi.app.usbmon.MonitorApVisibility
 import com.whyfi.app.usbmon.SniffedDevices
@@ -99,9 +100,12 @@ data class MonitorUiState(
     val startedAtElapsedMs: Long = 0,
     /** Devices heard at two or more places of this mission (MonitorCoTravel). */
     val coTravel: List<MonitorCoTravel.Trail> = emptyList(),
-    /** Deauth/disassoc senders currently over the threat thresholds
+    /** Deauth/disassoc/CSA senders currently over the threat thresholds
      * (MonitorThreats; wall-clock ms, like [coTravel]). */
     val threats: List<MonitorThreats.Threat> = emptyList(),
+    /** Evil-twin topology findings sustained past the window
+     * (MonitorEvilTwin; wall-clock ms, like [coTravel]). */
+    val evilTwins: List<MonitorEvilTwin.Twin> = emptyList(),
 )
 
 /** Counts each new radio reading from a pinned transmitter exactly once. */
@@ -814,17 +818,25 @@ class ScanForegroundService : Service() {
             val coTravel = MonitorCoTravel.Tracker()
             val coTravelFed = mutableMapOf<String, Long>()
             val coTravelAlerted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-            // ⚠ "Threats near us": deauth/disassoc senders over the rate
-            // thresholds (docs/net-ops-threats.md). A continued mission does
-            // not re-log threats it already logged.
+            // ⚠ "Threats near us" (docs/net-ops-threats.md): deauth/disassoc/
+            // CSA senders over the thresholds, plus evil-twin topology (same
+            // SSID on two BSSIDs, one BSSID on two channels). A continued
+            // mission does not re-log threats it already logged.
             val threats = MonitorThreats.Tracker()
+            val evilTwin = MonitorEvilTwin.Tracker()
             val threatAlerted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             if (resumedMission != null) launch(Dispatchers.IO) {
                 runCatching {
                     val earlier = MonitorEvidence.read(mission.log)
                     earlier.samples.sortedBy { it.atMs }.forEach { coTravel.add(it.mac, it.atMs, it.lat, it.lng, it.gpsAccuracyM) }
                     earlier.events.filter { it.event == CO_TRAVEL_EVENT }.forEach { coTravelAlerted += it.details.substringBefore(" ") }
-                    earlier.events.filter { it.event == THREAT_EVENT }.forEach { threatAlerted += it.details.split(' ').take(2).joinToString(" ") }
+                    // Rate threats key on "<kind> <mac>" (first two words);
+                    // evil twins on "evil_twin <KIND> <ssid>", which may
+                    // contain spaces, so cut at the summary separator instead.
+                    earlier.events.filter { it.event == THREAT_EVENT }.forEach {
+                        threatAlerted += if (it.details.startsWith("evil_twin ")) it.details.substringBefore(" · ")
+                        else it.details.split(' ').take(2).joinToString(" ")
+                    }
                 }
             }
             val vendorTable = withContext(Dispatchers.IO) {
@@ -949,12 +961,23 @@ class ScanForegroundService : Service() {
                     }
                 }
                 val coTravelTrails = coTravel.trails()
-                // ⚠ Threats: drain the native deauth/disassoc events and fold
-                // them; bootMs -> wall clock for the table, like coTravel.
+                // ⚠ Threats: drain the native deauth/disassoc/CSA events and
+                // fold them; bootMs -> wall clock for the table, like coTravel.
                 val threatTsv = UsbMonitorNative.threatEvents()
                 if (threatTsv.isNotEmpty()) threats.add(MonitorThreats.parse(threatTsv))
+                // Evil twin: fold the APs heard this poll (announced channel,
+                // not the heard one — 1 Mbps beacons bleed onto adjacent
+                // channels and would twin every strong AP).
+                val nowBoot = SystemClock.elapsedRealtime()
+                evilTwin.add(nowBoot, raw.map { it.first }.mapNotNull { d ->
+                    if (!d.isAp || d.ssid.isBlank() || d.announcedChannel <= 0) return@mapNotNull null
+                    if (d.lastRssiBootMs == null || nowBoot - d.lastRssiBootMs > 2_000) return@mapNotNull null
+                    MonitorEvilTwin.Sighting(d.mac, d.ssid, d.announcedChannel)
+                })
                 val threatOffset = System.currentTimeMillis() - SystemClock.elapsedRealtime()
-                val threatList = threats.threats(SystemClock.elapsedRealtime(), settingsRepository.monitorThreatsIgnored)
+                val threatList = threats.threats(nowBoot, settingsRepository.monitorThreatsIgnored)
+                    .map { it.copy(firstMs = threatOffset + it.firstMs, lastMs = threatOffset + it.lastMs) }
+                val twinList = evilTwin.twins(nowBoot, settingsRepository.monitorThreatsIgnored)
                     .map { it.copy(firstMs = threatOffset + it.firstMs, lastMs = threatOffset + it.lastMs) }
                 val threatByMac = raw.associateBy { it.first.mac }
                 threatList.filter { "${it.kind.name} ${it.sender}" !in threatAlerted }.forEach { t ->
@@ -962,6 +985,29 @@ class ScanForegroundService : Service() {
                     val name = threatByMac[t.sender]?.let { MonitorMission.deviceName(it.first, it.second) } ?: ""
                     withContext(Dispatchers.IO) {
                         MonitorMission.append(mission, THREAT_EVENT, "${t.kind.name} ${t.sender} $name · ${MonitorThreats.summary(t)}")
+                    }
+                    if (settingsRepository.monitorThreatsAlerts) {
+                        val what = when (t.kind) {
+                            MonitorThreats.Kind.CSA ->
+                                if (t.broadcast) "Channel-switch burst: an AP is moving clients off ch ${t.channel} → ${t.lastReason}"
+                                else "Channel-switch burst off ch ${t.channel} → ${t.lastReason}"
+                            else -> if (t.broadcast) "Broadcast ${t.kind.label}s near you" else "${t.kind.label} burst near you"
+                        }
+                        showThreatAlert(what, "${t.kind.label}s from ${t.sender} · ${MonitorThreats.summary(t)}")
+                    }
+                }
+                // One-shot per (kind, SSID): a same-SSID finding must not
+                // suppress a later two-channels one for the same network.
+                twinList.filter { "evil_twin ${it.kind.name} ${it.ssid}" !in threatAlerted }.forEach { tw ->
+                    threatAlerted += "evil_twin ${tw.kind.name} ${tw.ssid}"
+                    withContext(Dispatchers.IO) {
+                        MonitorMission.append(mission, THREAT_EVENT, "evil_twin ${tw.kind.name} ${tw.ssid} · ${MonitorEvilTwin.summary(tw)}")
+                    }
+                    if (settingsRepository.monitorThreatsAlerts) {
+                        val what = if (tw.kind == MonitorEvilTwin.Kind.SAME_SSID)
+                            "Evil twin: \"${tw.ssid}\" on ${tw.bssids.size} APs"
+                        else "One AP (${tw.ssid}) heard on channels ${tw.channels.joinToString(", ")}"
+                        showThreatAlert(what, MonitorEvilTwin.summary(tw))
                     }
                 }
                 if (settingsRepository.monitorCoTravelAlerts) {
@@ -1020,6 +1066,7 @@ class ScanForegroundService : Service() {
                         geoDiagnostics = geoDiagnostics,
                         coTravel = coTravelTrails,
                         threats = threatList,
+                        evilTwins = twinList,
                         geoStatus = when {
                             favorites.isEmpty() -> "Radio snapshots and receiver fixes are saved for AP and client estimates"
                             currentFix == null -> "Waiting for a recent GPS/network/fused fix"
@@ -1342,6 +1389,8 @@ class ScanForegroundService : Service() {
             NotificationChannel(MONITOR_MOVE_CHANNEL_ID, "Monitor field prompts", NotificationManager.IMPORTANCE_DEFAULT))
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CO_TRAVEL_CHANNEL_ID, "Travelling with you (USB)", NotificationManager.IMPORTANCE_HIGH))
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(THREAT_CHANNEL_ID, "Threats near you (USB)", NotificationManager.IMPORTANCE_HIGH))
     }
 
     private fun showMonitorMoveSuggestion() {
@@ -1373,6 +1422,26 @@ class ScanForegroundService : Service() {
         getSystemService(NotificationManager::class.java)?.notify(CO_TRAVEL_NOTIFICATION_BASE + (mac.hashCode() and 0xFFF), notification)
     }
 
+    /** ⚠ One notification per threat subject and mission (docs/net-ops-threats.md
+     * Phase 2): a burst of deauth/disassoc/CSA or an evil twin. ⊘ in Net ops
+     * → ⚠ Threats silences the sender (or SSID) — the fold skips ignored
+     * subjects, so nothing new is ever alerted for them. */
+    private fun showThreatAlert(what: String, details: String) {
+        val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(this, THREAT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("⚠ $what")
+            .setContentText("$details. See USB → Net ops → ⚠ Threats.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                "$details. Receive-only: happening around you, not caused by this phone. " +
+                    "See USB → Net ops → ⚠ Threats; ⊘ there silences a sender."))
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java)?.notify(THREAT_NOTIFICATION_BASE + (what.hashCode() and 0xFFF), notification)
+    }
+
     override fun onDestroy() {
         stopMonitor("service_destroyed")
         serviceScope.cancel()
@@ -1389,6 +1458,8 @@ class ScanForegroundService : Service() {
         private const val MONITOR_MOVE_NOTIFICATION_ID = 1002
         private const val CO_TRAVEL_CHANNEL_ID = "whyfi_cotravel"
         private const val CO_TRAVEL_NOTIFICATION_BASE = 3000
+        private const val THREAT_CHANNEL_ID = "whyfi_threats"
+        private const val THREAT_NOTIFICATION_BASE = 4000
         const val CO_TRAVEL_EVENT = "co_travel_alert"
 
         /** Mission log line for a flagged deauth/disassoc sender. */

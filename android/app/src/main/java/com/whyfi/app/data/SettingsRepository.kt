@@ -205,6 +205,11 @@ class SettingsRepository(context: Context) {
         get() = prefs.getStringSet("monitor_threats_ignored", emptySet()).orEmpty().toSet()
         set(value) = prefs.edit { putStringSet("monitor_threats_ignored", value) }
 
+    /** Notify while capturing when a threat is first flagged (⚠ Threats). */
+    var monitorThreatsAlerts: Boolean
+        get() = prefs.getBoolean("monitor_threats_alerts", true)
+        set(value) = prefs.edit { putBoolean("monitor_threats_alerts", value) }
+
     /** Phone Mission map "⏱ Seen" filter in minutes, 0 = any time. */
     var missionSeenWithinMin: Int
         get() = prefs.getInt("mission_seen_within_min", 0)

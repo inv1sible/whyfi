@@ -73,6 +73,10 @@ object SniffedDevices {
         val pairwiseCiphers: String = "",
         val groupCipher: String = "",
         val pmf: String = "",
+        /** The AP's announced channel (DS Parameter Set / HT Operation
+         * primary from its beacons); 0 = not announced. Adjacent-channel
+         * bleed at 1 Mbps does not touch this — only the AP's own IE does. */
+        val announcedChannel: Int = 0,
     ) {
         val isAp get() = roles and ROLE_AP != 0
         val isClient get() = roles and ROLE_CLIENT != 0
@@ -152,6 +156,10 @@ object SniffedDevices {
                 pairwiseCiphers = f.getOrNull(28).orEmpty(),
                 groupCipher = f.getOrNull(29).orEmpty(),
                 pmf = f.getOrNull(30).orEmpty(),
+                // The AP's own channel claim (DS/HT IE from its beacons), as
+                // opposed to [channels]/[lastRssiChannel], which a 1 Mbps
+                // frame can bleed onto adjacent channels. 0 = not announced.
+                announcedChannel = f.getOrNull(31)?.toIntOrNull() ?: 0,
             )
         }.getOrNull()
     }.toList()

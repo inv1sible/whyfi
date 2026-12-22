@@ -25,8 +25,9 @@ object UsbMonitorNative {
     /** Per-device TSV, parsed by [SniffedDevices.parse]. */
     external fun devices(): String
 
-    /** Deauth/disassoc frames since the last call, one TSV line each
-     * (`bootMs, kind, sender, target, reason, channel, rssi`), parsed by
+    /** Deauth/disassoc/CSA frames since the last call, one TSV line each
+     * (`bootMs, kind, sender, target, reason, channel, rssi`; a CSA's
+     * reason is the announced new channel), parsed by
      * [MonitorThreats.parse]. */
     external fun threatEvents(): String
 
@@ -68,7 +69,7 @@ object UsbMonitorNative {
         BEACON_CH_MATCH, BEACON_CH_OTHER, DEVICES, NO_RSSI, PCAP_BYTES, PCAP_TRUNCATED,
         EAPOL_KEY_FRAMES, BFI_VHT_FRAMES, BFI_HE_FRAMES, BFI_LINKS,
         HUNT_FRAMES, HUNT_WITH_RSSI,
-        DEAUTH, DISASSOC, DEAUTH_BROADCAST, KICK_FRAMES,
+        DEAUTH, DISASSOC, DEAUTH_BROADCAST, KICK_FRAMES, CSA,
     }
 
     /** Native STAGE values, for display. */

@@ -52,8 +52,10 @@ object MonitorEvilTwin {
         private val macSince = HashMap<String, Long>()
 
         /** Distinct AP BSSIDs currently tracked; after [twins], long-gone
-         * ones are pruned (a 12 h capture must not keep every passing AP). */
-        val apCount: Int get() = synchronized(this) { macChs.size }
+         * ones are pruned (a 12 h capture must not keep every passing AP).
+         * Reads [macSsid]: it must be pruned with the same discipline or it
+         * alone would grow without bound (security review). */
+        val apCount: Int get() = synchronized(this) { macSsid.size }
 
         /** Records [sightings] as heard at [nowBootMs] and re-evaluates the
          * sustain clocks. Blank SSIDs and channel 0 are skipped: a hidden
@@ -80,6 +82,9 @@ object MonitorEvilTwin {
             ssidAps.entries.removeIf { it.value.isEmpty() }
             macChs.values.forEach { m -> m.entries.removeIf { it.value <= staleBefore } }
             macChs.entries.removeIf { it.value.isEmpty() }
+            // Same discipline for the BSSID -> SSID memo: without this it
+            // keeps every AP ever heard for the whole capture.
+            macSsid.keys.retainAll { macChs.containsKey(it) }
             // Start or stop the sustain clocks.
             ssidSince.keys.retainAll { ssidAps[it]?.size ?: 0 >= 2 }
             for (ssid in ssidAps.keys) if (ssidAps[ssid]!!.size >= 2) ssidSince.putIfAbsent(ssid, nowBootMs)
