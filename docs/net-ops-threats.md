@@ -1,7 +1,7 @@
 # Net ops: "⚠ Threats near us" — passive attack detection
 
-Status: draft plan, not yet implemented. Phase 1 waits for the hunt/track
-on-phone test round and a go from the maintainer.
+Status: draft plan, not yet implemented. The hunt/track on-phone test
+round is done (2026-12-22, passed); Phase 1 awaits a go from the maintainer.
 
 ## Context
 
@@ -16,8 +16,10 @@ Net ops asked three things on 2026-12-22:
    not days, and it is parked until there is a concrete use case (carry
    traffic, or just present an identity / test a MAC allow-list?).
 2. **Knock specific clients off the air (deauth injection, AngryOxide
-   style).** Deliberately out of scope here: taking phones or cameras offline
-   is a denial-of-service technique. whyfi stays on the defensive side of it.
+   style).** An active technique, planned as its own later step within an
+   authorized engagement, with its own explicit controls (see
+   [`DISCLAIMER.md`](../DISCLAIMER.md)). This document plans the passive
+   side first: detection, which shares the frame parsing either way.
 3. **Stealth for the ops team.** Monitor mode transmits nothing, so the
    capture path is radio-silent by nature; passive OpSec hardening is
    tracked separately.
