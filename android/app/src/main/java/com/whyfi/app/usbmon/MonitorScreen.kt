@@ -170,14 +170,16 @@ private fun MonitorWorkspace(
     var threatsIgnored by remember { mutableStateOf(settingsRepository.monitorThreatsIgnored) }
     var threatsAlerts by remember { mutableStateOf(settingsRepository.monitorThreatsAlerts) }
     // Net ops' unified list: multi-select category filters (burger menu next
-    // to the search line below the table) and that search line's query.
+    // to the search line below the table) and that search line's query. Null
+    // from the repository = never set → all; an empty set is a deliberate
+    // empty focus and survives a restart (sentinel-stored).
     var netOpsFilters by remember {
-        mutableStateOf(settingsRepository.monitorNetOpsFilters.mapNotNull { name ->
+        mutableStateOf(settingsRepository.monitorNetOpsFilters?.mapNotNull { name ->
             MonitorNetOpsFilter.Filter.entries.firstOrNull { it.name == name }
-        }.toSet().ifEmpty { MonitorNetOpsFilter.ALL })
+        }?.toSet() ?: MonitorNetOpsFilter.ALL)
     }
     var netOpsQuery by rememberSaveable { mutableStateOf("") }
-    // 🔍 one query for Live, Net ops and the Mission map.
+    // 🔍 Live's query (Net ops has its own search line below the table).
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var focusedKind by remember { mutableStateOf<SniffedDevices.Kind?>(null) }
     var autoUpdate by rememberSaveable { mutableStateOf(true) }
@@ -365,13 +367,37 @@ private fun MonitorWorkspace(
     val staleMacs = remember(ageBase, seenWithinMin, favorites) {
         MonitorAgeFilter.staleMacs(ageBase, MonitorAgeFilter.effectiveMinutes(seenWithinMin) { ageBase.map { it.first.lastMs } }, favorites)
     }
+    // ⚠ Threats live from the running capture (unfiltered: ⊘ in the list
+    // dims the row instead of hiding it); replay of an old mission gets them
+    // from its event log lines, not a second fold.
+    val threatList = if (replaying) emptyList() else state.threats
+    val twinList = if (replaying) emptyList() else state.evilTwins
+    // Per-device marks for the unified Net ops list: ⚠ senders and evil-twin
+    // members (with the compact annotation for the Activity cell and the MAC
+    // sets MonitorNetOpsFilter needs); 👣 co-travellers join below, once the
+    // trails are known. Computed before categoryDevices so a marked row stays
+    // visible even when the operator hidden the AP on Live (final review).
+    val threatNotes = HashMap<String, String>()
+    threatList.groupBy { it.sender }.forEach { (mac, ts) ->
+        threatNotes[mac] = ts.joinToString(" · ") { "⚠ ${it.kind.label} ${it.count}/${MonitorThreats.WINDOW_MS / 1000}s" }
+    }
+    val twinNotes = HashMap<String, String>()
+    val twinMacs = HashSet<String>()
+    twinList.forEach { tw ->
+        tw.bssids.forEach { mac ->
+            twinMacs += mac
+            twinNotes[mac] = (twinNotes[mac]?.plus(" · ") ?: "") +
+                if (tw.kind == MonitorEvilTwin.Kind.SAME_SSID) "👥 twin ${tw.bssids.size} APs" else "👥 twin ch ${tw.channels.joinToString(",")}"
+        }
+    }
+    val marked = threatNotes.keys + twinMacs
     // Net ops' unified list — its only consumer. The Live tab's searchQuery
     // and focusedKind chips no longer reach it (its search line is gone from
     // Net ops; the one search line below the table owns filtering via
-    // netOpsQuery).
+    // netOpsQuery), and an AP hidden on Live still shows here while marked.
     val categoryDevices = (if (replaying) replayDevices else displayDevices)
         .filter { it.first.mac !in staleMacs }
-        .filter { replaying || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }
+        .filter { replaying || it.first.mac in marked || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }
     val newDevices = state.devices.count { incoming -> displayDevices.none { it.first.mac == incoming.first.mac } }
     // Trails: live from the capture service; in replay (and for a stopped
     // mission after an app restart) from the mission log's readings.
@@ -391,28 +417,9 @@ private fun MonitorWorkspace(
         }
     }
     val coTravelTrails = (if (replaying || state.coTravel.isEmpty()) loggedTrails else state.coTravel)
-        .filter { it.qualifies(coTravelMinPlaces) && (searchKeep == null || it.mac in searchKeep) }
-    // ⚠ Threats live from the running capture (unfiltered: ⊘ in the list
-    // dims the row instead of hiding it); replay of an old mission gets them
-    // from its event log lines, not a second fold.
-    val threatList = if (replaying) emptyList() else state.threats
-    val twinList = if (replaying) emptyList() else state.evilTwins
-    // Per-device marks for the unified Net ops list: ⚠ senders and evil-twin
-    // members, 👣 co-travellers, with the compact annotation for the Activity
-    // cell and the MAC sets MonitorNetOpsFilter needs.
-    val threatNotes = HashMap<String, String>()
-    threatList.groupBy { it.sender }.forEach { (mac, ts) ->
-        threatNotes[mac] = ts.joinToString(" · ") { "⚠ ${it.kind.label} ${it.count}/${MonitorThreats.WINDOW_MS / 1000}s" }
-    }
-    val twinNotes = HashMap<String, String>()
-    val twinMacs = HashSet<String>()
-    twinList.forEach { tw ->
-        tw.bssids.forEach { mac ->
-            twinMacs += mac
-            twinNotes[mac] = (twinNotes[mac]?.plus(" · ") ?: "") +
-                if (tw.kind == MonitorEvilTwin.Kind.SAME_SSID) "👥 twin ${tw.bssids.size} APs" else "👥 twin ch ${tw.channels.joinToString(",")}"
-        }
-    }
+        // No searchKeep here either: a query typed on Live must not strip 👣
+        // marks from Net ops, where no search line is visible (final review).
+        .filter { it.qualifies(coTravelMinPlaces) }
     val coTravelNotes = HashMap<String, String>()
     coTravelTrails.forEach { t ->
         coTravelNotes[t.mac] = "👣 ${t.places.size} places"
@@ -1131,8 +1138,6 @@ private fun ChannelPanel(
     if (state.running) Text("Changes apply to the next session.", style = MaterialTheme.typography.bodySmall)
 }
 
-
-
 private fun formatPcapBytes(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "%.1f KiB".format(bytes / 1024.0)
@@ -1408,7 +1413,6 @@ internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): Lis
     g.reasons.takeIf { it.isNotEmpty() }?.let { "why: ${it.joinToString("; ")}" },
 )
 
-
 @Composable
 private fun NetOpsTable(
     devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
@@ -1433,7 +1437,8 @@ private fun NetOpsTable(
     val clock = remember { DateFormat.getTimeInstance(DateFormat.MEDIUM) }
     val day = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     fun wall(ms: Long) = (if (nowWallMs - ms > 86_400_000) day else clock).format(Date(ms))
-    val rows = devices.let { if (matchesFirst) it.sortedWith(MonitorInventory.matchOrder(matches)) else it }
+    val rows = if (matchesFirst) devices.sortedWith(MonitorInventory.matchOrder(matches))
+    else MonitorNetOpsFilter.defaultOrder(devices)
     val newest = referenceMs ?: rows.filter { deviceStatus[it.first.mac] != "Recorded" }.maxOfOrNull { it.first.lastMs } ?: 0
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DataTable(
@@ -1470,8 +1475,12 @@ private fun NetOpsTable(
                         add(LeadingIcon("Show on the Track map", vector = MapCardIcon, onClick = { onOpenMap(device.mac) }))
                         // ⚡ Always available (user, 2026-12-22: no arm mode);
                         // only during live capture — replay can't transmit.
-                        if (!replaying && MonitorKick.target(row) != null) {
-                            add(LeadingIcon("Kick — spoofed deauth from its AP", glyph = "⚡", onClick = { onKick(row) }))
+                        val kickTarget = if (!replaying) MonitorKick.target(row) else null
+                        if (kickTarget != null) {
+                            add(LeadingIcon(
+                                if (kickTarget.broadcast) "Kick — broadcast deauth to this AP's whole BSS"
+                                else "Kick — spoofed deauth from its AP",
+                                glyph = "⚡", onClick = { onKick(row) }))
                         }
                         if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
                         if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))

@@ -60,4 +60,15 @@ object MonitorNetOpsFilter {
     ): List<Pair<SniffedDevices.Device, SniffedDevices.Guess>> = rows.filter {
         categories(it, threatMacs, twinMacs, coTravelMacs).any { c -> c in selected }
     }
+
+    /** The list's default order (what the old per-category tables did):
+     * newest first, then strongest signal, then a stable MAC tiebreak —
+     * a device heard seconds ago must not sit below thousands of stale
+     * rows (final review). */
+    fun defaultOrder(rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>): List<Pair<SniffedDevices.Device, SniffedDevices.Guess>> =
+        rows.sortedWith(
+            compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.lastMs }
+                .thenByDescending { it.first.bestRssi ?: -1000 }
+                .thenBy { it.first.mac },
+        )
 }

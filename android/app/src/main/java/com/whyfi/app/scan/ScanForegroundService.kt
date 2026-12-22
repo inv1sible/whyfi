@@ -100,11 +100,12 @@ data class MonitorUiState(
     val startedAtElapsedMs: Long = 0,
     /** Devices heard at two or more places of this mission (MonitorCoTravel). */
     val coTravel: List<MonitorCoTravel.Trail> = emptyList(),
-    /** Deauth/disassoc/CSA senders currently over the threat thresholds
-     * (MonitorThreats; wall-clock ms, like [coTravel]). */
+    /** Deauth/disassoc/CSA senders over the threat thresholds, **unfiltered**
+     * — an ⊘-ignored sender stays a visible, dimmed row (MonitorThreats;
+     * wall-clock ms, like [coTravel]). */
     val threats: List<MonitorThreats.Threat> = emptyList(),
-    /** Evil-twin topology findings sustained past the window
-     * (MonitorEvilTwin; wall-clock ms, like [coTravel]). */
+    /** Evil-twin topology findings sustained past the window, unfiltered for
+     * the same reason (MonitorEvilTwin; wall-clock ms, like [coTravel]). */
     val evilTwins: List<MonitorEvilTwin.Twin> = emptyList(),
 )
 

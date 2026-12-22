@@ -211,10 +211,20 @@ class SettingsRepository(context: Context) {
         set(value) = prefs.edit { putBoolean("monitor_threats_alerts", value) }
 
     /** Net ops' unified list: which MonitorNetOpsFilter.Filter names are
-     * checked in the filter menu (empty = nothing; the UI defaults to all). */
-    var monitorNetOpsFilters: Set<String>
-        get() = prefs.getStringSet("monitor_netops_filters", null).orEmpty().toSet()
-        set(value) = prefs.edit { putStringSet("monitor_netops_filters", value) }
+     * checked in the filter menu. Null = never set (the UI defaults to all);
+     * an empty set is a deliberate "nothing selected" focus and survives a
+     * restart (stored as the sentinel ∅ — final review). */
+    var monitorNetOpsFilters: Set<String>?
+        get() = when (val raw = prefs.getStringSet("monitor_netops_filters", null)) {
+            null -> null
+            else -> if (raw == setOf("∅")) emptySet() else raw.toSet()
+        }
+        set(value) = prefs.edit {
+            putStringSet("monitor_netops_filters", when (value) {
+                null -> setOf("∅")
+                else -> if (value.isEmpty()) setOf("∅") else value
+            })
+        }
 
     /** Phone Mission map "⏱ Seen" filter in minutes, 0 = any time. */
     var missionSeenWithinMin: Int
