@@ -27,6 +27,25 @@ internal object MonitorApVisibility {
         return devices.filter { it.isAp && isHidden(it, resolved) }.mapTo(linkedSetOf()) { it.mac }
     }
 
+    /** The network names behind the resolved hide keys — a client's
+     * probed-SSID list must not name an agency network either (review
+     * 2026-12-23). */
+    fun hiddenSsidLabels(keys: Set<String>, devices: List<SniffedDevices.Device>): Set<String> =
+        resolve(keys, devices).filter { it.startsWith("ssid:") }.mapTo(linkedSetOf()) { it.removePrefix("ssid:") }
+
+    /** A copy of [device] with its agency associations removed: hidden APs
+     * out of [SniffedDevices.Device.bssids], hidden network names out of
+     * [SniffedDevices.Device.probed]; everything else (mac, readings,
+     * other associations) untouched. Applied to the PDF appendix so a
+     * client row cannot leak an agency AP it talked to. */
+    fun scrubDevice(device: SniffedDevices.Device, hiddenMacs: Set<String>, hiddenSsidLabels: Set<String>): SniffedDevices.Device {
+        if (hiddenMacs.isEmpty() && hiddenSsidLabels.isEmpty()) return device
+        val macs = hiddenMacs.mapTo(HashSet()) { it.lowercase() }
+        return device.copy(
+            bssids = device.bssids.filterNot { it.lowercase() in macs },
+            probed = device.probed.filterNot { it in hiddenSsidLabels })
+    }
+
     data class Group(val key: String, val label: String, val count: Int)
 
     fun groups(keys: Set<String>, devices: List<SniffedDevices.Device>): List<Group> =

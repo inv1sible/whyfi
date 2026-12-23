@@ -436,13 +436,14 @@ object MonitorMission {
         // hidden keys UNION the mission's own recorded ap_hidden trail — a
         // regen can never re-include something hidden then or now; only an
         // explicit un-hide brings an AP back.
-        val hidden = MonitorApVisibility.hiddenMacs(
-            SettingsRepository(context).monitorHiddenApMacs + hiddenApsAfter(evidence.events), allDevicesAll)
+        val hiddenKeys = SettingsRepository(context).monitorHiddenApMacs + hiddenApsAfter(evidence.events)
+        val hidden = MonitorApVisibility.hiddenMacs(hiddenKeys, allDevicesAll)
+        val hiddenSsidLabels = MonitorApVisibility.hiddenSsidLabels(hiddenKeys, allDevicesAll)
         val allDevices = if (hidden.isEmpty()) allDevicesAll else allDevicesAll.filterNot { it.mac in hidden }
         val targetMacs = MonitorReportContent.targetsVisible(targetMacsAll, hidden)
         // Section 3's observations and every name label share the same gate.
         val deviceSamplesByMac = deviceSamples.filterNot { it.mac in hidden }.groupBy { it.mac }
-        val timelineEvents = MonitorReportContent.eventsWithoutHidden(evidence.events, hidden)
+        val timelineEvents = MonitorReportContent.eventsWithoutHidden(evidence.events, hidden, hiddenSsidLabels)
         val estimates = targetMacs.associateWith { MonitorLocalization.estimate(samplesByMac[it].orEmpty()) }
         val currentGuesses = state.devices.associate { it.first.mac to it.second }
         val vendors = runCatching { context.assets.open("oui.tsv").use { OuiTable.read(it) } }.getOrNull()
@@ -555,7 +556,10 @@ object MonitorMission {
             doc.pageBreak()
             doc.heading("A", "Appendix A · Device details")
             doc.paragraph("Associations, probed network names, security and WPS fields, and why each device type was guessed.", muted = true)
-            doc.table(MonitorReportContent.deviceDetailsTable(reportDevices))
+            // Scrubbed copies: a client's bssids/probed must not leak an
+            // agency AP this document otherwise hides (review 2026-12-23).
+            doc.table(MonitorReportContent.deviceDetailsTable(reportDevices.map { (d, g) ->
+                MonitorApVisibility.scrubDevice(d, hidden, hiddenSsidLabels) to g }))
 
             doc.heading("B", "Appendix B · Evidence files")
             doc.keyValues(listOf(

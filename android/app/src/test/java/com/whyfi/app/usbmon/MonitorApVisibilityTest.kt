@@ -31,6 +31,24 @@ class MonitorApVisibilityTest {
         assertTrue(MonitorApVisibility.isHidden(device(unnamed.mac, "New name"), hidden))
     }
 
+    @Test fun scrubDeviceRemovesHiddenAssociationsKeepsTheRest() {
+        // The PDF appendix must not leak agency APs through OTHER devices'
+        // rows either (review 2026-12-23): a client's bssids column drops
+        // hidden APs, its probed SSIDs drop hidden network names, and
+        // everything else survives untouched.
+        val agency = device("00:11:22:33:44:55", "Agency Net")
+        val normalAp = device("aa:bb:cc:dd:ee:ff", "Cafe WiFi")
+        val devices = listOf(agency, normalAp)
+        val hiddenMacs = MonitorApVisibility.hiddenMacs(setOf("ssid:Agency Net"), devices)
+        val hiddenLabels = MonitorApVisibility.hiddenSsidLabels(setOf("ssid:Agency Net"), devices)
+        val client = device("11:22:33:44:55:66", "", SniffedDevices.ROLE_CLIENT)
+            .let { it.copy(bssids = listOf(agency.mac, normalAp.mac), probed = listOf("Agency Net", "Cafe WiFi")) }
+        val scrubbed = MonitorApVisibility.scrubDevice(client, hiddenMacs, hiddenLabels)
+        assertEquals(listOf(normalAp.mac), scrubbed.bssids)
+        assertEquals(listOf("Cafe WiFi"), scrubbed.probed)
+        assertEquals(client.mac, scrubbed.mac)
+    }
+
     @Test fun hiddenMacsResolvesKeysAgainstTheInventoryAndKeepsOnlyAps() {
         // The mission PDF's exclusion list (user, 2026-12-23): agency APs must
         // not pop up in a report. An ssid: key hides every matching AP, a bare

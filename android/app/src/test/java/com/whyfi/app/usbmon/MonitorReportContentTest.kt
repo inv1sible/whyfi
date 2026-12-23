@@ -141,9 +141,12 @@ class MonitorReportContentTest {
             MonitorMission.ReplayEvent(3, "monitor_finished", "frames=100"),
             MonitorMission.ReplayEvent(4, "ap_hidden", "00:11:22:33:44:55:true"),
             MonitorMission.ReplayEvent(5, "kick_start", "ap=aa:bb:cc:dd:ee:ff client=all mode=deauth intensity=aggressive"),
+            // A twin event names the SSID and no MAC (push review 2026-12-23):
+            // the gate must match hidden network names too.
+            MonitorMission.ReplayEvent(6, "threat", "evil_twin same_ssid Agency Net · two BSSIDs"),
         )
-        val visible = MonitorReportContent.eventsWithoutHidden(events, setOf("00:11:22:33:44:55"))
+        val visible = MonitorReportContent.eventsWithoutHidden(events, setOf("00:11:22:33:44:55"), setOf("Agency Net"))
         assertEquals(listOf(2L, 3L, 5L), visible.map { it.atMs })
-        assertEquals(events, MonitorReportContent.eventsWithoutHidden(events, emptySet()))
+        assertEquals(events, MonitorReportContent.eventsWithoutHidden(events, emptySet(), emptySet()))
     }
 }

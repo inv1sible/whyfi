@@ -168,11 +168,17 @@ internal object MonitorReportContent {
     fun targetsVisible(targets: List<String>, hidden: Set<String>): List<String> =
         if (hidden.isEmpty()) targets else targets.filterNot { it in hidden }
 
-    /** Timeline events that name no hidden mac: agency APs must not appear
-     * *anywhere* in the PDF, a kicked one included (user, 2026-12-23). */
-    fun eventsWithoutHidden(events: List<MonitorMission.ReplayEvent>, hidden: Set<String>): List<MonitorMission.ReplayEvent> =
-        if (hidden.isEmpty()) events
-        else events.filterNot { e -> hidden.any { it.isNotBlank() && it in e.details } }
+    /** Timeline events that name no hidden mac AND no hidden network name:
+     * agency APs must not appear anywhere in the PDF — a kicked agency AP
+     * included, and a twin/threat event naming only its SSID too (push
+     * review 2026-12-23: the twin event carries the SSID, never a MAC). */
+    fun eventsWithoutHidden(events: List<MonitorMission.ReplayEvent>, hiddenMacs: Set<String>,
+                            hiddenSsidLabels: Set<String>): List<MonitorMission.ReplayEvent> =
+        if (hiddenMacs.isEmpty() && hiddenSsidLabels.isEmpty()) events
+        else events.filterNot { e ->
+            hiddenMacs.any { it.isNotBlank() && it in e.details } ||
+                hiddenSsidLabels.any { it.isNotBlank() && it in e.details }
+        }
 
     fun timelineTable(events: List<MonitorMission.ReplayEvent>, time: (Long) -> String): ReportTable {
         val shown = events.filter { it.event in TIMELINE_EVENTS }.sortedBy { it.atMs }
