@@ -162,6 +162,18 @@ internal object MonitorReportContent {
     )
 
     /** Appendix C: the mission's key events in time order. */
+    /** Pinned targets a report may show: hidden macs out, all others in
+     * (the direction is the contract — an inverted filter once leaked the
+     * agency APs this exists to hide; review 2026-12-23). */
+    fun targetsVisible(targets: List<String>, hidden: Set<String>): List<String> =
+        if (hidden.isEmpty()) targets else targets.filterNot { it in hidden }
+
+    /** Timeline events that name no hidden mac: agency APs must not appear
+     * *anywhere* in the PDF, a kicked one included (user, 2026-12-23). */
+    fun eventsWithoutHidden(events: List<MonitorMission.ReplayEvent>, hidden: Set<String>): List<MonitorMission.ReplayEvent> =
+        if (hidden.isEmpty()) events
+        else events.filterNot { e -> hidden.any { it.isNotBlank() && it in e.details } }
+
     fun timelineTable(events: List<MonitorMission.ReplayEvent>, time: (Long) -> String): ReportTable {
         val shown = events.filter { it.event in TIMELINE_EVENTS }.sortedBy { it.atMs }
         return ReportTable(

@@ -423,24 +423,26 @@ object MonitorMission {
         val deviceSamples = evidence.radioSamples
         val receiverFixes = evidence.receiverFixes
         val samplesByMac = geoSamples.groupBy { it.mac }
-        val deviceSamplesByMac = deviceSamples.groupBy { it.mac }
         // Filtered below (hidden APs) — targets too: an agency AP's pinned
         // position must not appear in the maps either.
         val targetMacsAll = evidence.targets.sorted()
 
         val savedDevices = evidence.inventoryAt()
-        val allDevices = savedDevices.ifEmpty { state.devices.map { it.first } }
-            // Hidden APs never appear in the report (user, 2026-12-23: they
-            // are agency equipment — the PDF must not name, count or place
-            // them). The JSONL log, the PCAP and the backend upload keep
-            // them; only this document excludes. Applied before every
-            // derived value so counts, tables, targets and position maps all
-            // agree.
-            .let { all ->
-                val hidden = MonitorApVisibility.hiddenMacs(SettingsRepository(context).monitorHiddenApMacs, all)
-                if (hidden.isEmpty()) all else all.filterNot { it.mac in hidden }
-            }
-        val targetMacs = targetMacsAll.filterNot { it in allDevices.mapTo(HashSet()) { d -> d.mac } }
+        val allDevicesAll = savedDevices.ifEmpty { state.devices.map { it.first } }
+        // Hidden APs never appear in the report (user, 2026-12-23: they
+        // are agency equipment — the PDF must not name, count or place
+        // them). The JSONL log, the PCAP and the backend upload keep them;
+        // only this document excludes. Fail-closed on two sources: today's
+        // hidden keys UNION the mission's own recorded ap_hidden trail — a
+        // regen can never re-include something hidden then or now; only an
+        // explicit un-hide brings an AP back.
+        val hidden = MonitorApVisibility.hiddenMacs(
+            SettingsRepository(context).monitorHiddenApMacs + hiddenApsAfter(evidence.events), allDevicesAll)
+        val allDevices = if (hidden.isEmpty()) allDevicesAll else allDevicesAll.filterNot { it.mac in hidden }
+        val targetMacs = MonitorReportContent.targetsVisible(targetMacsAll, hidden)
+        // Section 3's observations and every name label share the same gate.
+        val deviceSamplesByMac = deviceSamples.filterNot { it.mac in hidden }.groupBy { it.mac }
+        val timelineEvents = MonitorReportContent.eventsWithoutHidden(evidence.events, hidden)
         val estimates = targetMacs.associateWith { MonitorLocalization.estimate(samplesByMac[it].orEmpty()) }
         val currentGuesses = state.devices.associate { it.first.mac to it.second }
         val vendors = runCatching { context.assets.open("oui.tsv").use { OuiTable.read(it) } }.getOrNull()
@@ -448,7 +450,7 @@ object MonitorMission {
             device to (currentGuesses[device.mac] ?: SniffedDevices.guess(device) { vendors?.vendorOf(it) })
         }
         val names = reportDevices.associate { (device, guess) -> device.mac to SniffedDevices.displayName(device, guess) } +
-            evidence.labels.filterValues { it.isNotBlank() }
+            evidence.labels.filterValues { it.isNotBlank() }.filterKeys { it !in hidden }
         val aps = allDevices.count { it.isAp }
         val clients = allDevices.count { it.isClient }
         val unassociated = allDevices.count { it.isClient && it.probeRequests > 0 && it.bssids.isEmpty() }
@@ -566,7 +568,7 @@ object MonitorMission {
             ), labelWidth = 140f)
 
             doc.heading("C", "Appendix C · Mission timeline")
-            doc.table(MonitorReportContent.timelineTable(evidence.events, clock))
+            doc.table(MonitorReportContent.timelineTable(timelineEvents, clock))
 
             doc.heading("D", "Appendix D · Method and interpretation")
             doc.bullets(listOf(

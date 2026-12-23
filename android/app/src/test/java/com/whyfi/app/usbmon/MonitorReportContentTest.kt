@@ -120,4 +120,30 @@ class MonitorReportContentTest {
         assertTrue(MonitorReportContent.positionsTable(emptyList(), emptyMap(), emptyMap()).empty.contains("Star a device"))
         assertTrue(MonitorReportContent.channelsTable(emptyMap()).rows.isEmpty())
     }
+
+    @Test
+    fun targetsVisibleDropsHiddenApsAndKeepsPinnedOnes() {
+        // The direction is the contract (a review shipped it inverted once):
+        // hidden macs out, every other pinned target in, order kept.
+        val targets = listOf("00:11:22:33:44:55", "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66")
+        assertEquals(listOf("aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"),
+            MonitorReportContent.targetsVisible(targets, setOf("00:11:22:33:44:55")))
+        assertEquals(targets, MonitorReportContent.targetsVisible(targets, emptySet()))
+    }
+
+    @Test
+    fun eventsWithoutHiddenDropsAnyEventNamingAHiddenMac() {
+        // Agency opsec (user, 2026-12-23): the PDF must not name hidden APs
+        // anywhere — a kicked agency AP must not survive in the timeline.
+        val events = listOf(
+            MonitorMission.ReplayEvent(1, "kick_start", "ap=00:11:22:33:44:55 client=all mode=CSA intensity=1x"),
+            MonitorMission.ReplayEvent(2, "kick_stop", "frames=5 reason=oneshot"),
+            MonitorMission.ReplayEvent(3, "monitor_finished", "frames=100"),
+            MonitorMission.ReplayEvent(4, "ap_hidden", "00:11:22:33:44:55:true"),
+            MonitorMission.ReplayEvent(5, "kick_start", "ap=aa:bb:cc:dd:ee:ff client=all mode=deauth intensity=aggressive"),
+        )
+        val visible = MonitorReportContent.eventsWithoutHidden(events, setOf("00:11:22:33:44:55"))
+        assertEquals(listOf(2L, 3L, 5L), visible.map { it.atMs })
+        assertEquals(events, MonitorReportContent.eventsWithoutHidden(events, emptySet()))
+    }
 }

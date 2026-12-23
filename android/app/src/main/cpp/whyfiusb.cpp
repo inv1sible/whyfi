@@ -793,6 +793,17 @@ void kickLoop(const uint8_t *ap, const uint8_t *client, int mode, int annCh, int
     const bool wantDeauth = mode != 1;  // 0 = deauth, 2 = both
     const bool wantCsa = mode != 0;      // 1 = CSA, 2 = both
     const bool oneShot = intensity == 0;
+    if (oneShot) {
+        // The single tick must not race the hop thread's retune to the hold
+        // (it notices the hold within 50 ms, then retunes): a tick fired
+        // while still on the previous hop channel sends nothing — every held
+        // 1x kick, CSA included, would be a no-op (final review 2026-12-23).
+        // Bounded wait; the service's 600 ms bookkeeping delay budgets for it.
+        const int hold0 = g_kick_channel.load();
+        for (int waited = 0; waited < 500 && hold0 > 0 && g_kick_active.load() && !g_stop.load() &&
+               g_running.load() && g_stats[CURRENT_CHANNEL].load() != hold0; waited += 10)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     const int tickMs = intensity == 2 ? 100 : 250;
     const int deauths = oneShot ? 16 : intensity == 2 ? 8 : 4;
     const int train = intensity == 2 ? 10 : 5;
@@ -1273,8 +1284,9 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kick(JNIEnv *env, jobject, jstring ap
     return sent;
 }
 
-// ⚡ Continuous kick: deauth bursts and/or a CSA beacon train every 250 ms
-// "from" apMac to clientMac (empty = the whole BSS), until kickStop(), a
+// ⚡ Continuous kick: deauth bursts and/or a CSA beacon train every tick
+// (250 ms continuous, 100 ms aggressive; one tick for a one-shot) "from"
+// apMac to clientMac (empty = the whole BSS), until kickStop(), a
 // new kickStart, or the capture ends. mode is MonitorKickMode.native
 // (0 deauth, 1 CSA, 2 both; anything else falls back to deauth, the same
 // stale-pairing guard as the Kotlin side's fromNative); intensity is

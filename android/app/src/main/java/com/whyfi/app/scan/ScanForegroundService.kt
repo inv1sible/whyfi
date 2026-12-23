@@ -226,7 +226,14 @@ class ScanForegroundService : Service() {
 
     /** The pending delayed stop of a one-shot kick (kickStart, 1x): joined
      * bookkeeping only — the native loop has already stopped itself. */
-    private var oneshotStopJob: kotlinx.coroutines.Job? = null
+    @Volatile private var oneshotStopJob: kotlinx.coroutines.Job? = null
+
+    /** Serializes the kick state transitions (kickStart, kickStop, the
+     * one-shot's delayed bookkeeping): the 1x job's identity check then
+     * stop must be atomic against a concurrent kickStart, or a delayed stop
+     * landing in the same instants can kill the newer kick (final review
+     * 2026-12-23). Plain synchronized: the guarded bodies never suspend. */
+    private val kickLock = Any()
     private var continuousJob: Job? = null
     private var remoteAgentJob: Job? = null
     private val _monitorState = MutableStateFlow(MonitorUiState())
@@ -1145,14 +1152,19 @@ class ScanForegroundService : Service() {
             } catch (e: Exception) {
                 result = e.message ?: e.javaClass.simpleName
             } finally {
-                if (_monitorState.value.kick != null) {
-                    // The kick dies with the capture — user stop or
-                    // self-termination both land here. kickStop returns the
-                    // loop's true total (the counter outlives the capture)
-                    // and joins its exited-but-unjoined native thread.
-                    val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
-                    logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=capture-end")
-                    _monitorState.update { it.copy(kick = null) }
+                synchronized(kickLock) {
+                    // A pending one-shot bookkeeping stop is the capture's to
+                    // record now (reason symmetry, final review 2026-12-23).
+                    oneshotStopJob?.cancel()
+                    if (_monitorState.value.kick != null) {
+                        // The kick dies with the capture — user stop or
+                        // self-termination both land here. kickStop returns
+                        // the loop's true total (the counter outlives the
+                        // capture) and joins its exited-but-unjoined thread.
+                        val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+                        logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=capture-end")
+                        _monitorState.update { it.copy(kick = null) }
+                    }
                 }
                 poller.cancelAndJoin()
                 (getSystemService(NotificationManager::class.java))?.cancel(MONITOR_MOVE_NOTIFICATION_ID)
@@ -1219,8 +1231,8 @@ class ScanForegroundService : Service() {
      * goes live ([MonitorUiState.kick]) and a kick_start mission event is
      * logged. Authorized engagements only — DISCLAIMER.md. */
     fun kickStart(target: MonitorKick.Target, mode: MonitorKickMode,
-                  intensity: MonitorKickIntensity = MonitorKickIntensity.CONTINUOUS): Int {
-        if (!_monitorState.value.running) return -1
+                  intensity: MonitorKickIntensity = MonitorKickIntensity.CONTINUOUS): Int = synchronized(kickLock) {
+        if (!_monitorState.value.running) return@synchronized -1
         // A newer kick owns the stop bookkeeping: cancel a pending one-shot's
         // delayed stop so it can never kill this kick instead of its own.
         oneshotStopJob?.cancel()
@@ -1243,10 +1255,15 @@ class ScanForegroundService : Service() {
                 // kick started within the window.
                 oneshotStopJob = serviceScope.launch {
                     delay(600)
-                    if (_monitorState.value.kick == started) {
-                        val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
-                        logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=oneshot")
-                        _monitorState.update { it.copy(kick = null) }
+                    synchronized(kickLock) {
+                        // Atomic with kickStart: a newer kick started in the
+                        // same instants owns the state, and this stop must
+                        // not touch it.
+                        if (_monitorState.value.kick == started) {
+                            val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+                            logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=oneshot")
+                            _monitorState.update { it.copy(kick = null) }
+                        }
                     }
                 }
             }
@@ -1258,14 +1275,14 @@ class ScanForegroundService : Service() {
      * logs reason=replaced, the capture's own end reason=capture-end). Logs
      * the frames it sent and clears [MonitorUiState.kick]; works also after
      * the capture ended (native keeps the counter alive). */
-    fun kickStop(): Int {
+    fun kickStop(): Int = synchronized(kickLock) {
         // A one-shot's delayed bookkeeping is obsolete the moment the user
         // stops explicitly — the reason=user entry below is the record.
         oneshotStopJob?.cancel()
         // No kick in the state = nothing to stop (the capture-end path keeps
         // its own condition and calls native itself): return early rather
         // than log a spurious stop.
-        if (_monitorState.value.kick == null) return 0
+        if (_monitorState.value.kick == null) return@synchronized 0
         val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
         logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=user")
         _monitorState.update { it.copy(kick = null) }

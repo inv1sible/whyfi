@@ -39,7 +39,8 @@ object UsbMonitorNative {
 
     /** ⚡ Continuous kick: deauth bursts and/or a spoofed CSA beacon train
      * every 250 ms "from" [apMac] to [clientMac] (empty = its whole BSS),
-     * until [kickStop], a new [kickStart], or the capture ends. [mode] is
+     * until [kickStop], a new [kickStart], or the capture ends (250 ms ticks
+     * continuous, 100 ms aggressive, one burst for a one-shot). [mode] is
      * [MonitorKickMode.native] (0 deauth, 1 CSA, 2 both; anything else falls
      * back to deauth). Returns the channel the radio holds for the kick
      * (≥ 1), 0 when it runs unheld (AP channel unknown or not holdable,
