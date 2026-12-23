@@ -46,7 +46,7 @@ object UsbMonitorNative {
      * deauth only), or negative on refusal: -1 no capture / TX never armed /
      * a bad AP MAC, -2 CSA with no usable announced channel or an SSID past the
      * 32-octet 802.11 limit. Authorized engagements only — DISCLAIMER.md. */
-    external fun kickStart(apMac: String, clientMac: String, mode: Int): Int
+    external fun kickStart(apMac: String, clientMac: String, mode: Int, intensity: Int = 1): Int
 
     /** ⚡ Stops the running continuous kick (if any) and returns the frames it
      * sent — also when called after the capture ended; 0 when none was

@@ -39,6 +39,7 @@ import com.whyfi.app.usbmon.AdapterStatus
 import com.whyfi.app.usbmon.MonitorMission
 import com.whyfi.app.usbmon.MonitorGeoSample
 import com.whyfi.app.usbmon.MonitorKick
+import com.whyfi.app.usbmon.MonitorKickIntensity
 import com.whyfi.app.usbmon.MonitorKickMode
 import com.whyfi.app.usbmon.MonitorReceiverFix
 import com.whyfi.app.usbmon.MonitorLocationCandidate
@@ -222,6 +223,10 @@ class ScanForegroundService : Service() {
     private lateinit var scanCoordinator: ScanCoordinator
     private lateinit var settingsRepository: SettingsRepository
     private val serviceScope = CoroutineScope(SupervisorJob())
+
+    /** The pending delayed stop of a one-shot kick (kickStart, 1x): joined
+     * bookkeeping only — the native loop has already stopped itself. */
+    private var oneshotStopJob: kotlinx.coroutines.Job? = null
     private var continuousJob: Job? = null
     private var remoteAgentJob: Job? = null
     private val _monitorState = MutableStateFlow(MonitorUiState())
@@ -1205,15 +1210,22 @@ class ScanForegroundService : Service() {
     }
 
     /** ⚡ Continuous kick ([mode] deauth bursts and/or a CSA beacon train,
-     * native every 250 ms) "from" [target]'s AP to its client or whole BSS,
+     * paced by [intensity]: 1x = one burst then the native loop stops
+     * itself; continuous = a tick every 250 ms; aggressive = 100 ms with
+     * doubled frames) "from" [target]'s AP to its client or whole BSS,
      * until [kickStop] or the capture ends. Returns the native code: the
      * held channel (≥ 1), 0 when it runs unheld, -1 no capture / TX never
      * armed / bad AP MAC, -2 CSA with no usable channel. On ≥ 0 the kick
      * goes live ([MonitorUiState.kick]) and a kick_start mission event is
      * logged. Authorized engagements only — DISCLAIMER.md. */
-    fun kickStart(target: MonitorKick.Target, mode: MonitorKickMode): Int {
+    fun kickStart(target: MonitorKick.Target, mode: MonitorKickMode,
+                  intensity: MonitorKickIntensity = MonitorKickIntensity.CONTINUOUS): Int {
         if (!_monitorState.value.running) return -1
-        val code = runCatching { UsbMonitorNative.kickStart(target.ap, target.client, mode.native) }.getOrDefault(-1)
+        // A newer kick owns the stop bookkeeping: cancel a pending one-shot's
+        // delayed stop so it can never kill this kick instead of its own.
+        oneshotStopJob?.cancel()
+        val code = runCatching { UsbMonitorNative.kickStart(target.ap, target.client, mode.native, intensity.native) }
+            .getOrDefault(-1)
         if (code >= 0) {
             // A replaced kick's stop precedes the new start in the timeline —
             // the old loop's frames survive only in this one-shot read.
@@ -1221,8 +1233,23 @@ class ScanForegroundService : Service() {
             if (replaced > 0)
                 logMonitorEvent(KICK_STOP_EVENT, "frames=$replaced reason=replaced")
             logMonitorEvent(KICK_START_EVENT,
-                "ap=${target.ap} client=${if (target.broadcast) "all" else target.client} mode=${mode.label}")
-            _monitorState.update { it.copy(kick = KickState(target.ap, target.client, mode.label)) }
+                "ap=${target.ap} client=${if (target.broadcast) "all" else target.client} mode=${mode.label} intensity=${intensity.label}")
+            val started = KickState(target.ap, target.client, mode.label, intensity.label)
+            _monitorState.update { it.copy(kick = started) }
+            if (intensity == MonitorKickIntensity.ONE_SHOT) {
+                // The native loop already stopped itself; this only joins it,
+                // reads the true frame count and closes the log entry. The
+                // identity check keeps a delayed stop from touching a newer
+                // kick started within the window.
+                oneshotStopJob = serviceScope.launch {
+                    delay(600)
+                    if (_monitorState.value.kick == started) {
+                        val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+                        logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=oneshot")
+                        _monitorState.update { it.copy(kick = null) }
+                    }
+                }
+            }
         }
         return code
     }
@@ -1232,6 +1259,9 @@ class ScanForegroundService : Service() {
      * the frames it sent and clears [MonitorUiState.kick]; works also after
      * the capture ended (native keeps the counter alive). */
     fun kickStop(): Int {
+        // A one-shot's delayed bookkeeping is obsolete the moment the user
+        // stops explicitly — the reason=user entry below is the record.
+        oneshotStopJob?.cancel()
         // No kick in the state = nothing to stop (the capture-end path keeps
         // its own condition and calls native itself): return early rather
         // than log a spurious stop.
