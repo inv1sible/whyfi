@@ -2,6 +2,7 @@ package com.whyfi.app.usbmon
 
 import android.content.Context
 import android.os.SystemClock
+import com.whyfi.app.data.SettingsRepository
 import com.whyfi.app.report.ReportPdf
 import com.whyfi.app.scan.MonitorUiState
 import java.io.File
@@ -423,11 +424,24 @@ object MonitorMission {
         val receiverFixes = evidence.receiverFixes
         val samplesByMac = geoSamples.groupBy { it.mac }
         val deviceSamplesByMac = deviceSamples.groupBy { it.mac }
-        val targetMacs = evidence.targets.sorted()
-        val estimates = targetMacs.associateWith { MonitorLocalization.estimate(samplesByMac[it].orEmpty()) }
+        // Filtered below (hidden APs) — targets too: an agency AP's pinned
+        // position must not appear in the maps either.
+        val targetMacsAll = evidence.targets.sorted()
 
         val savedDevices = evidence.inventoryAt()
         val allDevices = savedDevices.ifEmpty { state.devices.map { it.first } }
+            // Hidden APs never appear in the report (user, 2026-12-23: they
+            // are agency equipment — the PDF must not name, count or place
+            // them). The JSONL log, the PCAP and the backend upload keep
+            // them; only this document excludes. Applied before every
+            // derived value so counts, tables, targets and position maps all
+            // agree.
+            .let { all ->
+                val hidden = MonitorApVisibility.hiddenMacs(SettingsRepository(context).monitorHiddenApMacs, all)
+                if (hidden.isEmpty()) all else all.filterNot { it.mac in hidden }
+            }
+        val targetMacs = targetMacsAll.filterNot { it in allDevices.mapTo(HashSet()) { d -> d.mac } }
+        val estimates = targetMacs.associateWith { MonitorLocalization.estimate(samplesByMac[it].orEmpty()) }
         val currentGuesses = state.devices.associate { it.first.mac to it.second }
         val vendors = runCatching { context.assets.open("oui.tsv").use { OuiTable.read(it) } }.getOrNull()
         val reportDevices = allDevices.map { device ->

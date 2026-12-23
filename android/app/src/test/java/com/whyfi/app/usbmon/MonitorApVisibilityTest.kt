@@ -31,6 +31,27 @@ class MonitorApVisibilityTest {
         assertTrue(MonitorApVisibility.isHidden(device(unnamed.mac, "New name"), hidden))
     }
 
+    @Test fun hiddenMacsResolvesKeysAgainstTheInventoryAndKeepsOnlyAps() {
+        // The mission PDF's exclusion list (user, 2026-12-23): agency APs must
+        // not pop up in a report. An ssid: key hides every matching AP, a bare
+        // mac hides that BSSID, clients never hide, and an ssid that only
+        // surfaced after hiding is still matched (resolve's upgrade).
+        val agencyAp = device("00:11:22:33:44:55", "Agency Net")
+        val agencySecond = device("00:11:22:33:44:66", "Agency Net")
+        val normal = device("00:11:22:33:44:77", "Cafe WiFi")
+        val agencyClient = device("00:11:22:33:44:88", "", SniffedDevices.ROLE_CLIENT)
+        val devices = listOf(agencyAp, agencySecond, normal, agencyClient)
+        assertEquals(
+            setOf("00:11:22:33:44:55", "00:11:22:33:44:66"),
+            MonitorApVisibility.hiddenMacs(setOf("ssid:Agency Net"), devices))
+        // A legacy bare-BSSID key upgraded once the SSID became known: both
+        // BSSIDs of the group hide, the client does not.
+        assertEquals(
+            setOf("00:11:22:33:44:55", "00:11:22:33:44:66"),
+            MonitorApVisibility.hiddenMacs(setOf(agencyAp.mac), devices))
+        assertEquals(emptySet<String>(), MonitorApVisibility.hiddenMacs(emptySet(), devices))
+    }
+
     @Test fun legacyBssidHideBecomesWholeSsidGroupWhenNameIsKnown() {
         val first = device("00:11:22:33:44:aa", "Campus WiFi")
         val second = device("00:11:22:33:44:bb", "Campus WiFi")

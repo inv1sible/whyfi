@@ -16,6 +16,17 @@ internal object MonitorApVisibility {
         }
     }
 
+    /** The AP macs [keys] hide in [devices] — the mission PDF's exclusion
+     * list (user, 2026-12-23: hidden APs belong to agencies and must not
+     * pop up in a report). Resolves the keys against the inventory first,
+     * so an ssid: key hides every matching BSSID and a legacy bare-BSSID
+     * key upgrades to its whole SSID group once the name is known; only
+     * APs ever hide. */
+    fun hiddenMacs(keys: Set<String>, devices: List<SniffedDevices.Device>): Set<String> {
+        val resolved = resolve(keys, devices)
+        return devices.filter { it.isAp && isHidden(it, resolved) }.mapTo(linkedSetOf()) { it.mac }
+    }
+
     data class Group(val key: String, val label: String, val count: Int)
 
     fun groups(keys: Set<String>, devices: List<SniffedDevices.Device>): List<Group> =
