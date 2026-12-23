@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -47,7 +48,10 @@ data class TableBadge(val text: String, val color: Color)
  * One pinned-left icon on a row ([DataTableRow.leadingIcons]): an action
  * (clickable — map, kick) or a passive mark (⚠ threat, 👣 co-traveller).
  * Exactly one of [glyph] (emoji/text) and [vector] (drawn, e.g.
- * [MapCardIcon]) is set; [tint] colors a vector mark.
+ * [MapCardIcon]) is set; [tint] colors a vector mark. [spinner] replaces
+ * the glyph with a small progress wheel — the running kick's ⚡ (user,
+ * 2026-12-23): still clickable (tap stops), the description keeps the
+ * semantics.
  */
 data class LeadingIcon(
     val description: String,
@@ -55,6 +59,7 @@ data class LeadingIcon(
     val vector: ImageVector? = null,
     val tint: Color? = null,
     val onClick: (() -> Unit)? = null,
+    val spinner: Boolean = false,
 )
 
 data class DataTableRow(
@@ -308,7 +313,11 @@ private fun LeadingIconButton(icon: LeadingIcon) {
         .clickable(enabled = icon.onClick != null, onClick = icon.onClick ?: {})
         .padding(4.dp)
         .semantics { contentDescription = icon.description }
-    if (icon.vector != null) {
+    if (icon.spinner) {
+        // The running-kick wheel: same slot, same tap target — only the
+        // glyph is replaced (see LeadingIcon.spinner).
+        CircularProgressIndicator(strokeWidth = 2.dp, modifier = modifier.size(18.dp))
+    } else if (icon.vector != null) {
         Image(
             imageVector = icon.vector,
             contentDescription = null,  // on the semantics wrapper

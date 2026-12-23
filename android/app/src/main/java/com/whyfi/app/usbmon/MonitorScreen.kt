@@ -196,6 +196,10 @@ private fun MonitorWorkspace(
     // restarts a running kick live, so nothing is persisted (user 2026-12-22).
     var kickMode by rememberSaveable { mutableStateOf(MonitorKickMode.DEAUTH.name) }
     val kickModeNow = MonitorKickMode.entries.firstOrNull { it.name == kickMode } ?: MonitorKickMode.DEAUTH
+    // Intensity (user, 2026-12-23): 1x / continuous / aggressive — session
+    // state like the mode, cycled from the burger menu's Kick section.
+    var kickIntensity by rememberSaveable { mutableStateOf(MonitorKickIntensity.CONTINUOUS.name) }
+    val kickIntensityNow = MonitorKickIntensity.entries.firstOrNull { it.name == kickIntensity } ?: MonitorKickIntensity.CONTINUOUS
     var autoUpdate by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(NearbySort.RSSI.name) }
     val nearbySort = NearbySort.entries.firstOrNull { it.name == sortName } ?: NearbySort.RSSI
@@ -954,6 +958,7 @@ private fun MonitorWorkspace(
                 replaying = replaying,
                 kicking = if (replaying) null else state.kick,
                 kickMode = kickModeNow,
+                kickIntensity = kickIntensityNow,
                 onIgnoreThreat = { key ->
                     threatsIgnored = if (key in threatsIgnored) threatsIgnored - key else threatsIgnored + key
                     settingsRepository.monitorThreatsIgnored = threatsIgnored
@@ -988,15 +993,51 @@ private fun MonitorWorkspace(
                         // gives way — stop() also closes its UI.
                         if (hunt.showing) hunt.stop()
                         scope.launch {
-                            val code = withContext(Dispatchers.IO) { service?.kickStart(target, kickModeNow) } ?: -1
+                            val code = withContext(Dispatchers.IO) { service?.kickStart(target, kickModeNow, kickIntensityNow) } ?: -1
                             Toast.makeText(context, MonitorKickUi.startToast(target, kickModeNow, code), Toast.LENGTH_SHORT).show()
                         }
                     }
                 })
+            // A menu cycle of the kick settings (mode or intensity): with no
+            // kick running it only turns the state; with one running it
+            // restarts it live in the new settings — kickStart replaces the
+            // running kick itself and refuses (-2) before touching it, so a
+            // refused restart leaves the old kick running and BOTH settings
+            // unchanged (the v178 chip ruling, extended to intensity).
+            // Parses the live strings, not the composed nows (the
+            // estimateMethod pattern): two taps before a recomposition must
+            // not both cycle the same stale value.
+            fun cycleKickSetting(compute: (MonitorKickMode, MonitorKickIntensity) ->
+                Pair<MonitorKickMode, MonitorKickIntensity>) {
+                val curMode = MonitorKickMode.entries.firstOrNull { it.name == kickMode } ?: MonitorKickMode.DEAUTH
+                val curIntensity = MonitorKickIntensity.entries.firstOrNull { it.name == kickIntensity }
+                    ?: MonitorKickIntensity.CONTINUOUS
+                val (nextMode, nextIntensity) = compute(curMode, curIntensity)
+                val active = state.kick
+                if (active == null) {
+                    kickMode = nextMode.name
+                    kickIntensity = nextIntensity.name
+                } else {
+                    val target = MonitorKick.Target(active.ap, active.client)
+                    scope.launch {
+                        val code = withContext(Dispatchers.IO) {
+                            service?.kickStart(target, nextMode, nextIntensity)
+                        } ?: -1
+                        // Both settings follow only a start that went live.
+                        val settled = MonitorKickUi.modeAfterRestart(curMode, nextMode, code)
+                        kickMode = settled.name
+                        val settledIntensity = if (code >= 0) nextIntensity else curIntensity
+                        kickIntensity = settledIntensity.name
+                        Toast.makeText(context, MonitorKickUi.startToast(target, nextMode, code), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The filter menu (burger) left of the single search line.
                 NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
+                    kickMode = kickModeNow, onKickMode = { cycleKickSetting { m, i -> m.next() to i } },
+                    kickIntensity = kickIntensityNow, onKickIntensity = { cycleKickSetting { m, i -> m to i.next() } },
                     matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
                     onMatchesFirst = {
                         focusedKinds = emptySet(); matchesFirst = !matchesFirst
@@ -1027,30 +1068,6 @@ private fun MonitorWorkspace(
                     })
                 OutlinedTextField(netOpsQuery, { netOpsQuery = it }, Modifier.weight(1f),
                     placeholder = { Text("Search ${netOpsRows.size} devices…") }, singleLine = true)
-                // ⚡ The kick's mode chip, like the map's ◎ chip (user
-                // 2026-12-22): cycles deauth → CSA → both. While a kick
-                // runs, cycling restarts it in the new mode (live comparison
-                // on the same target) — kickStart replaces the running kick
-                // itself, and refuses (-2) before touching it, so a refused
-                // restart leaves the old mode running and the chip unchanged.
-                com.whyfi.app.mission.MapLayerChip("⚡ Kick: ${kickModeNow.label}", true) {
-                    // Parse the live string, not the composed kickModeNow (the
-                    // estimateMethod pattern): two taps before a recomposition
-                    // would otherwise both cycle the same stale mode.
-                    val cur = MonitorKickMode.entries.firstOrNull { it.name == kickMode } ?: MonitorKickMode.DEAUTH
-                    val next = cur.next()
-                    val active = state.kick
-                    if (active == null) kickMode = next.name
-                    else {
-                        val target = MonitorKick.Target(active.ap, active.client)
-                        scope.launch {
-                            val code = withContext(Dispatchers.IO) { service?.kickStart(target, next) } ?: -1
-                            // The chip follows only a start that went live.
-                            kickMode = MonitorKickUi.modeAfterRestart(cur, next, code).name
-                            Toast.makeText(context, MonitorKickUi.startToast(target, next, code), Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
             }
         }
         if (selected != MonitorTab.MISSIONS && selected != MonitorTab.SETUP) {
@@ -1601,6 +1618,7 @@ private fun NetOpsTable(
     /** The running continuous kick ([MonitorUiState.kick]): both of its
      * ends (the AP, and the client of a pair kick) carry the row mark. */
     kicking: KickState? = null,
+    kickIntensity: MonitorKickIntensity = MonitorKickIntensity.CONTINUOUS,
     /** The mode the next start uses (the search line's mode chip). */
     kickMode: MonitorKickMode = MonitorKickMode.DEAUTH,
     onOpenMap: (String) -> Unit = {},
@@ -1638,8 +1656,9 @@ private fun NetOpsTable(
                     threatNotes[device.mac], twinNotes[device.mac], coTravelNotes[device.mac],
                     // The running kick marks both of its ends; the empty
                     // client of a whole-BSS kick matches no real mac.
-                    kicking?.takeIf { device.mac == it.ap || (it.client.isNotEmpty() && device.mac == it.client) }
-                        ?.let { "⚡ kicking (${it.modeLabel})" },
+                    MonitorKickUi.activityNote(kicking?.takeIf {
+                        device.mac == it.ap || (it.client.isNotEmpty() && device.mac == it.client)
+                    }?.ap, kicking?.client, kicking?.modeLabel ?: "", kicking?.intensityLabel ?: ""),
                 )
                 DataTableRow(
                     key = device.mac,
@@ -1656,10 +1675,14 @@ private fun NetOpsTable(
                         // never without a live capture to transmit on.
                         val kickTarget = if (kickEnabled && !replaying) MonitorKick.target(row, aps) else null
                         if (kickTarget != null) {
+                            // The running kick's ends show a spinning wheel
+                            // instead of ⚡ (user, 2026-12-23); the tap target
+                            // stays (stop this kick).
+                            val spinning = MonitorKickUi.rowIsActive(kicking?.ap, kicking?.client, device.mac)
                             add(LeadingIcon(
-                                if (kickTarget.broadcast) "Kick — continuous ${kickMode.label} to this AP's whole BSS"
-                                else "Kick — continuous ${kickMode.label} from its AP to this client",
-                                glyph = "⚡", onClick = { onKick(row) }))
+                                if (kickTarget.broadcast) "Kick — ${kickMode.label} (${kickIntensity.label}) to this AP's whole BSS"
+                                else "Kick — ${kickMode.label} (${kickIntensity.label}) from its AP to this client",
+                                glyph = "⚡", onClick = { onKick(row) }, spinner = spinning))
                         }
                         if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
                         if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
@@ -1713,6 +1736,10 @@ private fun NetOpsFilterMenu(
     onCoTravelAlerts: () -> Unit,
     threatsAlerts: Boolean,
     onThreatsAlerts: () -> Unit,
+    kickMode: MonitorKickMode,
+    onKickMode: () -> Unit,
+    kickIntensity: MonitorKickIntensity,
+    onKickIntensity: () -> Unit,
     onSet: (Set<MonitorNetOpsFilter.Filter>) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -1766,6 +1793,14 @@ private fun NetOpsFilterMenu(
                 }, "👣 ≥ $coTravelMinPlaces places")
                 MenuChip(coTravelAlerts, onCoTravelAlerts, "🔔 With me alerts")
                 MenuChip(threatsAlerts, onThreatsAlerts, "🔔 Threat alerts")
+                HorizontalDivider()
+                MenuSection("Kick")
+                // Cyclers, not toggles (the ⏱ pattern): the label carries
+                // the state, the tap advances it. While a kick runs, a cycle
+                // restarts it live in the new setting (MonitorScreen's
+                // cycleKickSetting).
+                MenuChip(false, onKickMode, "⚡ Kick: ${kickMode.label}")
+                MenuChip(false, onKickIntensity, "⚡ Intensity: ${kickIntensity.label}")
             }
         }
     }
