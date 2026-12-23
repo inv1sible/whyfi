@@ -66,4 +66,18 @@ class MonitorKickUiTest {
         assertEquals(MonitorKickMode.CSA,
             MonitorKickUi.modeAfterRestart(MonitorKickMode.DEAUTH, MonitorKickMode.CSA, 0))
     }
+
+    @Test
+    fun activityNoteNamesModeAndIntensityForBothEndsOfTheKick() {
+        assertEquals("⚡ kicking (deauth, aggressive)",
+            MonitorKickUi.activityNote("aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", "deauth", "aggressive"))
+        assertEquals("⚡ kicking (CSA, 1x)",
+            MonitorKickUi.activityNote("11:22:33:44:55:66", "aa:bb:cc:dd:ee:ff", "CSA", "1x"))
+    }
+
+    @Test
+    fun activityNoteIsNullWhenNoKickRuns() {
+        assertEquals(null, MonitorKickUi.activityNote(null, null, "deauth", "continuous"))
+        assertEquals(null, MonitorKickUi.activityNote("", "", "deauth", "continuous"))
+    }
 }

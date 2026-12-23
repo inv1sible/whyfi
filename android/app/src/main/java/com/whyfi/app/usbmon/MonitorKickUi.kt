@@ -40,4 +40,10 @@ object MonitorKickUi {
      * the old kick running, so the chip stays on [current]. */
     fun modeAfterRestart(current: MonitorKickMode, attempted: MonitorKickMode, code: Int): MonitorKickMode =
         if (code >= 0) attempted else current
+
+    /** The Activity-cell note for a running kick: null when [ap] is null
+     * (no kick); otherwise both ends of the kick carry mode and intensity
+     * (user, 2026-12-23). */
+    fun activityNote(ap: String?, client: String?, modeLabel: String, intensityLabel: String): String? =
+        ap?.takeIf { it.isNotBlank() }?.let { "⚡ kicking ($modeLabel, $intensityLabel)" }
 }

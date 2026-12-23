@@ -74,7 +74,9 @@ import java.util.concurrent.atomic.AtomicReference
 /** ⚡ The live continuous kick ([ScanForegroundService.kickStart]), for the
  * Net ops status. [client] empty = the AP's whole BSS; [modeLabel] is
  * [MonitorKickMode.label]. */
-data class KickState(val ap: String, val client: String, val modeLabel: String)
+/** The kick's intensity label too (user, 2026-12-23) — set once the
+ * service passes an intensity through (Task 2); "" until then. */
+data class KickState(val ap: String, val client: String, val modeLabel: String, val intensityLabel: String = "")
 
 data class MonitorUiState(
     val running: Boolean = false,
