@@ -80,6 +80,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Only the known Realtek installer identity, never arbitrary
+                 storage. Android asks before whyfi handles the attachment. -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_zero_cd_devices" />
             <!-- Deep link for setup: a whyfi-setup:{json} link (or shared text
                  starting with "whyfi-setup:") opens the app and auto-configures
                  the backend URL + sensor token. The web UI can generate a

@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
@@ -86,7 +85,7 @@ fun UsbMonitorTestDialog(
     val scope = rememberCoroutineScope()
     val usbManager = remember { context.getSystemService(Context.USB_SERVICE) as UsbManager }
 
-    var usbDevices by remember { mutableStateOf(usbManager.deviceList.values.toList()) }
+    var usbDevices by rememberUsbDevices(usbManager)
     var running by remember { mutableStateOf(false) }
     // Inline, the card can fold or the tab change mid-test: stop the probe
     // with the screen instead of leaving it running unseen.
@@ -212,68 +211,13 @@ fun UsbMonitorTestDialog(
         switching = true
         switchStatus = null
         scope.launch {
-            // TEST UNIT READY first, its answer ignored: a freshly enumerated
-            // mass-storage device answers the first command with CHECK
-            // CONDITION (unit attention), so an eject judged on its own
-            // status byte reads as "refused" (bench report 2026-12-22).
-            val detail = withContext(Dispatchers.IO) { runCatching {
-                if (!usbManager.hasPermission(cdDevice) && !requestPermission(context, usbManager, cdDevice))
-                    return@withContext "USB permission denied"
-                val connection = usbManager.openDevice(cdDevice) ?: return@withContext "openDevice returned null"
-                try {
-                    // The mass-storage (BBB) interface: class 8, subclass 6,
-                    // protocol 0x50.
-                    val msc = (0 until cdDevice.interfaceCount)
-                        .map { cdDevice.getInterface(it) }
-                        .firstOrNull { it.interfaceClass == 8 && it.interfaceSubclass == 6 && it.interfaceProtocol == 0x50 }
-                        ?: return@withContext "no mass-storage interface — not a ZeroCD stick"
-                    if (!connection.claimInterface(msc, true)) return@withContext "claimInterface failed"
-                    val out = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
-                        .firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
-                        ?: return@withContext "no bulk-OUT endpoint"
-                    val inp = (0 until msc.endpointCount).map { msc.getEndpoint(it) }
-                        .firstOrNull { it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
-                        ?: return@withContext "no bulk-IN endpoint"
-                    var tag = 0x57464920  // "WFI "
-                    connection.bulkTransfer(out, UsbZeroCd.unitReadyCbw(tag), 31, 5_000)
-                    val csw = ByteArray(13)
-                    connection.bulkTransfer(inp, csw, 13, 5_000)   // outcome ignored (unit attention)
-                    tag++
-                    val sent = connection.bulkTransfer(out, UsbZeroCd.ejectCbw(tag), 31, 5_000)
-                    if (sent != 31) return@withContext "eject not accepted by the stick ($sent bytes sent)"
-                    // Some sticks re-enumerate the moment the eject lands, so
-                    // a missing confirmation is not a failure — the poll below
-                    // is the judge.
-                    val got = connection.bulkTransfer(inp, csw, 13, 5_000)
-                    when {
-                        got == 13 && UsbZeroCd.cswOk(csw, tag) -> null
-                        got == 13 -> "eject sent, the stick answered status ${csw[12]} (not good) — checking whether it switched anyway"
-                        else -> "eject sent without confirmation — checking whether it switched anyway"
-                    }
-                } finally {
-                    connection.close()
-                }
-            }.getOrElse { it.message ?: it.javaClass.simpleName } }
-            // Judge by the re-enumeration, not the status byte: poll until the
-            // CD is gone and a Wi-Fi-mode Realtek device is attached.
-            var arrived: UsbDevice? = null
-            repeat(20) {
-                if (it > 0) delay(500)   // give the stick a moment first
-                val now = usbManager.deviceList.values.toList()
-                val cdGone = now.none { d -> UsbZeroCd.isZeroCd(d.vendorId, d.productId) }
-                arrived = now.firstOrNull { d ->
-                    d.vendorId == UsbZeroCd.REALTEK_VENDOR && !UsbZeroCd.isZeroCd(d.vendorId, d.productId)
-                }?.takeIf { cdGone }
-                if (arrived != null) return@repeat
-            }
-            usbDevices = usbManager.deviceList.values.toList()
-            switching = false
-            if (arrived != null) {
-                switchStatus = "Switched — testing ${describe(arrived!!)}…"
-                if (thenTest) startTest(arrived!!)
-            } else {
-                switchStatus = (detail ?: "eject sent, but the stick did not re-enumerate as a Wi-Fi adapter") +
-                    ". Replug it, or send a report."
+            try {
+                val result = UsbZeroCdSwitcher.switch(context, usbManager, cdDevice)
+                usbDevices = usbManager.deviceList.values.toList()
+                switchStatus = result.message
+                result.device?.let { if (thenTest) startTest(it) }
+            } finally {
+                switching = false
             }
         }
     }
@@ -439,7 +383,7 @@ internal fun usbChip(vendorId: Int, productId: Int): String? = when ("%04x:%04x"
     "0bda:8813" -> "RTL8814AU (in testing)"
     "0bda:b812", "0bda:b82c" -> "RTL8812BU/8822BU (not supported yet)"
     "0bda:c811", "0bda:c820" -> "RTL8811CU/8821CU (not supported yet)"
-    "0bda:1a2b" -> "Realtek in CD-ROM mode (switch it in the test dialog)"
+    "0bda:1a2b" -> "Realtek in CD-ROM mode (automatically preparing Wi-Fi)"
     "a69c:5725" -> "AIC8800 family (not supported by whyfi)"
     "0bda:b852", "0bda:b85a", "0bda:a85b", "0bda:b83a", "35bc:0100", "35bc:0108",
     "0586:3428", "0b05:1a62", "0db0:6931", "0db0:f0c8", "2001:3327",
@@ -468,6 +412,7 @@ internal fun describe(device: UsbDevice): String =
 /** Android's USB permission dialog, as a suspend call. */
 internal suspend fun requestPermission(context: Context, usbManager: UsbManager, device: UsbDevice): Boolean =
     suspendCancellableCoroutine { cont ->
+        val action = "$ACTION_USB_PERMISSION.${device.deviceId}"
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 runCatching { context.unregisterReceiver(this) }
@@ -475,14 +420,14 @@ internal suspend fun requestPermission(context: Context, usbManager: UsbManager,
             }
         }
         ContextCompat.registerReceiver(
-            context, receiver, IntentFilter(ACTION_USB_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED,
+            context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         cont.invokeOnCancellation { runCatching { context.unregisterReceiver(receiver) } }
         // Explicit (package-scoped) intent: required for a mutable PendingIntent
         // on Android 14+, and mutable so the system can add the grant extras.
-        val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
+        val intent = Intent(action).setPackage(context.packageName)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-        usbManager.requestPermission(device, PendingIntent.getBroadcast(context, 0, intent, flags))
+        usbManager.requestPermission(device, PendingIntent.getBroadcast(context, device.deviceId, intent, flags))
     }
 
 /** An app may read its own process's log lines; this captures devourer's

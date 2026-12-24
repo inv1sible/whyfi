@@ -148,8 +148,12 @@ private fun MonitorWorkspace(
     val usbManager = remember { context.getSystemService(Context.USB_SERVICE) as UsbManager }
     val emptyState = remember { kotlinx.coroutines.flow.MutableStateFlow(MonitorUiState()) }
     val state by (service?.monitorState ?: emptyState).collectAsState()
-    var usbDevices by remember { mutableStateOf(usbManager.deviceList.values.toList()) }
+    var usbDevices by rememberUsbDevices(usbManager)
     var selectedDevice by remember { mutableStateOf(usbDevices.firstOrNull()) }
+    LaunchedEffect(usbDevices) {
+        if (usbDevices.none { it.deviceId == selectedDevice?.deviceId })
+            selectedDevice = usbDevices.firstOrNull()
+    }
     val allChannels = remember { UsbMonitorNative.DEFAULT_CHANNELS.toSet() }
     var channels by remember { mutableStateOf(settingsRepository.monitorChannels.intersect(allChannels).ifEmpty { allChannels }) }
     var allMode by rememberSaveable { mutableStateOf(true) }

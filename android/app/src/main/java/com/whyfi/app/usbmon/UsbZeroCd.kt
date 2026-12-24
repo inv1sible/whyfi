@@ -7,7 +7,7 @@ package com.whyfi.app.usbmon
  * usb_modeswitch's job; on Android the app owns the fd and does it itself —
  * an SCSI START STOP UNIT eject over the stick's mass-storage interface, then
  * the device re-enumerates and shows up as its Wi-Fi id (e.g. `0bda:8812`).
- * Pure bytes and ids here; the bulk transfer lives in the test dialog.
+ * Pure bytes and ids here; the bulk transfer lives in UsbZeroCdSwitcher.
  */
 object UsbZeroCd {
 
@@ -16,6 +16,21 @@ object UsbZeroCd {
 
     fun isZeroCd(vendorId: Int, productId: Int): Boolean =
         vendorId == REALTEK_VENDOR && productId == ZERO_CD_PRODUCT
+
+    data class Device(val id: Int, val vendorId: Int, val productId: Int)
+
+    /** A newly enumerated NIC, never an adapter that was already present.
+     * TP-Link uses its own vendor ID after leaving Realtek's installer mode.
+     * Ambiguous arrivals do not select an arbitrary device. */
+    fun switchedDevice(cdId: Int, beforeIds: Set<Int>, attached: List<Device>): Device? {
+        if (attached.any { it.id == cdId }) return null
+        return attached.filter { it.id !in beforeIds && when (it.vendorId) {
+            REALTEK_VENDOR -> it.productId in setOf(0x8812, 0x881a, 0x881b, 0x881c,
+                0x0811, 0x0821, 0xa811, 0x8813, 0xb852, 0xb85a, 0xa85b, 0xb83a)
+            0x35bc -> it.productId in setOf(0x0100, 0x0108)
+            else -> false
+        } }.singleOrNull()
+    }
 
     /** 31-byte SCSI command block wrapper for START STOP UNIT with LOEJ=1
      * (eject), no data phase, host→device. The 13-byte CSW comes back on the

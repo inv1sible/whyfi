@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
 import com.whyfi.app.data.FavoritesRepository
 import com.whyfi.app.data.SettingsRepository
 import com.whyfi.app.data.ThemePreference
@@ -37,6 +38,7 @@ import com.whyfi.app.mission.MissionTarget
 import com.whyfi.app.scan.RadioKind
 import com.whyfi.app.usbmon.MonitorScreen
 import com.whyfi.app.usbmon.AdapterSettings
+import com.whyfi.app.usbmon.UsbZeroCdAutoSwitch
 import com.whyfi.app.scan.MonitorUiState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var favoritesRepository: FavoritesRepository
     private lateinit var missionController: MissionController
+    private lateinit var usbModeSwitch: UsbZeroCdAutoSwitch
 
     // Set from handleSetupIntent (onCreate/onNewIntent, not a Composable
     // context), read from setContent's tree below — mutableStateOf still
@@ -64,6 +67,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        usbModeSwitch = ViewModelProvider(this)[UsbZeroCdAutoSwitch::class.java]
         settingsRepository = SettingsRepository(applicationContext)
         favoritesRepository = FavoritesRepository(applicationContext)
         // Constructed here, not per-screen, so a tracking session (see
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        usbModeSwitch.scanAttached()
         handleSetupIntent(intent)
     }
 

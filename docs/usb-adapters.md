@@ -54,11 +54,22 @@ Full chip list: [devourer README](https://github.com/OpenIPC/devourer#supported-
 Some Realtek sticks enumerate first as a virtual installer CD
 (USB ID `0bda:1a2b`, product name "Realtek DISK") and only re-enumerate as
 the Wi-Fi adapter once the CD is ejected. On a PC that is usb_modeswitch's
-job; whyfi does it in the app: the USB monitor test offers a **"Switch to
-Wi-Fi mode"** button on such a stick — after it, refresh the device list
-and pick the new (Wi-Fi) entry. A capture started against the CD entry
+job; whyfi now prepares that known CD-mode identity automatically when it
+is attached or when the app opens with it connected. Allow Android to open
+whyfi for this device and grant USB access when prompted. The device list
+refreshes when the stick reappears as Wi-Fi (including TP-Link's
+`35bc:0108` identity); switching does not start a capture or diagnostic test.
+Android may ask for USB access again for the Wi-Fi identity when it is used.
+If permission is denied or preparation fails, the app reports the result
+without repeatedly prompting; replug the adapter or use **Switch & Test**
+in USB Settings for a manual attempt. A capture started against the CD entry
 fails with `NetDevOpen` and is refused up front with a hint instead
 (bench report 2026-12-22, Pixel 10a).
+
+Automatic preparation still needs a physical-phone check: plug in with whyfi
+closed and with it already open, grant USB access, and confirm the Wi-Fi
+identity replaces the CD entry without Refresh. Also deny access once and
+confirm there is no repeated prompt; replugging should allow a new attempt.
 
 ### Not supported
 

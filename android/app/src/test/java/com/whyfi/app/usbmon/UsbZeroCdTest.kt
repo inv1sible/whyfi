@@ -13,6 +13,30 @@ import org.junit.Test
 class UsbZeroCdTest {
 
     @Test
+    fun recognizesTpLinkAfterTheInstallerDisappears() {
+        val cd = UsbZeroCd.Device(1, 0x0bda, 0x1a2b)
+        val wifi = UsbZeroCd.Device(2, 0x35bc, 0x0108)
+        assertEquals(wifi, UsbZeroCd.switchedDevice(cd.id, setOf(cd.id), listOf(wifi)))
+        assertEquals(null, UsbZeroCd.switchedDevice(cd.id, setOf(cd.id), listOf(cd, wifi)))
+    }
+
+    @Test
+    fun doesNotMistakeExistingAdaptersOrOtherStorageForTheSwitchedStick() {
+        val existing = UsbZeroCd.Device(2, 0x0bda, 0x8812)
+        val storage = UsbZeroCd.Device(3, 0x1234, 0x5678)
+        val ethernet = UsbZeroCd.Device(4, 0x0bda, 0x8153)
+        assertEquals(null, UsbZeroCd.switchedDevice(1, setOf(1, 2), listOf(existing, storage, ethernet)))
+    }
+
+    @Test
+    fun acceptsRealtekButRejectsAmbiguousArrivals() {
+        val realtek = UsbZeroCd.Device(2, 0x0bda, 0x8812)
+        val tplink = UsbZeroCd.Device(3, 0x35bc, 0x0108)
+        assertEquals(realtek, UsbZeroCd.switchedDevice(1, setOf(1), listOf(realtek)))
+        assertEquals(null, UsbZeroCd.switchedDevice(1, setOf(1), listOf(realtek, tplink)))
+    }
+
+    @Test
     fun recognizesTheZeroCdId() {
         assertTrue(UsbZeroCd.isZeroCd(0x0bda, 0x1a2b))
         assertFalse(UsbZeroCd.isZeroCd(0x0bda, 0x8812))   // the Wi-Fi id it becomes

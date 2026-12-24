@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 0bda:1a2b: Realtek-based Wi-Fi stick in installer/CD mode. -->
+    <usb-device vendor-id="3034" product-id="6699" />
+</resources>
