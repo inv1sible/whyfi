@@ -1,4 +1,6 @@
-# whyfi
+# whyfi — Wireless Hunting. Your Field Intelligence.
+
+**Ask questions of the wireless world. Understand how it works.**
 
 **Find, track, locate and infiltrate** the radios around you, for authorized
 assessments. whyfi turns an Android phone into a field survey tool for Wi-Fi,
@@ -8,6 +10,10 @@ activity, follow a signal with Hunt, and take home mission reports and PCAPs.
 
 The app works on its own. An optional self-hosted server adds shared history,
 web maps, heatmaps, localization, mission uploads and app distribution.
+
+The name began with **why?** — a play on Wi-Fi and the idea of asking
+questions about wireless signals: what is happening over the air, why does
+it happen, and how does it work?
 
 <table>
 <tr>
