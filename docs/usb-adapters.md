@@ -108,8 +108,9 @@ location fix. Missing signal values must remain missing.
 
 RTL8852BU/8832BU adapters deliver RSSI through a separate, paired PPDU status
 report. whyfi decodes that format separately from the RTL8812AU family's
-in-frame PHY report. Native regression tests cover both formats; the fix still
-needs a new capture on a physical phone. Older missions that saved no RSSI
+in-frame PHY report. Native regression tests cover both formats, and a
+subsequent TP-Link capture confirmed saved RSSI paired with receiver fixes.
+Each new driver revision still needs a physical-phone check. Older missions that saved no RSSI
 cannot recover those measurements from the plain 802.11 PCAP.
 
 ## RSSI build guard and driver updates
@@ -118,16 +119,22 @@ Every Android `preBuild` runs `testNativeRssi`, including APK assembly and
 unit-test builds. A failed native RSSI check fails Gradle, so the normal
 builder watcher does not publish an APK. Run it separately with
 `gradle :app:testNativeRssi` in the Android builder, or
-`sh android/check-native-rssi.sh` with a host C++20 compiler and CMake.
+`sh android/check-native-rssi.sh` with a host C++20 compiler.
 
-The guard exercises Kestrel's PHY parser and the same patched Jaguar parser
+The guard exercises Kestrel's PHY parser and the same upstream Jaguar parser
 compiled into the APK, checking CCK/OFDM/HE readings and missing-status rules.
 It does not replace physical checks on each adapter/chip and band.
 
-The driver remains pinned to `fd9bdaf`. Upstream's
+The driver is pinned to `f7d939a` (2026-12-25), replacing `fd9bdaf`. Upstream's
 [CCK fix #629](https://github.com/OpenIPC/devourer/pull/629), merged on
-2026-12-23, fixes the older Jaguar/ALFA CCK issue. whyfi already handles that
-power through its local AGC bridge. Upstream now normalizes CCK power inside
-the parser and clears fields used by that bridge; an unadapted update would
-lose CCK readings again. The parser-to-app guard rejects that combination.
-The TP-Link/Kestrel fix in build 182 addresses a separate PHY-status contract.
+2026-12-23, fixes the older Jaguar/ALFA CCK issue. whyfi now reads that
+normalized single-power value directly; the former local AGC/PWDB parser
+patch has been removed. The parser-to-app guard covers the new contract.
+The TP-Link/Kestrel fix from build 182 is retained for its separate PHY-status
+contract. The EepromManager USB-ID workaround remains necessary.
+
+For the AWUS036ACH family, the upgrade also includes upstream's power-off and
+reset corrections (#627). Upstream USB 2-to-3 switching and BlockAck changes
+for RTL8852C do not target the retained TP-Link RTL8852B adapter. whyfi does
+not invoke those optional USB-speed switches; they are separate from its
+existing CD-to-Wi-Fi preparation. No additional adapter family is enabled.

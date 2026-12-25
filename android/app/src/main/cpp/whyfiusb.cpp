@@ -313,7 +313,6 @@ Device *device(uint64_t k, long long t) {  // caller holds g_sets_mu
 
 using MonitorRssi::isCck;
 using MonitorRssi::frameRssi;
-using MonitorRssi::pwdbRssi;
 
 // Hunt diagnostics since the last huntDiag() call: frame counts and the
 // range each formula gives, to see which one follows the device.
@@ -527,11 +526,11 @@ void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
         if (isCck(a)) { dg.cck++; range(rssi, dg.minCck, dg.maxCck); }
         else {
             dg.ofdm++; range(rssi, dg.minGain, dg.maxGain);
-            if (signalFormat == MonitorRssi::Format::Jaguar)
-                range(pwdbRssi(a), dg.minPwdb, dg.maxPwdb);
         }
-        dg.lastRate = a.data_rate; dg.lastAgc = a.ppdu_type; dg.lastGainA = a.rssi[0];
-        dg.lastPwdb = static_cast<uint8_t>(a.evm[2]);
+        // Keep the diagnostic array shape; AGC/PWDB are no longer passed
+        // through unrelated fields by the old local parser patch.
+        dg.lastRate = a.data_rate; dg.lastAgc = -1; dg.lastGainA = a.rssi[0];
+        dg.lastPwdb = -1;
     }
     if (fromHunted && rssi != -1000) {
         g_stats[HUNT_WITH_RSSI]++;
@@ -898,7 +897,7 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
     const auto signalFormat = radio->GetAdapterCaps().generation == devourer::ChipGeneration::Kestrel
         ? MonitorRssi::Format::Kestrel : MonitorRssi::Format::Jaguar;
     trace(signalFormat == MonitorRssi::Format::Kestrel
-        ? "RSSI decoder: Kestrel paired PPDU status" : "RSSI decoder: Jaguar in-frame PHY status");
+        ? "RSSI decoder: Kestrel paired PPDU status" : "RSSI decoder: Jaguar upstream CCK/OFDM status");
 
     g_stats[STAGE] = 4;
     const SelectedChannel first{static_cast<uint8_t>(channels[0]), 0, CHANNEL_WIDTH_20};
@@ -1416,8 +1415,8 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_huntReadings(JNIEnv *env, jobject) {
 }
 
 // Hunt diagnostics since the last call, then reset: [cck, ofdm, minCck,
-// maxCck, minGain, maxGain, minPwdb, maxPwdb, lastRate, lastAgc, lastGainA,
-// lastPwdb, pathA, minA, maxA, pathB, minB, maxB, switches, split on, path
+// maxCck, minGain, maxGain, reserved PWDB range, lastRate, reserved AGC,
+// raw path A, reserved PWDB, pathA, minA, maxA, pathB, minB, maxB, switches, split on, path
 // now, rx chains, path switchable] (dBm; max -1000 = none).
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_huntDiag(JNIEnv *env, jobject) {

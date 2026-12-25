@@ -46,17 +46,8 @@ string(REPLACE "  case 0x0BDA0820:\n" "  case 0x0BDA0811:\n  case 0x0BDA0820:\n"
         DVR_EEPROM_SRC "${DVR_EEPROM_SRC}")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/EepromManager.cpp "${DVR_EEPROM_SRC}")
 
-# whyfi: on 2.4 GHz every signal value read -82 dBm (user's missions,
-# 2026-12-20): devourer passes only gain_trsw from the 8812 PHY status, but
-# for CCK frames (1/2/5.5/11 Mbps) Realtek takes the power from the CCK AGC
-# report (cfosho[0]: LNA and VGA index), and pwdb_all is the OFDM total. The
-# patched copy hands both on in fields unused on Jaguar1: ppdu_type (0xff on
-# pre-AX chips) = CCK AGC report, evm[2] (rxevm_cd, 0 on 8812/8811) =
-# pwdb_all. whyfiusb.cpp's frameRssi() reads them.
-set(DVR_PARSER ${DVR}/src/jaguar1/FrameParser.cpp)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DVR_PARSER})
-set(DVR_PARSER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp)
-include(${CMAKE_CURRENT_SOURCE_DIR}/PatchJaguarRssi.cmake)
+# Jaguar's upstream parser now normalizes CCK power (devourer #629).
+# Compile it directly: no AGC/PWDB bridge through unrelated packet fields.
 
 # --- Kestrel (RTL8852BU/8832BU, Wi-Fi 6) — added for the ZeroCD stick of bench
 # report 2026-12-22 (35bc:0108, TX20U Nano, C8852B). Mirrors devourer's own
@@ -107,6 +98,7 @@ add_library(devourer STATIC
         ${DVR}/src/UsbTransport.cpp
         ${DVR}/src/UsbDeviceLock.cpp
         ${DVR}/src/UsbOpen.cpp
+        ${DVR}/src/Usb3Switch.cpp
         ${DVR}/src/TxMode.cpp
         ${DVR}/src/TxPower.cpp
         ${DVR}/src/LinkHealth.cpp
@@ -130,7 +122,7 @@ add_library(devourer STATIC
         ${DVR}/src/jaguar1/Iqk8812a.cpp
         ${DVR}/src/jaguar1/PhydmWatchdog.cpp
         ${DVR}/src/jaguar1/PowerTracking8812a.cpp
-        ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp
+        ${DVR}/src/jaguar1/FrameParser.cpp
         ${DVR}/src/jaguar1/BbDbgportReader.cpp
         ${DVR}/hal/hal8814a_fw.c
         ${DVR}/hal/Hal8814PwrSeq.c
@@ -139,6 +131,7 @@ add_library(devourer STATIC
         ${DVR}/src/kestrel/HalKestrel.cpp
         ${DVR}/src/kestrel/KestrelFw.cpp
         ${DVR}/src/kestrel/KestrelFwSched.cpp
+        ${DVR}/src/kestrel/KestrelUsb3Switch.cpp
         ${DVR}/src/kestrel/RtlKestrelDevice.cpp
         ${DVR}/hal/hal8852b_fw.c
         $<TARGET_OBJECTS:kestrel_halbb>
@@ -152,7 +145,7 @@ target_compile_definitions(devourer PUBLIC DEVOURER_HAVE_JAGUAR1=1 DEVOURER_HAVE
 target_include_directories(devourer PUBLIC ${DVR}/hal ${DVR}/hal/phydm/rtl8814a ${DVR}/src)
 # Kestrel's C++ side includes the glue headers; the vendored C stays behind them.
 target_include_directories(devourer PRIVATE ${DVR}/hal/halbb/g6 ${DVR}/hal/halrf/g6)
-# The patched EepromManager.cpp / FrameParser.cpp copies resolve their quoted includes from here.
+# The patched EepromManager.cpp resolves its quoted includes from here.
 target_include_directories(devourer PRIVATE ${DVR}/src/jaguar1)
 target_link_libraries(devourer PUBLIC usb1 log)
 

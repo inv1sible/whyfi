@@ -9,27 +9,11 @@ enum class Format { Jaguar, Kestrel };
 
 inline bool isCck(const rx_pkt_attrib &a) { return a.data_rate <= 3; }
 
-// Jaguar's CCK AGC report is carried in ppdu_type by the patched parser.
+// Upstream Jaguar FrameParser converts CCK AGC to one dBm+110 power in A.
+// The other paths are not CCK measurements; ppdu_type is not an AGC report.
 inline int cckRssi(const rx_pkt_attrib &a) {
-    if (!a.physt) return MISSING;
-    const int agc = a.ppdu_type, lna = (agc & 0xE0) >> 5, vga = agc & 0x1F;
-    int dbm;
-    switch (lna) {
-        case 7: dbm = vga <= 27 ? -94 + 2 * (27 - vga) : -94; break;
-        case 6: dbm = -42 + 2 * (2 - vga); break;
-        case 5: dbm = -36 + 2 * (7 - vga); break;
-        case 4: dbm = -30 + 2 * (7 - vga); break;
-        case 3: dbm = -18 + 2 * (7 - vga); break;
-        case 2: dbm = 2 * (5 - vga); break;
-        case 1: dbm = 14 - 2 * vga; break;
-        default: dbm = 20 - 2 * vga; break;
-    }
-    return dbm >= -100 && dbm <= -5 ? dbm : MISSING;
-}
-
-inline int pwdbRssi(const rx_pkt_attrib &a) {
-    if (!a.physt) return MISSING;
-    const int dbm = ((static_cast<uint8_t>(a.evm[2]) >> 1) & 0x7F) - 110;
+    if (!a.physt || a.rssi[0] == 0) return MISSING;
+    const int dbm = static_cast<int>(a.rssi[0]) - 110;
     return dbm >= -100 && dbm <= -5 ? dbm : MISSING;
 }
 

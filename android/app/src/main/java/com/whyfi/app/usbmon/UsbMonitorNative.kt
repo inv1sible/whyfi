@@ -74,8 +74,8 @@ object UsbMonitorNative {
     external fun setHuntSplit(on: Boolean)
 
     /** Hunt diagnostics since the last call, then reset: [cck frames, ofdm
-     * frames, min/max dBm by CCK AGC, by gain_trsw, by pwdb_all, last rate
-     * code, last AGC byte, last gain_trsw A, last pwdb_all, antenna A readings,
+     * frames, min/max decoded CCK dBm, decoded OFDM dBm, two reserved slots,
+     * last rate code, reserved (-1), last raw path A, reserved (-1), antenna A readings,
      * min/max A, antenna B readings, min/max B, antenna switches, aim split on
      * (1/0), path now (-1 both, 0 A, 1 B), RX chains (-1 none running), paths
      * switchable (1/0)]; max -1000 = none. */

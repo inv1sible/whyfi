@@ -64,8 +64,11 @@ int main() {
     rx_pkt_attrib jaguar{};
     jaguar.physt = true;
     jaguar.data_rate = 0;
-    jaguar.ppdu_type = 0x5e; // LNA 2, VGA 30: -50 dBm.
-    expect(frameRssi(jaguar, Format::Jaguar), -50, "Jaguar CCK keeps the AGC formula");
+    jaguar.rssi[0] = 60;
+    jaguar.rssi[1] = 100;
+    expect(frameRssi(jaguar, Format::Jaguar), -50, "Jaguar CCK uses its normalized single power");
+    jaguar.rssi[0] = 200;
+    expect(frameRssi(jaguar, Format::Jaguar), MISSING, "Jaguar CCK does not mask normalized power as gain bits");
     jaguar.data_rate = 4;
     jaguar.rssi[0] = 198; // gain bits 70, high flag set.
     jaguar.rssi[1] = 60;
@@ -73,9 +76,8 @@ int main() {
     jaguar.physt = false;
     expect(frameRssi(jaguar, Format::Jaguar), MISSING, "stale Jaguar gain bytes are ignored");
 
-    // Exercise the real, CMake-patched driver parser, not just hand-built
-    // attributes. A driver update that clears/changes the AGC bridge must
-    // fail here before its APK can be assembled.
+    // Exercise the real upstream driver parser, not just hand-built
+    // attributes. Its CCK normalization must reach the app exactly once.
     FrameParser parser{std::make_shared<Logger>()};
     for (uint8_t rate = 0; rate <= 3; rate++) {
         for (const uint8_t agc : {uint8_t(0xb4), uint8_t(0xff)}) {

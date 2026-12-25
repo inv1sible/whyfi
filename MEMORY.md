@@ -1279,18 +1279,25 @@ the distinction or derive signal values from detection counts.
 
 Regression gate (no radio required): `gradle :app:testNativeRssi` in the
 Android builder, also an automatic dependency of every `preBuild`.
-`sh android/check-native-rssi.sh` runs it with a host C++20 compiler and CMake.
-It covers the actual Kestrel PHY parser and the CMake-patched Jaguar parser
+`sh android/check-native-rssi.sh` runs it with a host C++20 compiler.
+It covers the actual Kestrel PHY parser and the upstream Jaguar parser
 feeding the app decoder, missing status, range checks, and CCK/OFDM/HE behavior.
 The builder image supplies the host compiler. Hardware validation is separate;
 an older mission without RSSI cannot gain it retrospectively.
 
-Upstream `20fb807` (#629, 2026-12-23) fixes Jaguar CCK power inside FrameParser
-and clears `driver_data.cfosho`, which our current AGC bridge reads. Do not
-advance the driver pin without adapting that bridge/decoder together. The
-parser-to-app gate was checked against that newer parser and rejects the
-unadapted combination. The current pin remains `fd9bdaf`; no bulk upgrade was
-made as part of the build-guard work.
+Current driver pin: `f7d939a` (2026-12-25). Upstream `20fb807` (#629) now
+normalizes Jaguar CCK power inside FrameParser. The app consumes path A's
+normalized single power and keeps the `physt` gate. The former local
+AGC/PWDB bridge and PatchJaguarRssi.cmake were removed together; ppdu_type
+and evm[2] must not be interpreted as those legacy debug fields anymore.
+The JNI diagnostic array retains its old shape, with those fields reserved.
+The EepromManager 0bda:0811 patch remains. The native source list includes
+upstream Usb3Switch.cpp and KestrelUsb3Switch.cpp, but whyfi does not invoke
+the optional USB-speed switches or enable another driver family.
+
+Historical: the earlier unadapted `fd9bdaf` -> `20fb807` experiment failed the
+parser-to-app gate. That blocker was resolved by migrating the decoder and
+removing the old parser patch as part of the current driver upgrade.
 
 ## Focus area: place search, circle or polygon (2026-11-11)
 

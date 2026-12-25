@@ -194,8 +194,8 @@ class UsbHuntSource(private val mac: String, private val channel: Int?) : HuntSo
                         val d = UsbMonitorNative.huntDiag()
                         fun r(lo: Long, hi: Long) = if (hi == -1000L) "-" else "$lo..$hi"
                         if (d.size >= 12 && d[0] + d[1] > 0) sink.log(
-                            "hunt usb diag: cck ${d[0]} (agc dBm ${r(d[2], d[3])}), ofdm ${d[1]} (gain dBm ${r(d[4], d[5])}, " +
-                                "pwdb dBm ${r(d[6], d[7])}), last rate ${d[8]} agc ${d[9]} gainA ${d[10]} pwdb ${d[11]}")
+                            "hunt usb diag: cck ${d[0]} (dBm ${r(d[2], d[3])}), ofdm ${d[1]} (dBm ${r(d[4], d[5])}), " +
+                                "last rate ${d[8]} rawA ${d[10]}")
                         if (d.size >= 19 && d[12] + d[15] > 0) sink.log(
                             "hunt usb antennas: A ${d[12]} (dBm ${r(d[13], d[14])}), B ${d[15]} (dBm ${r(d[16], d[17])}), switches ${d[18]}" +
                                 if (d.size >= 23) ", split ${d[19]}, path ${d[20]}, chains ${d[21]}, switchable ${d[22]}" else "")
