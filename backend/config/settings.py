@@ -122,7 +122,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Locked down by default: browsing the API/PWA requires a logged-in Django
 # session (the same admin account created via DJANGO_SUPERUSER_* env vars —
-# there's no separate multi-user system, see AGENT.md/MEMORY.md). The
+# there's no separate multi-user system, see AGENTS.md/MEMORY.md). The
 # Android app's sensor-token auth is layered on top per-view where needed
 # (see scans/views.py's ScanSessionViewSet, distribution/views.py). Only
 # /api/v1/health/ and the login/session endpoints stay public.

@@ -26,7 +26,7 @@ dependencies {
     // Same osmdroid version + cache-dir setup as the whyfi Mission view
     // (android/app/build.gradle.kts + mission/MissionScreen.kt). No Google
     // Maps — no API key, and whyfi deliberately avoids Play Services deps
-    // (see AGENT.md). The tile cache points at context.cacheDir at runtime
+    // (see AGENTS.md). The tile cache points at context.cacheDir at runtime
     // to avoid needing a storage permission on minSdk 28.
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 }

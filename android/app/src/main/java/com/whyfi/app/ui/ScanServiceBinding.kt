@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * service is doing; the service is independently *started* when a scan is
  * triggered (see [ScanForegroundService.start]) so it survives the app being
  * backgrounded. Getting that distinction wrong is the bug the foreground
- * service was introduced to fix — see AGENT.md.
+ * service was introduced to fix — see AGENTS.md.
  *
  * **Call this exactly once, from `WhyfiApp`, and pass the result down.** It
  * used to be called per-screen, which was quietly unsafe: the service calls

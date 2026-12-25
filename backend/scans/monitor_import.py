@@ -7,7 +7,7 @@ same boot clock). This module rebuilds every AP signal reading the app's
 MonitorSampleReconciler.kt rebuilds, pairs it with a receiver fix exactly
 like MonitorLocationPolicy.select, and stores the result as ScanSessions +
 WiFiObservations, so the existing estimators, Localization, Heatmap and
-reports use the USB data without a parallel concept (AGENT.md).
+reports use the USB data without a parallel concept (AGENTS.md).
 
 Source: a Sensor of type USB_ADAPTER named "<phone>_USB" with `parent` set
 to the uploading phone. Its token is never handed out and the sensor is

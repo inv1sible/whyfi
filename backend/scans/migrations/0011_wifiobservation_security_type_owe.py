@@ -3,7 +3,7 @@
 # Choices-only AlterField, so this is a Django state change with no DDL on
 # Postgres (the column stays a varchar(12) and choices aren't enforced at the
 # database level). Written by hand rather than via makemigrations for exactly
-# that reason — see AGENT.md on generating migrations against a real Postgres:
+# that reason — see AGENTS.md on generating migrations against a real Postgres:
 # there is nothing here that a live database needs to be consulted about.
 from django.db import migrations, models
 

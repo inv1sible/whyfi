@@ -43,7 +43,7 @@ data class StrongestSighting(val label: String, val detail: String, val signal: 
  * Lives in [ScanForegroundService] and therefore dies with it, which is by
  * design rather than an oversight — the full survey lives on the backend.
  * The Dashboard says so rather than letting the number look like an all-time
- * figure. Don't "fix" this with a Room table without reading AGENT.md first.
+ * figure. Don't "fix" this with a Room table without reading AGENTS.md first.
  */
 class SurveyTally(private val clock: () -> Long = System::currentTimeMillis) {
 

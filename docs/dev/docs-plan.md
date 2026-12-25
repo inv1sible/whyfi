@@ -26,7 +26,7 @@ Open items are marked **🚧 TODO** in the documents themselves, so
 
 Left in place on purpose (code comments link to them): `ap-localization-design.md`
 in the repo root and `docs/superpowers/plans/`. `MEMORY.md` in the root is
-the agents' project memory, referenced from `AGENT.md`; not user docs.
+the agents' project memory, referenced from `AGENTS.md`; not user docs.
 
 ## Screenshots
 

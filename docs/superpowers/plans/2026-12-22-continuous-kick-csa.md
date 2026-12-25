@@ -218,4 +218,4 @@ Trigger the normal distribution build (PWA Build button / `POST /android-build/t
 
 Report these as pending bench results, not done: kick during hunt; hunt during kick refusal; channel hold (frames only on the AP's channel); mode chip live switch; CSA on the ea4 AP with PMF on (does it actually drop clients now?); capture-end auto-stop logged in the PDF timeline.
 
-- [ ] **Step 4: Commit + push** — `git commit -m "Kick docs: continuous kick + CSA"` and push to origin per AGENT.md delivery authority.
+- [ ] **Step 4: Commit + push** — `git commit -m "Kick docs: continuous kick + CSA"` and push to origin per AGENTS.md delivery authority.

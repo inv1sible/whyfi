@@ -11,7 +11,7 @@ import java.io.File
  * in the app's private storage, so the Dashboard isn't blank after a force-stop
  * or reboot.
  *
- * Deliberately NOT a Room table — AGENT.md is explicit: the outbox is
+ * Deliberately NOT a Room table — AGENTS.md is explicit: the outbox is
  * write-then-delete, the full survey belongs on the backend, and the phone
  * keeps only the last two passes in memory. This file is the minimal survival
  * of just `latestPass` + `completedScanCount` across process death; everything

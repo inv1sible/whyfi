@@ -41,7 +41,7 @@ stale, and don't duplicate what's already obvious from code/tests.
 - **Ingest atomicity is a decorator, and it's load-bearing.** `@transaction.atomic`
   on `ScanSessionIngestSerializer.create` — there is no `ATOMIC_REQUESTS` and
   the read endpoints don't need one. This was missing originally while three
-  places (the serializer comment, AGENT.md, docs/api.md) claimed the endpoint
+  places (the serializer comment, AGENTS.md, docs/api.md) claimed the endpoint
   was atomic. It matters *because* ingest is idempotent: a session committed
   with only some of its observations makes the device's retry a no-op — it
   matches on `client_scan_id`, gets a 201, deletes the payload from its outbox
@@ -296,7 +296,7 @@ stale, and don't duplicate what's already obvious from code/tests.
   observations, 1,138 APs (995 not seen by the phone). USB RSSI is the
   Realtek PHY reading, a different scale from ScanResult.
 - **USB missions upload automatically** (v117, 2026-11-11; user expected
-  "upload everything"; supersedes AGENT.md's explicit-upload-only rule).
+  "upload everything"; supersedes AGENTS.md's explicit-upload-only rule).
   After every Stop `MonitorUploadWorker` sends the log (any network) and
   log+PCAP (unmetered), unique work per mission, retry with backoff; setting
   `monitorAutoUpload` (default on, USB Settings → Mission upload). Server:
@@ -1000,7 +1000,7 @@ the phone lacked a usable adapter path. This decision was superseded on
 2026-10-21: a USB monitor-mode adapter now works with the Android app, and
 the maintainer has moved the project toward authorized pentesting. The
 current Android Monitor feature remains receive-only; active RF tests
-require separate design and implementation. See `AGENT.md` and
+require separate design and implementation. See `AGENTS.md` and
 `docs/roadmap.md` for current scope.
 
 Monitor location subscriptions run from `ScanForegroundService`'s background

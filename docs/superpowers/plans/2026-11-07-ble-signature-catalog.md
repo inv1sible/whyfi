@@ -21,7 +21,7 @@
 ## Global Constraints
 
 - Keep Fieldwatch's copyright line `Copyright (c) 2026 Off Grid Pete LLC` and its MIT text in a new root `NOTICE`, and note that the catalog's OUI / Bluetooth company-ID values derive from IEEE RA and Bluetooth SIG assigned numbers.
-- One ingest endpoint, `POST /api/v1/scan-sessions/`, stays atomic. Don't add a per-radio endpoint (AGENT.md).
+- One ingest endpoint, `POST /api/v1/scan-sessions/`, stays atomic. Don't add a per-radio endpoint (AGENTS.md).
 - New fields must be optional on ingest. APKs already in the field send only `manufacturer_data` (`"%04x:%s"` = company id hex : data hex) and `service_uuids`, and they must still ingest **and** get labels.
 - Any new read endpoint uses the project default `IsAuthenticated` + `SessionAuthentication`.
 - No new Python, npm or Gradle dependencies.
@@ -212,5 +212,5 @@ Rule semantics. Port these from `SignatureEngine.kt`; every bullet is a test cas
 - [ ] **Step 1:** Run `docker compose build backend && docker compose up -d backend`, then `docker compose exec backend python manage.py migrate`. The `RunPython` backfill labels existing rows. Record the printed counts or check them with `docker compose exec backend python manage.py relabel_ble_signatures`.
 - [ ] **Step 2:** Check the existing data: `docker compose exec backend python manage.py shell -c "from scans.models import BLEDevice; print(BLEDevice.objects.exclude(signature_ids=[]).count(), BLEDevice.objects.count())"`. Expected: a non-zero labeled count (legacy `manufacturer_data` alone covers Apple and other manufacturer-data fleets).
 - [ ] **Step 3:** Browser check of the BLE Devices page: chips are visible, the class filter narrows the list, and the detail page shows the Pattern match notes.
-- [ ] **Step 4:** Build and publish a test APK through the Download page's **Build Android App**, as AGENT.md describes. Then on a physical phone, run one scan near a known device (an AirTag, AirPods, or any BLE tracker). Expected: the new observation row has a non-empty `service_data` or more than one `manufacturer_records` entry where the device sends them, and it's labeled.
-- [ ] **Step 5:** Update `docs/roadmap.md`: change the BLE bullet ("informational device type badges") to describe catalog signatures, and point to `backend/scans/signatures/README.md` for updates. Commit `Document BLE signature catalog`, then push (AGENT.md authorizes non-force push after verification).
+- [ ] **Step 4:** Build and publish a test APK through the Download page's **Build Android App**, as AGENTS.md describes. Then on a physical phone, run one scan near a known device (an AirTag, AirPods, or any BLE tracker). Expected: the new observation row has a non-empty `service_data` or more than one `manufacturer_records` entry where the device sends them, and it's labeled.
+- [ ] **Step 5:** Update `docs/roadmap.md`: change the BLE bullet ("informational device type badges") to describe catalog signatures, and point to `backend/scans/signatures/README.md` for updates. Commit `Document BLE signature catalog`, then push (AGENTS.md authorizes non-force push after verification).

@@ -487,7 +487,7 @@ class LANDeviceSerializer(serializers.ModelSerializer):
 
 # --- Ingest (write) serializers ---
 # One nested payload per scan pass, atomically, idempotent on client_scan_id.
-# See AGENT.md: don't split this into per-radio endpoints. The atomicity is
+# See AGENTS.md: don't split this into per-radio endpoints. The atomicity is
 # enforced by @transaction.atomic on create() below — don't remove it; the
 # idempotency check makes a half-written session permanent (see there).
 

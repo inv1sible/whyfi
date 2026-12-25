@@ -26,7 +26,7 @@ AGENT_HEARTBEAT_GRACE_SECONDS = 15
 class Sensor(models.Model):
     """A reporting device (in v1: an Android phone). Auth is a per-device
     token, managed via the PWA's Settings > Sensors tab (or Django admin) —
-    there is no multi-user account system in v1 (see AGENT.md / MEMORY.md
+    there is no multi-user account system in v1 (see AGENTS.md / MEMORY.md
     for why)."""
 
     class SensorType(models.TextChoices):
@@ -163,7 +163,7 @@ class SensorScanPolicy(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     # --- Reported state (written by the device's heartbeat) ---
-    # Every field nullable/blank with a default, per AGENT.md: an older APK
+    # Every field nullable/blank with a default, per AGENTS.md: an older APK
     # simply omits what it doesn't know about, and must keep working.
     last_heartbeat_at = models.DateTimeField(null=True, blank=True)
     reported_is_continuous = models.BooleanField(null=True, blank=True)

@@ -5,7 +5,7 @@ import com.google.gson.annotations.SerializedName
 /**
  * Mirrors backend/scans/serializers.py's ScanSessionIngestSerializer exactly.
  * One physical scan pass = one POST here, atomically, idempotent on
- * clientScanId. Don't split this into per-radio requests — see AGENT.md.
+ * clientScanId. Don't split this into per-radio requests — see AGENTS.md.
  */
 data class ScanSessionUploadRequest(
     @SerializedName("client_scan_id") val clientScanId: String,
