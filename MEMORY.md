@@ -1268,6 +1268,21 @@ GPS fix … status banner in red, orange and green, subtle colors".
   before and during capture. Test build v121 (2026.11.12-0524) on the
   Download page; no GitHub release.
 
+## USB RSSI: Kestrel PHY status is separate (2026-12-25)
+
+`rx_pkt_attrib.physt` is the legacy descriptor's in-frame PHY-status bit,
+not a generation-independent signal-validity flag. It stays false on Kestrel
+even when a matched PPDU status supplies valid RSSI. `MonitorRssi.h` selects
+decoding using the radio's reported generation; retain Jaguar's existing
+PHY-status and CCK checks. Do not set Kestrel's descriptor bit to work around
+the distinction or derive signal values from detection counts.
+
+Host regression check (no radio required):
+`g++ -std=c++20 -Wall -Wextra -Werror -I android/app/src/main/cpp/devourer/src android/app/src/main/cpp/MonitorRssiSelftest.cpp -o /tmp/whyfi-monitor-rssi-selftest && /tmp/whyfi-monitor-rssi-selftest`.
+It covers the actual Kestrel PHY parser feeding the app decoder, missing
+status, range checks, and Jaguar CCK/OFDM behavior. Hardware validation is
+separate; an older mission without RSSI cannot gain it retrospectively.
+
 ## Focus area: place search, circle or polygon (2026-11-11)
 
 User: "let the user search for a location, select on a map with a location

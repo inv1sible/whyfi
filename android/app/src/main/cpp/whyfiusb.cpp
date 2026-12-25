@@ -31,6 +31,7 @@
 #include "IRadio.h"
 #include "jaguar1/RtlJaguarDevice.h"
 #include "RxPacket.h"
+#include "MonitorRssi.h"
 #include "SelectedChannel.h"
 #include "UsbOpen.h"
 #include "WiFiDriver.h"
@@ -310,53 +311,9 @@ Device *device(uint64_t k, long long t) {  // caller holds g_sets_mu
     return &it->second;
 }
 
-// CCK frames (rx rate codes 0-3 = 1/2/5.5/11 Mbps) carry their power in the
-// CCK AGC report, which the patched devourer FrameParser copy passes in
-// ppdu_type (see CMakeLists.txt). Realtek phydm_cck_rssi_8812a():
-// LNA index (bits 7-5) and VGA index (bits 4-0) -> dBm.
-bool isCck(const rx_pkt_attrib &a) { return a.data_rate <= 3; }
-
-int cckRssi(const rx_pkt_attrib &a) {
-    if (!a.physt) return -1000;
-    const int agc = a.ppdu_type, lna = (agc & 0xE0) >> 5, vga = agc & 0x1F;
-    int dbm;
-    switch (lna) {
-        case 7: dbm = vga <= 27 ? -94 + 2 * (27 - vga) : -94; break;
-        case 6: dbm = -42 + 2 * (2 - vga); break;
-        case 5: dbm = -36 + 2 * (7 - vga); break;
-        case 4: dbm = -30 + 2 * (7 - vga); break;
-        case 3: dbm = -18 + 2 * (7 - vga); break;
-        case 2: dbm = 2 * (5 - vga); break;
-        case 1: dbm = 14 - 2 * vga; break;
-        default: dbm = 20 - 2 * vga; break;
-    }
-    return dbm >= -100 && dbm <= -5 ? dbm : -1000;
-}
-
-// OFDM total power from pwdb_all (patched FrameParser: evm[2]), phydm's
-// "old formula": ((pwdb_all >> 1) & 0x7F) - 110. Logged for comparison.
-int pwdbRssi(const rx_pkt_attrib &a) {
-    if (!a.physt) return -1000;
-    const int dbm = ((static_cast<uint8_t>(a.evm[2]) >> 1) & 0x7F) - 110;
-    return dbm >= -100 && dbm <= -5 ? dbm : -1000;
-}
-
-// OFDM per-path power, per Realtek phydm (Jaguar series):
-// (gain_trsw & 0x7F) - 110, the stronger path. Only frames that carry a
-// PHY status have one (A-MPDU subframes don't); absurd values are dropped.
-int ofdmRssi(const rx_pkt_attrib &a) {
-    if (!a.physt) return -1000;
-    int best = -1000;
-    for (int i = 0; i < 2; i++) {
-        if (a.rssi[i] == 0) continue;
-        int dbm = (a.rssi[i] & 0x7F) - 110;
-        if (dbm >= -100 && dbm <= -5 && dbm > best) best = dbm;
-    }
-    return best;
-}
-
-// Signal in dBm: CCK frames from their AGC report, OFDM frames per path.
-int frameRssi(const rx_pkt_attrib &a) { return isCck(a) ? cckRssi(a) : ofdmRssi(a); }
+using MonitorRssi::isCck;
+using MonitorRssi::frameRssi;
+using MonitorRssi::pwdbRssi;
 
 // Hunt diagnostics since the last huntDiag() call: frame counts and the
 // range each formula gives, to see which one follows the device.
@@ -534,7 +491,7 @@ bool isEapolKey(const uint8_t *d, size_t n) {
     return e[1] == 3 && declared >= 95 && n >= header + 8 + 4 + declared;
 }
 
-void onFrame(const Packet &packet) {
+void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
     const auto &a = packet.RxAtrib;
     if (a.crc_err || a.icv_err) { g_stats[BAD_FCS_OR_SHORT]++; return; }
     writePcap(packet);
@@ -546,7 +503,7 @@ void onFrame(const Packet &packet) {
 
     g_stats[TOTAL]++;
     const int ch = static_cast<int>(g_stats[CURRENT_CHANNEL].load());
-    const int rssi = frameRssi(a);
+    const int rssi = frameRssi(a, signalFormat);
     if (rssi == -1000) {
         g_stats[NO_RSSI]++;
     } else {
@@ -567,8 +524,12 @@ void onFrame(const Packet &packet) {
         std::lock_guard<std::mutex> hl(g_hunt_mu);
         auto &dg = g_hunt_diag;
         auto range = [](int v, int &lo, int &hi) { if (v == -1000) return; if (hi == -1000 || v < lo) lo = v; if (v > hi) hi = v; };
-        if (isCck(a)) { dg.cck++; range(cckRssi(a), dg.minCck, dg.maxCck); }
-        else { dg.ofdm++; range(ofdmRssi(a), dg.minGain, dg.maxGain); range(pwdbRssi(a), dg.minPwdb, dg.maxPwdb); }
+        if (isCck(a)) { dg.cck++; range(rssi, dg.minCck, dg.maxCck); }
+        else {
+            dg.ofdm++; range(rssi, dg.minGain, dg.maxGain);
+            if (signalFormat == MonitorRssi::Format::Jaguar)
+                range(pwdbRssi(a), dg.minPwdb, dg.maxPwdb);
+        }
         dg.lastRate = a.data_rate; dg.lastAgc = a.ppdu_type; dg.lastGainA = a.rssi[0];
         dg.lastPwdb = static_cast<uint8_t>(a.evm[2]);
     }
@@ -934,6 +895,10 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
         return "devourer has no driver for this chip (this build: Jaguar1 = 8812AU/8811AU/8821AU/8814AU + Kestrel = 8852BU/8832BU)";
     }
     g_radio = radio.get();
+    const auto signalFormat = radio->GetAdapterCaps().generation == devourer::ChipGeneration::Kestrel
+        ? MonitorRssi::Format::Kestrel : MonitorRssi::Format::Jaguar;
+    trace(signalFormat == MonitorRssi::Format::Kestrel
+        ? "RSSI decoder: Kestrel paired PPDU status" : "RSSI decoder: Jaguar in-frame PHY status");
 
     g_stats[STAGE] = 4;
     const SelectedChannel first{static_cast<uint8_t>(channels[0]), 0, CHANNEL_WIDTH_20};
@@ -957,7 +922,7 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
             }
             g_tx_armed = true;
             trace("TX armed (kick ready)");
-            radio->StartRxLoop(onFrame);
+            radio->StartRxLoop([signalFormat](const Packet &packet) { onFrame(packet, signalFormat); });
         } catch (const std::exception &e) {
             rxError = e.what();
         }

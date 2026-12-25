@@ -78,3 +78,15 @@ confirm there is no repeated prompt; replugging should allow a new attempt.
   MediaTek-chip stick is needed (see the tables above).
 
 > 🚧 **TODO (verify):** the power figures and which phones needed a hub.
+
+## Signal readings and location estimates
+
+Finding APs and clients does not by itself provide a location estimate. The
+mission needs a measured RSSI with its radio timestamp and a matching phone
+location fix. Missing signal values must remain missing.
+
+RTL8852BU/8832BU adapters deliver RSSI through a separate, paired PPDU status
+report. whyfi decodes that format separately from the RTL8812AU family's
+in-frame PHY report. Native regression tests cover both formats; the fix still
+needs a new capture on a physical phone. Older missions that saved no RSSI
+cannot recover those measurements from the plain 802.11 PCAP.

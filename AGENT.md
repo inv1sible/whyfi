@@ -4,6 +4,8 @@ Read this before making changes. `MEMORY.md` (same directory) has the *why*
 behind non-obvious decisions — check it before reintroducing something that
 looks missing; it may have been deliberately removed.
 
+Follow the communication preferences in [AGENTS.md](AGENTS.md).
+
 ## Layout
 
 - `backend/` — Django + DRF + Postgres. Apps: `sensors` (device identity/auth
