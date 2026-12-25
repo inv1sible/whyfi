@@ -4,7 +4,8 @@ How to install whyfi on an Android phone and use it, with or without a
 server.
 
 > 🚧 **TODO (screenshots):** one screenshot per section (marked 📷 below).
-> Shot list in [`dev/docs-plan.md`](dev/docs-plan.md#screenshots).
+> Shot list and file requirements in the
+> [capture checklist](screenshots.md#capture-checklist).
 
 ## 1. Install
 
@@ -44,11 +45,11 @@ lists stay empty or stale.
 
 The bar at the top switches between:
 
-- **📱 Phone radios:** tabs **Scan**, **Mission**, **LAN**, **Settings**:
+- **📱 Phone radios:** tabs **Scan**, **Track**, **LAN**, **Settings**:
   what the phone itself can see.
 - **🔌 USB adapter:** monitor mode with an external Wi-Fi adapter: tabs
-  **Live**, **Map**, **Missions**, device categories (APs, IoT, Cameras,
-  Phones / laptops, …) and **Settings**.
+  **Scan**, **Track**, **Net ops**, **Settings**. Saved **Missions** open
+  from Scan; Net ops has the device-category filters.
 
 ## 4. Scan, record, map (📱 Phone radios)
 
@@ -60,7 +61,7 @@ The bar at the top switches between:
 - Devices are labeled by type from a signature catalog (router vendors,
   drones, trackers, hacking gadgets, …). Labels are pattern matches, not
   proof.
-- **Mission** shows the map: your position, where devices were heard, and an
+- **Track** shows the map: your position, where devices were heard, and an
   estimated position with an uncertainty circle once you have measured from
   several spots. Map and estimates update only while **Start** is pressed.
 - **LAN** sweeps the network you are connected to for devices and open
@@ -75,7 +76,7 @@ The bar at the top switches between:
 Pick one device above the map, then switch **Map | Hunt**.
 
 - **Bluetooth devices:** with the phone itself (Track tab).
-- **Wi-Fi devices:** with the USB adapter (USB adapter → Map). The adapter
+- **Wi-Fi devices:** with the USB adapter (USB adapter → Track). The adapter
   finds and stays on the device's channel by itself.
 
 What you see: the signal in dBm with warmer/colder, a meter with your peak,
@@ -96,21 +97,39 @@ reflection: **[Hunting guide](hunting.md)**.
 
 ## 6. USB adapter (monitor mode)
 
-📷 *USB adapter → Live*
+📷 *USB adapter → Scan*
 
 1. Connect a [supported adapter](usb-adapters.md) with a USB-C/OTG adapter
    cable. Adapters draw a lot of power: a phone with a weak port may need a
    powered hub.
-2. Switch to **🔌 USB adapter** → **Settings** and run the **USB monitor
-   test**. After a successful test the other tabs work.
-3. **Start** captures on all channels (or the channels you choose). **Live**
-   shows access points with their clients, unassociated devices with the
-   networks they probe for, and categories such as cameras and IoT.
-4. A capture is a **mission**: a PDF report, an event log and (optional,
-   **PCAP on/off**) a packet capture up to 200 MB, stored on the phone. Stop
-   and Start continue the same mission; **Reset** begins a new one.
-5. **Missions** lists them: open the PDF, export the PCAP (e.g. for
-   Wireshark), replay a mission on the map, or upload it to your server.
+2. Switch to **🔌 USB adapter** and grant USB access when prompted. Known
+   Realtek CD-ROM installer identities are prepared automatically; Android
+   may ask again when the Wi-Fi identity appears. See
+   [CD-ROM sticks](usb-adapters.md#sticks-that-show-up-as-a-cd-rom-zerocd)
+   if it stays in CD mode. The **USB monitor test** in Settings is optional;
+   capture works without passing it first.
+3. **Scan → Start** captures on all channels (or the channels you choose).
+   **Scan** shows access points with their clients and unassociated devices
+   with the networks they probe for. **Net ops** adds category filters such
+   as cameras and IoT.
+4. A capture is a **mission**: an event log and an optional packet capture
+   up to 200 MB, stored on the phone. Set **PCAP on/off** before starting.
+   **Stop** saves the capture and **Start** continues the same mission;
+   **Reset** closes it so the next capture starts a new one.
+5. **Scan → Missions** lists saved missions: **Create PDF** generates a
+   report on request; then open or export it. You can also export a recorded
+   PCAP (e.g. for Wireshark), replay a mission on the map, or upload it to
+   your server. With a server configured, automatic upload after Stop is
+   controlled by **Settings → Mission upload**; local files remain.
+
+**Track and signal readings.** An AP or client in Scan is a detection, not a
+known position. Track needs measured RSSI paired with phone location fixes;
+collect readings from several positions. The route and measurement points
+show where the receiver was, while a device marker and its uncertainty
+describe an estimate. If the screen says **No readings**, check both the
+signal values and location status; see
+[signal readings and location estimates](usb-adapters.md#signal-readings-and-location-estimates).
+Missing RSSI in an older mission cannot be recovered from its plain PCAP.
 
 > 🚧 **TODO (verify):** the noise filter (Settings → Monitor noise filter),
 > favorites, hidden APs and replay deserve a short paragraph each; today

@@ -2,9 +2,9 @@
 
 **Find, track, locate and infiltrate** the radios around you, for authorized
 assessments. whyfi is an Android app that sees Wi-Fi, Bluetooth, cellular,
-GNSS and your local LAN, puts every device on a map, and walks you to it with
-a signal-strength **Hunt** view. With a supported USB Wi-Fi adapter it also
-captures 802.11 frames in monitor mode: access points, clients, probe
+GNSS and your local LAN, maps observations and estimated device positions,
+and helps you follow a signal with **Hunt**. With a supported USB Wi-Fi
+adapter it also captures 802.11 frames in monitor mode: access points, clients, probe
 requests, handshakes, as evidence you can take home as PDF, log and PCAP.
 
 The app works on its own. An optional self-hosted server (Docker) collects
@@ -17,10 +17,10 @@ Use it only on networks and devices you are authorized to assess: see
 
 ## Screenshots
 
-> 🚧 **TODO (screenshots):** all screenshots date from 2026-08-03 and predate
-> Monitor, Track map and Hunt. Planned set for this table: app Track map,
-> app Hunt, app Monitor Nearby, web dashboard. Shot list:
-> [`docs/dev/docs-plan.md`](docs/dev/docs-plan.md#screenshots).
+The images below show the August 2026 interface. New screenshots of USB
+Scan, Track, Hunt and Net ops are pending; the
+[capture checklist](docs/screenshots.md#capture-checklist) lists the screens
+and file requirements.
 
 <table>
 <tr>
@@ -52,9 +52,6 @@ More in [`docs/screenshots.md`](docs/screenshots.md).
 your browser to install apps, open it, grant location and Bluetooth. That's
 it: details in the [app guide](docs/app-guide.md).
 
-> 🚧 **TODO (release):** the newest GitHub release is v119 (2026-11-11). A
-> fresh release is planned before the install party.
-
 **B · App + your own server.**
 
 ```bash
@@ -75,10 +72,28 @@ setup QR code.
 > (your phone's recordings are lost unless uploaded). Pick one source per
 > phone.
 
-## What you can do
+## Start with a USB adapter
 
-> 🚧 **TODO (feature tour):** one line and one small screenshot per feature
-> once the new screenshots exist.
+1. Install the latest app, connect a [supported adapter](docs/usb-adapters.md),
+   and switch to **🔌 USB adapter**. Grant USB access when Android asks.
+   Known Realtek installer-CD sticks are prepared automatically; this does
+   not start a capture.
+2. Open **Scan** and press **Start**. Access points and clients appear as
+   they are heard, with signal readings when the adapter supplies them.
+   The **USB monitor test** in Settings is an optional diagnostic.
+3. Use **Track** to inspect measurements and position estimates, or select
+   a device and switch **Map | Hunt** to follow its signal. Estimates need
+   measured RSSI paired with phone location fixes from different positions;
+   detecting a device alone is not enough.
+4. **Stop** saves the capture. Open **Scan → Missions** to create a PDF,
+   export a recorded PCAP, or replay the mission. Start continues the current
+   mission; Reset closes it so the next capture starts a new one.
+
+For setup, adapter limits and troubleshooting, see the
+[app guide](docs/app-guide.md#6-usb-adapter-monitor-mode) and
+[USB adapter guide](docs/usb-adapters.md).
+
+## What you can do
 
 - **Scan:** Wi-Fi, Bluetooth LE, cellular cells, GNSS, labeled by device type
   (routers, drones, trackers, hacking gadgets, …).
@@ -90,6 +105,8 @@ setup QR code.
 - **USB monitor mode:** see APs, clients, probe requests and EAPOL handshakes
   with an external adapter; record missions as PDF report, event log and
   PCAP. See [supported adapters](docs/usb-adapters.md).
+- **Net ops:** browse the USB device inventory with category and search
+  filters, and review [passive threat observations](docs/net-ops-threats.md).
 - **LAN:** discover devices and open ports on the network you are connected
   to.
 - **Server (optional):** dashboards, signal history, heatmaps, floor plans,
