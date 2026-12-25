@@ -55,16 +55,8 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/EepromManager.cpp "${DVR_EEPROM_SRC}")
 # pwdb_all. whyfiusb.cpp's frameRssi() reads them.
 set(DVR_PARSER ${DVR}/src/jaguar1/FrameParser.cpp)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DVR_PARSER})
-file(READ ${DVR_PARSER} DVR_PARSER_SRC)
-set(DVR_PARSER_ANCHOR "      ret.back().RxAtrib.cfo_tail = driver_data.cfotail[0];\n")
-string(FIND "${DVR_PARSER_SRC}" "${DVR_PARSER_ANCHOR}" DVR_PARSER_POS)
-if(DVR_PARSER_POS EQUAL -1)
-    message(FATAL_ERROR "devourer FrameParser.cpp changed: cfo_tail anchor not found")
-endif()
-string(REPLACE "${DVR_PARSER_ANCHOR}"
-        "${DVR_PARSER_ANCHOR}      ret.back().RxAtrib.ppdu_type = static_cast<uint8_t>(driver_data.cfosho[0]);\n      ret.back().RxAtrib.evm[2] = static_cast<int8_t>(driver_data.pwdb_all);\n"
-        DVR_PARSER_SRC "${DVR_PARSER_SRC}")
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp "${DVR_PARSER_SRC}")
+set(DVR_PARSER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/FrameParser.cpp)
+include(${CMAKE_CURRENT_SOURCE_DIR}/PatchJaguarRssi.cmake)
 
 # --- Kestrel (RTL8852BU/8832BU, Wi-Fi 6) — added for the ZeroCD stick of bench
 # report 2026-12-22 (35bc:0108, TX20U Nano, C8852B). Mirrors devourer's own

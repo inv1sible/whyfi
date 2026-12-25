@@ -89,6 +89,16 @@ android {
     }
 }
 
+val testNativeRssi by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Check USB driver-to-app RSSI decoding before every Android build"
+    commandLine("sh", rootProject.file("check-native-rssi.sh").absolutePath)
+}
+
+tasks.named("preBuild") {
+    dependsOn(testNativeRssi)
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.09.00"))
     implementation("androidx.compose.ui:ui")

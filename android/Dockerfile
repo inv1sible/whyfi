@@ -32,6 +32,12 @@ RUN apt-get update \
         "ndk;${ANDROID_NDK_VERSION}" \
         "cmake;${ANDROID_CMAKE_VERSION}" > /dev/null
 
+# The native RSSI regression gate compiles and runs a host-side C++ check.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++ \
+    && rm -rf /var/lib/apt/lists/*
+ENV PATH="${PATH}:${ANDROID_SDK_ROOT}/cmake/${ANDROID_CMAKE_VERSION}/bin"
+
 WORKDIR /workspace
 # Only a fallback for running this image standalone — docker-compose
 # bind-mounts ./android over /workspace so the watcher always builds current

@@ -41,6 +41,27 @@ in and a test adapter for each:
 
 Full chip list: [devourer README](https://github.com/OpenIPC/devourer#supported-hardware).
 
+## ALFA models: current whyfi coverage
+
+ALFA branding alone does not establish support. The APK includes specific
+driver families; compiling a family and checking synthetic RSSI reports is
+separate from verifying a physical adapter on a phone.
+
+| Model | Chip | Current whyfi status |
+|---|---|---|
+| AWUS036ACH / Type-C version | RTL8812AU | Used in whyfi development and field tests; CCK/OFDM parser-to-app RSSI regression checks |
+| AWUS036AC | RTL8812AU | Same included driver family; no separate model-specific phone validation recorded |
+| AWUS036ACS | RTL8811AU | Driver included; one antenna; RSSI phone validation still pending |
+| AWUS1900 | RTL8814AU | Driver included, in testing; app RSSI currently considers A/B, so full four-chain and Aim coverage is not established |
+| AWUS036ACM | MT7612U | Backend not compiled into the current APK |
+| AWUS036ACHM | MT7610U | Backend not compiled into the current APK |
+| AWUS036AXML | MT7921AUN | Unsupported in the current driver/build |
+
+Chip references: [ALFA's model/chip table](https://docs.alfa.com.tw/Support/Compat/)
+and [AWUS036AXML specifications](https://www.alfa.com.tw/products/awus036axml).
+The whyfi column above describes this repository's build and available test
+evidence, rather than the manufacturer's Linux-driver support.
+
 ## Connecting
 
 - A USB-C (or micro-USB) **OTG** adapter or cable.
@@ -90,3 +111,23 @@ report. whyfi decodes that format separately from the RTL8812AU family's
 in-frame PHY report. Native regression tests cover both formats; the fix still
 needs a new capture on a physical phone. Older missions that saved no RSSI
 cannot recover those measurements from the plain 802.11 PCAP.
+
+## RSSI build guard and driver updates
+
+Every Android `preBuild` runs `testNativeRssi`, including APK assembly and
+unit-test builds. A failed native RSSI check fails Gradle, so the normal
+builder watcher does not publish an APK. Run it separately with
+`gradle :app:testNativeRssi` in the Android builder, or
+`sh android/check-native-rssi.sh` with a host C++20 compiler and CMake.
+
+The guard exercises Kestrel's PHY parser and the same patched Jaguar parser
+compiled into the APK, checking CCK/OFDM/HE readings and missing-status rules.
+It does not replace physical checks on each adapter/chip and band.
+
+The driver remains pinned to `fd9bdaf`. Upstream's
+[CCK fix #629](https://github.com/OpenIPC/devourer/pull/629), merged on
+2026-12-23, fixes the older Jaguar/ALFA CCK issue. whyfi already handles that
+power through its local AGC bridge. Upstream now normalizes CCK power inside
+the parser and clears fields used by that bridge; an unadapted update would
+lose CCK readings again. The parser-to-app guard rejects that combination.
+The TP-Link/Kestrel fix in build 182 addresses a separate PHY-status contract.

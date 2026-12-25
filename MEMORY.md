@@ -1277,11 +1277,20 @@ decoding using the radio's reported generation; retain Jaguar's existing
 PHY-status and CCK checks. Do not set Kestrel's descriptor bit to work around
 the distinction or derive signal values from detection counts.
 
-Host regression check (no radio required):
-`g++ -std=c++20 -Wall -Wextra -Werror -I android/app/src/main/cpp/devourer/src android/app/src/main/cpp/MonitorRssiSelftest.cpp -o /tmp/whyfi-monitor-rssi-selftest && /tmp/whyfi-monitor-rssi-selftest`.
-It covers the actual Kestrel PHY parser feeding the app decoder, missing
-status, range checks, and Jaguar CCK/OFDM behavior. Hardware validation is
-separate; an older mission without RSSI cannot gain it retrospectively.
+Regression gate (no radio required): `gradle :app:testNativeRssi` in the
+Android builder, also an automatic dependency of every `preBuild`.
+`sh android/check-native-rssi.sh` runs it with a host C++20 compiler and CMake.
+It covers the actual Kestrel PHY parser and the CMake-patched Jaguar parser
+feeding the app decoder, missing status, range checks, and CCK/OFDM/HE behavior.
+The builder image supplies the host compiler. Hardware validation is separate;
+an older mission without RSSI cannot gain it retrospectively.
+
+Upstream `20fb807` (#629, 2026-12-23) fixes Jaguar CCK power inside FrameParser
+and clears `driver_data.cfosho`, which our current AGC bridge reads. Do not
+advance the driver pin without adapting that bridge/decoder together. The
+parser-to-app gate was checked against that newer parser and rejects the
+unadapted combination. The current pin remains `fd9bdaf`; no bulk upgrade was
+made as part of the build-guard work.
 
 ## Focus area: place search, circle or polygon (2026-11-11)
 

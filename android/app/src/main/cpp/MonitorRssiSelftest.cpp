@@ -1,8 +1,11 @@
 #include "MonitorRssi.h"
 #include "kestrel/FrameParserKestrel.h"
+#include "jaguar1/FrameParser.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
+#include <vector>
 
 namespace {
 void expect(int actual, int expected, const char *description) {
@@ -10,6 +13,19 @@ void expect(int actual, int expected, const char *description) {
         std::fprintf(stderr, "%s: expected %d, got %d\n", description, expected, actual);
         std::exit(1);
     }
+}
+
+std::vector<uint8_t> jaguarFrame(uint8_t rate, bool physt, uint8_t agc) {
+    // 24-byte descriptor, 32-byte PHY report, 60-byte frame. The OFDM
+    // gain bytes deliberately disagree with the CCK power in byte 5.
+    std::vector<uint8_t> bytes(24 + 32 + 60, 0);
+    const uint32_t descriptor = 60u | (4u << 16) | (physt ? 1u << 26 : 0u);
+    for (int i = 0; i < 4; i++) bytes[i] = static_cast<uint8_t>(descriptor >> (i * 8));
+    bytes[12] = rate;
+    bytes[24] = 70;
+    bytes[25] = 66;
+    bytes[29] = agc;
+    return bytes;
 }
 }
 
@@ -56,6 +72,27 @@ int main() {
     expect(frameRssi(jaguar, Format::Jaguar), -40, "Jaguar OFDM keeps gain-bit decoding");
     jaguar.physt = false;
     expect(frameRssi(jaguar, Format::Jaguar), MISSING, "stale Jaguar gain bytes are ignored");
+
+    // Exercise the real, CMake-patched driver parser, not just hand-built
+    // attributes. A driver update that clears/changes the AGC bridge must
+    // fail here before its APK can be assembled.
+    FrameParser parser{std::make_shared<Logger>()};
+    for (uint8_t rate = 0; rate <= 3; rate++) {
+        for (const uint8_t agc : {uint8_t(0xb4), uint8_t(0xff)}) {
+            auto bytes = jaguarFrame(rate, true, agc);
+            auto frames = parser.recvbuf2recvframe(std::span<uint8_t>{bytes});
+            expect(static_cast<int>(frames.size()), 1, "Jaguar parser returns one CCK frame");
+            expect(frameRssi(frames[0].RxAtrib, Format::Jaguar), agc == 0xb4 ? -62 : -94,
+                "Jaguar parser-to-app CCK power");
+        }
+    }
+    for (const bool physt : {false, true}) {
+        auto bytes = jaguarFrame(4, physt, 0xb4);
+        auto frames = parser.recvbuf2recvframe(std::span<uint8_t>{bytes});
+        expect(static_cast<int>(frames.size()), 1, "Jaguar parser returns one OFDM frame");
+        expect(frameRssi(frames[0].RxAtrib, Format::Jaguar), physt ? -40 : MISSING,
+            "Jaguar parser-to-app OFDM validity");
+    }
 
     std::puts("Monitor RSSI regression checks passed (Kestrel and Jaguar)");
 }
