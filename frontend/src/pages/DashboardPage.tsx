@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { api, areaQuery } from "../api/client";
+import { sensorQuery } from "../activeWindowQuery";
 import { GitHubIcon } from "../components/icons";
 import { SortableTh } from "../components/SortableTh";
 import { TableControls } from "../components/TableControls";
@@ -41,6 +42,8 @@ export function DashboardPage() {
     }
     const area = areaQuery(filter.area).replace(/^&/, "");
     if (area) parts.push(area);
+    const sensor = sensorQuery(filter.selectedSensorIds).replace(/^&/, "");
+    if (sensor) parts.push(sensor);
     return `?${parts.join("&")}`;
   };
 
@@ -49,6 +52,7 @@ export function DashboardPage() {
     filter.until,
     filter.sessionLimit,
     areaQuery(filter.area),
+    sensorQuery(filter.selectedSensorIds),
   ];
   const wifi = usePolling(() => api.accessPoints(rangeQuery()), 15000, rangeDeps);
   const ble = usePolling(() => api.bleDevices(rangeQuery()), 15000, rangeDeps);

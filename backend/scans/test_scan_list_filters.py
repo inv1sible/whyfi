@@ -84,3 +84,73 @@ class ScanListFilterTests(TestCase):
         self.assertEqual(sorted(s["client_scan_id"] for s in body["sessions"]), ["a2", "a3"])
         body = self.client.get("/api/v1/scan-sessions/export/?since=2026-07-16T12:30:00Z").json()
         self.assertEqual(sorted(s["client_scan_id"] for s in body["sessions"]), ["b3", "nowhere"])
+
+
+class SensorFilterTests(TestCase):
+    """The global sensor filter: repeated ?sensor=<uuid> (single, multiple, or
+    none = all) narrows the scan list, the heatmap and the device aggregates
+    to the selected sensors. See apply_sensor_filter / parse_sensor_ids."""
+
+    def _ingest(self, sensor, client_scan_id, bssid, site=SITE_A):
+        ingest = APIClient()
+        ingest.credentials(HTTP_AUTHORIZATION=f"Token {sensor.token}")
+        payload = {
+            "client_scan_id": client_scan_id,
+            "started_at": "2026-07-16T08:00:00Z",
+            "completed_at": "2026-07-16T08:03:00Z",
+            "latitude": site[0],
+            "longitude": site[1],
+            "wifi_observations": [
+                {"bssid": bssid, "ssid": client_scan_id.upper(), "rssi": -50,
+                 "frequency_mhz": 2437, "capabilities": "[ESS]"},
+            ],
+        }
+        r = ingest.post("/api/v1/scan-sessions/", payload, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+
+    def setUp(self):
+        self.a = Sensor.objects.create(name="Phone A")
+        self.b = Sensor.objects.create(name="Phone B")
+        self._ingest(self.a, "a1", "aa:aa:aa:aa:aa:a1")
+        self._ingest(self.a, "a2", "aa:aa:aa:aa:aa:a2")
+        self._ingest(self.b, "b1", "bb:bb:bb:bb:bb:b1", site=SITE_B)
+        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def scan_count(self, query=""):
+        return self.client.get(f"/api/v1/scan-sessions/?{query}").json()["count"]
+
+    def test_no_param_lists_all_sensors(self):
+        self.assertEqual(self.scan_count(), 3)
+
+    def test_single_sensor(self):
+        self.assertEqual(self.scan_count(f"sensor={self.a.id}"), 2)
+        self.assertEqual(self.scan_count(f"sensor={self.b.id}"), 1)
+
+    def test_multiple_sensors(self):
+        self.assertEqual(self.scan_count(f"sensor={self.a.id}&sensor={self.b.id}"), 3)
+
+    def test_invalid_uuid_is_ignored_not_500(self):
+        # Tolerant: a mistyped id falls back to "all", never a 500.
+        self.assertEqual(self.scan_count("sensor=not-a-uuid"), 3)
+
+    def test_heatmap_filters_by_sensor(self):
+        # A scanned SITE_A (x2), B scanned SITE_B — distinct heatmap points.
+        a = self.client.get(f"/api/v1/heatmap/?source=wifi&sensor={self.a.id}").json()["results"]
+        b = self.client.get(f"/api/v1/heatmap/?source=wifi&sensor={self.b.id}").json()["results"]
+        self.assertEqual({(round(p["lat"], 3), round(p["lng"], 3)) for p in a}, {(round(SITE_A[0], 3), round(SITE_A[1], 3))})
+        self.assertEqual({(round(p["lat"], 3), round(p["lng"], 3)) for p in b}, {(round(SITE_B[0], 3), round(SITE_B[1], 3))})
+
+    def test_access_point_aggregate_filters_by_sensor(self):
+        a = {ap["bssid"] for ap in self.client.get(f"/api/v1/access-points/?sensor={self.a.id}").json()["results"]}
+        self.assertEqual(a, {"aa:aa:aa:aa:aa:a1", "aa:aa:aa:aa:aa:a2"})
+        both = self.client.get(f"/api/v1/access-points/?sensor={self.a.id}&sensor={self.b.id}").json()["count"]
+        self.assertEqual(both, 3)
+
+    def test_export_filters_by_sensor(self):
+        body = self.client.get(f"/api/v1/scan-sessions/export/?sensor={self.a.id}").json()
+        ids = {s["client_scan_id"] for s in body["sessions"]}
+        self.assertEqual(ids, {"a1", "a2"})
+        both = self.client.get(f"/api/v1/scan-sessions/export/?sensor={self.a.id}&sensor={self.b.id}").json()
+        self.assertEqual(len({s["client_scan_id"] for s in both["sessions"]}), 3)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, areaQuery } from "../api/client";
+import { sensorQuery } from "../activeWindowQuery";
 import { SortableTh } from "../components/SortableTh";
 import { TableControls } from "../components/TableControls";
 import { TruncationNotice } from "../components/TruncationNotice";
@@ -62,11 +63,11 @@ export function ManageScansPage() {
   // this list like every other page (user, 2026-11-11), and the export below
   // writes exactly the scans listed.
   const filter = useFilter();
-  const windowOpts = { since: filter.since, until: filter.until, sessionLimit: filter.sessionLimit, area: filter.area };
+  const windowOpts = { since: filter.since, until: filter.until, sessionLimit: filter.sessionLimit, area: filter.area, selectedSensorIds: filter.selectedSensorIds };
   const { data, error, loading } = usePolling(
     () => api.scanSessionsIn(windowOpts),
     15000,
-    [refreshKey, filter.since, filter.until, filter.sessionLimit, areaQuery(filter.area)],
+    [refreshKey, filter.since, filter.until, filter.sessionLimit, areaQuery(filter.area), sensorQuery(filter.selectedSensorIds)],
   );
   const scope = describeScope(filter);
   const [query, setQuery] = useState("");

@@ -8,7 +8,7 @@ import { useFilter } from "../context/FilterContext";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSortableData } from "../hooks/useSortableData";
 import { usePolling } from "../hooks/usePolling";
-import { activeWindowQuery } from "../activeWindowQuery";
+import { activeWindowQuery, sensorQuery } from "../activeWindowQuery";
 
 const PAGE_SIZE = 50;
 
@@ -23,6 +23,7 @@ export function CellularPage() {
     filter.until,
     filter.sessionLimit,
     areaQuery(filter.area),
+    sensorQuery(filter.selectedSensorIds),
   ];
   useEffect(() => {
     setPage(1);

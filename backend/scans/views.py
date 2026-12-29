@@ -1,5 +1,6 @@
 import math
 import re
+import uuid
 from datetime import timedelta
 from urllib.parse import quote
 
@@ -95,7 +96,7 @@ def health(request):
     return Response({"status": "ok"})
 
 
-def recent_session_ids(n, radio_related_name=None, area=None):
+def recent_session_ids(n, radio_related_name=None, area=None, sensor_ids=None):
     """The N most recent ScanSessions' ids — "last N scans" filtering used
     across several list endpoints (as an alternative to a time-based cutoff,
     which doesn't line up with how often you actually scanned).
@@ -116,6 +117,12 @@ def recent_session_ids(n, radio_related_name=None, area=None):
     survey elsewhere this morning would empty every page about last week's
     site. A scan without a position is never inside an area."""
     qs = ScanSession.objects.order_by("-started_at")
+    # The global sensor filter has to reach "last N scans" too: with it
+    # applied, N means the N most recent passes *of the selected sensors*,
+    # not the N most recent overall then intersected (which would empty the
+    # page whenever the newest passes came from a different phone).
+    if sensor_ids:
+        qs = qs.filter(sensor_id__in=sensor_ids)
     if radio_related_name:
         qs = qs.filter(**{f"{radio_related_name}__isnull": False}).distinct()
     if area is None:
@@ -413,7 +420,7 @@ def observation_points(qs, request, weight_field):
         qs = qs.filter(observed_at__lte=until)
     session_limit = parse_session_limit(request)
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
     observations, _ = capped_take(qs.select_related("scan_session"), COVERAGE_OBSERVATION_CAP)
     overrides = ground_truth_overrides(request)
@@ -499,7 +506,7 @@ def ftm_points_for(access_point, request):
         qs = qs.filter(observed_at__lte=until)
     session_limit = parse_session_limit(request)
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
     overrides = ground_truth_overrides(request)
     return [
@@ -607,6 +614,49 @@ def parse_window(request):
     tomorrow.
     """
     return request.query_params.get("since"), request.query_params.get("until")
+
+
+def parse_sensor_ids(request):
+    """Validated sensor UUIDs from repeated ``?sensor=`` params — the global
+    sensor filter (single, multiple, or "all sensors" = no param at all).
+
+    An empty list means "all sensors", so the filter is simply not applied.
+    Malformed values are dropped rather than 400'd — same tolerant posture as
+    parse_area(); a filter the UI only ever populates from a known sensor list
+    should never 500 a whole page because one id was mistyped into the URL.
+    Feeding a non-UUID straight into ``sensor_id__in`` would do exactly that.
+    """
+    out = []
+    for raw in request.query_params.getlist("sensor"):
+        raw = (raw or "").strip()
+        if not raw:
+            continue
+        try:
+            out.append(str(uuid.UUID(raw)))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
+def apply_sensor_filter(qs, request, path="scan_session", distinct=False):
+    """Narrow a queryset to the globally-selected sensors, if any.
+
+    ``path`` is the lookup prefix from the model being filtered to its
+    ``ScanSession``: "scan_session" for an observation model, "" for
+    ScanSession itself, and "observations__scan_session" for a deduplicated
+    device aggregate (AccessPoint/CellTower/BLEDevice/LANDevice), which then
+    needs ``distinct=True`` because one device has many observations.
+    """
+    ids = parse_sensor_ids(request)
+    if not ids:
+        return qs
+    # `sensor__in` (not `sensor_id__in`): the attname form is only a valid
+    # lookup on a direct field, not across a join like
+    # observations__scan_session__sensor, where Django rejects it. `sensor__in`
+    # takes the same list of pks and works for both the direct and joined path.
+    lookup = f"{path}__sensor__in" if path else "sensor__in"
+    qs = qs.filter(**{lookup: ids})
+    return qs.distinct() if distinct else qs
 
 
 def apply_active_window(qs, request):
@@ -741,6 +791,7 @@ class AccessPointViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
 
     def get_queryset(self):
         qs = AccessPoint.objects.all().order_by("-last_seen_at")
+        qs = apply_sensor_filter(qs, self.request, path="observations__scan_session", distinct=True)
         qs = filter_by_signature(qs, self.request)
         ssid = self.request.query_params.get("ssid")
         if ssid:
@@ -755,7 +806,7 @@ class AccessPointViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
         qs = apply_active_window(qs, self.request)
         session_limit = parse_session_limit(self.request)
         if session_limit:
-            qs = qs.filter(observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request))).distinct()
+            qs = qs.filter(observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), sensor_ids=parse_sensor_ids(self.request))).distinct()
         band = self.request.query_params.get("band")
         if band:
             qs = qs.filter(observations__band=band).distinct()
@@ -887,13 +938,14 @@ class AccessPointViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
             .exclude(scan_session__latitude__isnull=True)
             .exclude(scan_session__longitude__isnull=True)
         )
+        qs = apply_sensor_filter(qs, request)
         if since:
             qs = qs.filter(observed_at__gte=since)
         if until:
             qs = qs.filter(observed_at__lte=until)
         session_limit = parse_session_limit(request)
         if session_limit:
-            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
         if ssid_exact:
             # Powers the SSID-group page — one coverage polygon per BSSID
             # sharing an SSID (e.g. a mesh network), not the whole dataset.
@@ -975,13 +1027,14 @@ class AccessPointViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
             .exclude(scan_session__latitude__isnull=True)
             .exclude(scan_session__longitude__isnull=True)
         )
+        qs = apply_sensor_filter(qs, request)
         if since:
             qs = qs.filter(observed_at__gte=since)
         if until:
             qs = qs.filter(observed_at__lte=until)
         session_limit = parse_session_limit(request)
         if session_limit:
-            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
         ssid_exact = request.query_params.get("ssid_exact")
         if ssid_exact:
             qs = qs.filter(access_point__ssid=ssid_exact)
@@ -1075,9 +1128,9 @@ class ScanSessionViewSet(
         from sensors.models import Sensor
         if isinstance(self.request.user, Sensor):
             qs = qs.filter(sensor=self.request.user)
-        sensor_id = self.request.query_params.get("sensor")
-        if sensor_id:
-            qs = qs.filter(sensor_id=sensor_id)
+        # Global sensor filter: repeated ?sensor=<uuid> (single, multiple, or
+        # none = all sensors). Applied on ScanSession directly (path="").
+        qs = apply_sensor_filter(qs, self.request, path="")
         # The same window and focus area as every other list (user,
         # 2026-11-11: filter the scans page by date/time and location, and
         # combine the two). `since`/`until` bound the scan's start, not its
@@ -1215,6 +1268,10 @@ class ScanSessionViewSet(
             "cell_observations", "ble_observations", "satellite_observations", "lan_observations",
         ).select_related("sensor")
 
+        # Export exactly what Manage scans lists, sensor filter included
+        # (user, 2026-11-11: the export writes the scans shown).
+        qs = apply_sensor_filter(qs, request, path="")
+
         since, until = parse_window(request)
         if since:
             qs = qs.filter(started_at__gte=since)
@@ -1230,7 +1287,7 @@ class ScanSessionViewSet(
         # page exports exactly what it shows (user, 2026-11-11).
         session_limit = parse_session_limit(request)
         if session_limit:
-            qs = qs.filter(pk__in=recent_session_ids(session_limit, area=area))
+            qs = qs.filter(pk__in=recent_session_ids(session_limit, area=area, sensor_ids=parse_sensor_ids(request)))
 
         limit = positive_int(request.query_params.get("limit"), EXPORT_SESSION_CAP, maximum=EXPORT_SESSION_CAP)
         sessions = list(qs.order_by("-started_at")[: limit + 1])
@@ -1369,10 +1426,11 @@ class CellTowerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewset
 
     def get_queryset(self):
         qs = CellTower.objects.all().order_by("-last_seen_at")
+        qs = apply_sensor_filter(qs, self.request, path="observations__scan_session", distinct=True)
         qs = apply_active_window(qs, self.request)
         session_limit = parse_session_limit(self.request)
         if session_limit:
-            qs = qs.filter(observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request))).distinct()
+            qs = qs.filter(observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), sensor_ids=parse_sensor_ids(self.request))).distinct()
         area = parse_area(self.request)
         if area:
             ids = area_device_ids(self.request, CellObservation, "cell_tower_id", "signal_dbm", area, session_limit)
@@ -1435,13 +1493,14 @@ class CellTowerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewset
             .exclude(scan_session__longitude__isnull=True)
             .exclude(cell_tower__isnull=True)
         )
+        qs = apply_sensor_filter(qs, request)
         if since:
             qs = qs.filter(observed_at__gte=since)
         if until:
             qs = qs.filter(observed_at__lte=until)
         session_limit = parse_session_limit(request)
         if session_limit:
-            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
         observations, truncated = capped_take(qs, COVERAGE_OBSERVATION_CAP)
         by_tower = {}
@@ -1553,13 +1612,14 @@ class BLEObservationViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         qs = BLEObservation.objects.select_related("scan_session").exclude(
             scan_session__latitude__isnull=True
         ).exclude(scan_session__longitude__isnull=True).order_by("-observed_at")
+        qs = apply_sensor_filter(qs, request)
         if since:
             qs = qs.filter(observed_at__gte=since)
         if until:
             qs = qs.filter(observed_at__lte=until)
         session_limit = parse_session_limit(request)
         if session_limit:
-            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
         observations, truncated = capped_take(qs, COVERAGE_OBSERVATION_CAP)
         catalog = load_catalog()
@@ -1664,6 +1724,7 @@ class BLEDeviceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewset
 
     def get_queryset(self):
         qs = BLEDevice.objects.all().order_by("-last_seen_at")
+        qs = apply_sensor_filter(qs, self.request, path="observations__scan_session", distinct=True)
         device_type = self.request.query_params.get("device_type")
         if device_type:
             qs = qs.filter(device_type_guess=device_type)
@@ -1671,7 +1732,7 @@ class BLEDeviceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewset
         qs = apply_active_window(qs, self.request)
         session_limit = parse_session_limit(self.request)
         if session_limit:
-            qs = qs.filter(observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request))).distinct()
+            qs = qs.filter(observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), sensor_ids=parse_sensor_ids(self.request))).distinct()
         area = parse_area(self.request)
         if area:
             ids = area_device_ids(self.request, BLEObservation, "ble_device_id", "rssi", area, session_limit)
@@ -1732,7 +1793,7 @@ class LANObservationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, vi
             qs = qs.filter(observed_at__lte=until)
         session_limit = parse_session_limit(self.request)
         if session_limit:
-            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), radio_related_name="lan_observations"))
+            qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), radio_related_name="lan_observations", sensor_ids=parse_sensor_ids(self.request)))
         return qs
 
 
@@ -1743,11 +1804,12 @@ class LANDeviceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewset
 
     def get_queryset(self):
         qs = LANDevice.objects.all().order_by("-last_seen_at")
+        qs = apply_sensor_filter(qs, self.request, path="observations__scan_session", distinct=True)
         qs = apply_active_window(qs, self.request)
         session_limit = parse_session_limit(self.request)
         if session_limit:
             qs = qs.filter(
-                observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), radio_related_name="lan_observations")
+                observations__scan_session_id__in=recent_session_ids(session_limit, area=parse_area(self.request), radio_related_name="lan_observations", sensor_ids=parse_sensor_ids(self.request))
             ).distinct()
         area = parse_area(self.request)
         if area:
@@ -1845,8 +1907,9 @@ def channel_congestion(request):
     session_limit = parse_session_limit(request)
 
     qs = WiFiObservation.objects.filter(band=band)
+    qs = apply_sensor_filter(qs, request)
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
     elif since or until:
         if since:
             qs = qs.filter(observed_at__gte=since)
@@ -1885,12 +1948,14 @@ def heatmap(request):
     else:
         return Response({"detail": "invalid source, expected wifi|cellular|ble"}, status=400)
 
+    qs = apply_sensor_filter(qs, request)
+
     # session_limit ("last scan" = 1, "last N scans" = N) takes precedence
     # over a time cutoff — it's a more direct answer to "what does the most
     # recent handful of passes look like" than picking a duration and
     # hoping it lines up with how often you actually scanned.
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
     else:
         if since:
             qs = qs.filter(observed_at__gte=since)
@@ -2050,7 +2115,7 @@ def mission_wifi_observations(request):
         qs = qs.filter(observed_at__lte=until)
     session_limit = parse_session_limit(request)
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
     # The near-radius filter MUST see every window-filtered observation
     # before any cap is applied — iterate the full queryset first, the same
@@ -2123,7 +2188,7 @@ def mission_ble_observations(request):
         qs = qs.filter(observed_at__lte=until)
     session_limit = parse_session_limit(request)
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
     near_points = []
     for obs in qs.iterator():
@@ -2192,7 +2257,7 @@ def mission_cell_observations(request):
         qs = qs.filter(observed_at__lte=until)
     session_limit = parse_session_limit(request)
     if session_limit:
-        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request)))
+        qs = qs.filter(scan_session_id__in=recent_session_ids(session_limit, area=parse_area(request), sensor_ids=parse_sensor_ids(request)))
 
     near_points = []
     for obs in qs.iterator():

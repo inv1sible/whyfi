@@ -9,7 +9,7 @@ import { useFilter } from "../context/FilterContext";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSortableData } from "../hooks/useSortableData";
 import { usePolling } from "../hooks/usePolling";
-import { activeWindowQuery } from "../activeWindowQuery";
+import { activeWindowQuery, sensorQuery } from "../activeWindowQuery";
 
 // A LAN scan is bounded by subnet size — a /24 sweep tops out at 254 hosts —
 // so this comfortably fits the overwhelmingly common case on one page, unlike
@@ -28,6 +28,7 @@ export function LANDevicesPage() {
     filter.until,
     filter.sessionLimit,
     areaQuery(filter.area),
+    sensorQuery(filter.selectedSensorIds),
   ];
   useEffect(() => {
     setPage(1);

@@ -376,6 +376,116 @@ h2 {
   margin-bottom: 1.25rem;
 }
 
+/* Time/scan controls and the sensor filter share one row and wrap together
+   on narrow screens. */
+.global-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1.25rem;
+}
+
+.sensor-filter {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.8rem;
+}
+
+.sensor-filter-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.sensor-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 11rem;
+  justify-content: space-between;
+}
+
+.sensor-filter-caret {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+}
+
+.sensor-filter-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 40;
+  margin-top: 0.25rem;
+  min-width: 15rem;
+  max-height: 20rem;
+  overflow-y: auto;
+  padding: 0.35rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.sensor-filter-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  font-size: 0.85rem;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sensor-filter-option:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.sensor-filter-option.is-active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sensor-filter-check {
+  display: inline-block;
+  width: 1rem;
+  color: var(--accent);
+}
+
+.sensor-filter-name {
+  line-height: 1.2;
+}
+
+.sensor-filter-model {
+  color: var(--text-dim);
+  font-size: 0.78rem;
+}
+
+.sensor-filter-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 0.3rem 0;
+}
+
+.sensor-filter-empty {
+  padding: 0.4rem 0.5rem;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+
+.sensor-filter-clear {
+  width: 100%;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
 .back-button {
   margin-bottom: 1rem;
   font-size: 0.85rem;

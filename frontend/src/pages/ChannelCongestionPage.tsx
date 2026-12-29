@@ -11,7 +11,7 @@ import { useFilter } from "../context/FilterContext";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSortableData } from "../hooks/useSortableData";
 import { usePolling } from "../hooks/usePolling";
-import { activeWindowQuery } from "../activeWindowQuery";
+import { activeWindowQuery, sensorQuery } from "../activeWindowQuery";
 import { groupBySsid } from "../ssidGrouping";
 import type { SsidGroupRow } from "../ssidGrouping";
 
@@ -38,9 +38,9 @@ export function ChannelCongestionPage() {
   );
 
   const congestion = usePolling(
-    () => api.channelCongestion(band, { since: filter.since, until: filter.until, sessionLimit: filter.sessionLimit }),
+    () => api.channelCongestion(band, { since: filter.since, until: filter.until, sessionLimit: filter.sessionLimit, selectedSensorIds: filter.selectedSensorIds }),
     15000,
-    [band, filter.since, filter.until, filter.sessionLimit],
+    [band, filter.since, filter.until, filter.sessionLimit, sensorQuery(filter.selectedSensorIds)],
   );
 
   const rangeDeps = [
@@ -51,6 +51,7 @@ export function ChannelCongestionPage() {
     filter.until,
     filter.sessionLimit,
     areaQuery(filter.area),
+    sensorQuery(filter.selectedSensorIds),
   ];
   useEffect(() => {
     setPage(1);

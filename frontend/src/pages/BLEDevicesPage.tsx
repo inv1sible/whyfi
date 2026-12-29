@@ -9,7 +9,7 @@ import { useFilter } from "../context/FilterContext";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSortableData } from "../hooks/useSortableData";
 import { usePolling } from "../hooks/usePolling";
-import { activeWindowQuery } from "../activeWindowQuery";
+import { activeWindowQuery, sensorQuery } from "../activeWindowQuery";
 
 const PAGE_SIZE = 50;
 
@@ -32,6 +32,7 @@ export function BLEDevicesPage() {
     filter.until,
     filter.sessionLimit,
     areaQuery(filter.area),
+    sensorQuery(filter.selectedSensorIds),
   ];
   // A stale page number after the query changes underneath it would show
   // "page 3" of a result set that might only have one page now — reset

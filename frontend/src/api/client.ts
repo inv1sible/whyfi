@@ -244,8 +244,15 @@ function sinceUntilParts(opts: { since?: string; until?: string; sessionLimit?: 
  * (or empty) so it can be appended directly after an existing `?...`. Used by
  * the per-entity observation-history endpoints, which — unlike the
  * coverage/list endpoints `windowQuery` serves — take no `area`. */
-function sinceUntilQuery(opts: { since?: string; until?: string; sessionLimit?: number }): string {
-  const parts = sinceUntilParts(opts);
+/** Repeated `sensor=<uuid>` params (no `&` prefix, no `?`) for the global
+ * sensor filter — always included regardless of the session_limit/time split
+ * above, since the sensor selection is orthogonal to the time window. */
+function sensorParts(opts: { selectedSensorIds?: string[] }): string[] {
+  return (opts.selectedSensorIds ?? []).map((id) => `sensor=${encodeURIComponent(id)}`);
+}
+
+function sinceUntilQuery(opts: { since?: string; until?: string; sessionLimit?: number; selectedSensorIds?: string[] }): string {
+  const parts = [...sinceUntilParts(opts), ...sensorParts(opts)];
   return parts.length > 0 ? `&${parts.join("&")}` : "";
 }
 
@@ -262,8 +269,9 @@ function windowQuery(opts: {
   area?: FocusArea | null;
   estimator?: string;
   use_ground_truth?: string;
+  selectedSensorIds?: string[];
 }): string {
-  const parts = sinceUntilParts(opts);
+  const parts = [...sinceUntilParts(opts), ...sensorParts(opts)];
   if (opts.area) parts.push(areaQuery(opts.area).slice(1));
   // Which estimator produced each result's `estimated_position`. Sent by the
   // coverage callers so the map's estimated-location markers honour the
@@ -327,7 +335,7 @@ export const api = {
   // Coverage/heatmap responses are CappedList envelopes, not bare arrays —
   // read `.results`, and show the user something when `.truncated` is set.
   accessPointsCoverage: (
-    opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; ssidExact?: string; estimator?: string; use_ground_truth?: string } = {},
+    opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; ssidExact?: string; estimator?: string; use_ground_truth?: string; selectedSensorIds?: string[] } = {},
   ) =>
     get<CappedList<AccessPointCoverage>>(
       `/access-points/coverage/?${windowQuery(opts)}` +
@@ -425,7 +433,7 @@ export const api = {
     post<{ is_active: boolean }>("/calibration/activate/", { radio_kind: "wifi", is_active: isActive }),
 
   exportScanSessions: (
-    opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; ssidExact?: string } = {},
+    opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; ssidExact?: string; selectedSensorIds?: string[] } = {},
   ) =>
     get<ExportBundle>(
       `/scan-sessions/export/?${windowQuery(opts)}` +
@@ -433,7 +441,7 @@ export const api = {
     ),
   importScanSessions: (bundle: unknown) => post<ImportResult>("/scan-sessions/import_sessions/", bundle),
 
-  channelCongestion: (band: string, opts: { since?: string; until?: string; sessionLimit?: number } = {}) =>
+  channelCongestion: (band: string, opts: { since?: string; until?: string; sessionLimit?: number; selectedSensorIds?: string[] } = {}) =>
     get<ChannelCongestionPoint[]>(
       `/channel-congestion/?band=${encodeURIComponent(band)}` + sinceUntilQuery(opts),
     ),
@@ -450,12 +458,12 @@ export const api = {
       `/cell-towers/${encodeURIComponent(towerKey)}/cell-observations/?limit=${opts.limit ?? 200}` +
         sinceUntilQuery(opts),
     ),
-  cellTowersCoverage: (opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; estimator?: string } = {}) =>
+  cellTowersCoverage: (opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; estimator?: string; selectedSensorIds?: string[] } = {}) =>
     get<CappedList<RadioCoverage>>(`/cell-towers/coverage/?${windowQuery(opts)}`),
 
   bleObservations: (query = "") => get<Paginated<BLEObservation>>(`/ble-observations/${query}`),
   bleObservationsCoverage: (
-    opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; estimator?: string } = {},
+    opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; estimator?: string; selectedSensorIds?: string[] } = {},
   ) => get<CappedList<RadioCoverage>>(`/ble-observations/coverage/?${windowQuery(opts)}`),
 
   bleDevices: (query = "") => get<Paginated<BLEDevice>>(`/ble-devices/${query}`),
@@ -491,7 +499,7 @@ export const api = {
   /** The scans inside the shared window/date range and focus area — what the
    * Manage scans page lists, and exactly what exportScanSessions with the
    * same opts writes. */
-  scanSessionsIn: (opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null }, limit = 1000) =>
+  scanSessionsIn: (opts: { since?: string; until?: string; sessionLimit?: number; area?: FocusArea | null; selectedSensorIds?: string[] }, limit = 1000) =>
     get<Paginated<ScanSession>>(`/scan-sessions/?limit=${limit}&${windowQuery(opts)}`),
   bulkDeleteScanSessions: (ids: string[]) => del<{ deleted: number }>("/scan-sessions/bulk-delete/", { ids }),
   resolveScanAddresses: (limit = 20) =>

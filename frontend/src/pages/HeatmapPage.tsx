@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, areaQuery } from "../api/client";
+import { sensorQuery } from "../activeWindowQuery";
 import { BLE_LABELS } from "../components/DeviceTypeBadge";
 import { MapDisplayModeControls } from "../components/MapDisplayModeControls";
 import { PrintReportButton } from "../components/PrintReportButton";
@@ -135,6 +136,7 @@ export function HeatmapPage() {
     sessionLimit: filter.sessionLimit,
     area: filter.area,
     estimator,
+    selectedSensorIds: filter.selectedSensorIds,
   };
 
   const { data, error, loading } = usePolling<CoverageData>(
@@ -166,6 +168,7 @@ export function HeatmapPage() {
       filter.until,
       filter.sessionLimit,
       areaQuery(filter.area),
+      sensorQuery(filter.selectedSensorIds),
     ],
     { paused: printing },
   );

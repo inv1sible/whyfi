@@ -31,10 +31,17 @@ interface FilterContextValue extends ReturnType<typeof useTimeScanFilter> {
   // inside — see FocusArea and the backend's within_area().
   area: FocusArea | null;
   setArea: (area: FocusArea | null) => void;
+  // The globally-selected sensors to show data from. Empty = "all sensors"
+  // (no server-side filter). Lives here, like `area`, so one choice narrows
+  // every list and map at once (scans, dashboard, heatmap, per-radio lists).
+  // The device UUIDs are sent as repeated ?sensor= params — see sensorQuery.
+  selectedSensorIds: string[];
+  setSelectedSensorIds: (ids: string[]) => void;
 }
 
 const FilterContext = createContext<FilterContextValue | null>(null);
 const AREA_STORAGE_KEY = "whyfi.focusArea";
+const SENSOR_STORAGE_KEY = "whyfi.sensorFilter";
 
 // One shared time/scan-range + search-query state for the whole app,
 // rendered once (see GlobalFilterBar) instead of once per page — see
@@ -58,6 +65,28 @@ export function FilterProvider({ children }: { children: ReactNode }) {
       return null;
     }
   });
+  // Sensor selection survives reloads (localStorage), like the focus area.
+  // Not mirrored to the URL: a sensor id is instance-local and meaningless in
+  // a link shared with someone on another backend, unlike an area.
+  const [selectedSensorIds, setSelectedSensorIdsState] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(SENSOR_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const setSelectedSensorIds = (ids: string[]) => {
+    setSelectedSensorIdsState(ids);
+    try {
+      if (ids.length > 0) window.localStorage.setItem(SENSOR_STORAGE_KEY, JSON.stringify(ids));
+      else window.localStorage.removeItem(SENSOR_STORAGE_KEY);
+    } catch {
+      // Private mode or blocked storage: the filter still works this session.
+    }
+  };
+
   const setArea = (next: FocusArea | null) => {
     setAreaState(next);
     try {
@@ -94,6 +123,8 @@ export function FilterProvider({ children }: { children: ReactNode }) {
         setScanIndexPercent,
         area,
         setArea,
+        selectedSensorIds,
+        setSelectedSensorIds,
       }}
     >
       {children}
