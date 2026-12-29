@@ -22,7 +22,7 @@ class MonitorMissionTests(TestCase):
         self.phone = APIClient()
         self.phone.credentials(HTTP_AUTHORIZATION=f"Token {self.sensor.token}")
         self.operator = APIClient()
-        self.operator.force_authenticate(user=get_user_model().objects.create_user("operator", password="pass"))
+        self.operator.force_authenticate(user=get_user_model().objects.create_superuser("operator", password="pass"))
         self.mission_id = uuid.uuid4()
 
     def upload(self, client=None, mission_id=None, pdf=b"%PDF-1.4\nreport", pcap=True):

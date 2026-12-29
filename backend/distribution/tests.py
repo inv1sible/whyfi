@@ -24,7 +24,7 @@ class LatestReleaseTests(TestCase):
     MEMORY.md — but never an anonymous request."""
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.session_client = APIClient()
         self.session_client.force_authenticate(user=self.user)
 
@@ -82,7 +82,7 @@ class TriggerBuildTests(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -171,7 +171,7 @@ class MediaAccessTests(TestCase):
     """
 
     def setUp(self):
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         release = AppRelease.objects.create(
             version_code=1, version_name="0.1.0", apk_file=_fake_apk("v1.apk")
         )
@@ -245,7 +245,7 @@ class CsrfProtectionTests(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = Client(enforce_csrf_checks=True)
         self.client.login(username="operator", password="test-pass-123")
         # Mirrors what the SPA does on every load, before anything else.

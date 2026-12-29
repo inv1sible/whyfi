@@ -40,7 +40,7 @@ class ScanListFilterTests(TestCase):
             response = ingest.post("/api/v1/scan-sessions/", payload, format="json")
             self.assertEqual(response.status_code, 201, response.content)
             self.scans.append(name)
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -114,7 +114,7 @@ class SensorFilterTests(TestCase):
         self._ingest(self.a, "a1", "aa:aa:aa:aa:aa:a1")
         self._ingest(self.a, "a2", "aa:aa:aa:aa:aa:a2")
         self._ingest(self.b, "b1", "bb:bb:bb:bb:bb:b1", site=SITE_B)
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 

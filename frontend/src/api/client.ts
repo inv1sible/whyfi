@@ -40,6 +40,7 @@ import type {
   SensorScanPolicy,
   SensorScanPolicyUpdate,
   SensorWithToken,
+  UserAccount,
   WiFiObservation,
 } from "./types";
 
@@ -300,9 +301,13 @@ export const api = {
   monitorMissionBfi: (id: string) => get<MonitorMissionBfi>(`/monitor-missions/${id}/bfi/`, "no-store"),
   health: () => get<{ status: string }>("/health/"),
 
-  session: () => get<{ authenticated: boolean; username?: string }>("/auth/session/"),
+  session: () =>
+    get<{ authenticated: boolean; username?: string; is_superuser?: boolean }>("/auth/session/"),
   login: (username: string, password: string) =>
-    post<{ authenticated: boolean; username: string }>("/auth/login/", { username, password }),
+    post<{ authenticated: boolean; username: string; is_superuser?: boolean }>("/auth/login/", {
+      username,
+      password,
+    }),
   logout: () => post<{ detail: string }>("/auth/logout/"),
 
   sensors: () => get<Paginated<Sensor>>("/sensors/"),
@@ -314,6 +319,19 @@ export const api = {
   renameSensor: (id: string, name: string) => post<Sensor>(`/sensors/${id}/rename/`, { name }),
   deleteSensor: (id: string, opts: { onConflict?: "delete_data" | "keep_data" } = {}) =>
     del<void>(`/sensors/${id}/`, opts.onConflict ? { on_conflict: opts.onConflict } : undefined),
+  setSensorOwners: (id: string, userIds: number[]) =>
+    post<Sensor>(`/sensors/${id}/owners/`, { user_ids: userIds }),
+
+  // Admin-only management of the non-admin logins used for per-user sensor
+  // scoping (see sensors/scoping.py). All of these 403 for a scoped user.
+  users: () => get<Paginated<UserAccount>>("/users/"),
+  createUser: (username: string, password: string) =>
+    post<UserAccount>("/users/", { username, password }),
+  setUserPassword: (id: number, password: string) =>
+    post<UserAccount>(`/users/${id}/set-password/`, { password }),
+  setUserActive: (id: number, isActive: boolean) =>
+    post<UserAccount>(`/users/${id}/set-active/`, { is_active: isActive }),
+  deleteUser: (id: number) => del<void>(`/users/${id}/`),
 
   crashReports: (query = "") => get<Paginated<CrashReport>>(`/crash-reports/${query}`),
   deleteCrashReport: (id: string) => del<void>(`/crash-reports/${id}/`),

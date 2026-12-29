@@ -19,6 +19,8 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from sensors.scoping import scoped_sensor_ids
+
 from . import bfi
 from .models import MonitorMission
 
@@ -83,6 +85,12 @@ def _run(mission_id: str) -> None:
 def monitor_mission_bfi(request, mission_id):
     mission = MonitorMission.objects.select_related("sensor").filter(pk=mission_id).first()
     if mission is None:
+        return Response({"detail": "Mission not found."}, status=status.HTTP_404_NOT_FOUND)
+    # A scoped viewer may only open a mission from one of their own sensors;
+    # anyone else's reads as not found (never "forbidden", which would confirm
+    # it exists). Superusers (scoped_sensor_ids is None) see every mission.
+    visible = scoped_sensor_ids(request.user)
+    if visible is not None and (mission.sensor_id is None or str(mission.sensor_id) not in set(visible)):
         return Response({"detail": "Mission not found."}, status=status.HTTP_404_NOT_FOUND)
     meta = {
         "mission": str(mission.id),

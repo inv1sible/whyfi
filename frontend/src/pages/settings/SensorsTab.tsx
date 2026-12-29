@@ -1,8 +1,10 @@
 import QRCode from "qrcode";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api, getBackendUrlOverride } from "../../api/client";
-import type { Sensor } from "../../api/types";
+import type { Sensor, UserAccount } from "../../api/types";
 import { TableControls } from "../../components/TableControls";
+import { useAuth } from "../../context/AuthContext";
+import { SensorOwnersControl, UserManagementSection } from "./UserManagement";
 
 interface RevealedToken {
   name: string;
@@ -63,7 +65,10 @@ function SetupQrCode({ sensor }: { sensor: { name: string; token: string } }) {
 }
 
 export function SensorsTab() {
+  const { isSuperuser } = useAuth();
   const [sensors, setSensors] = useState<Sensor[]>([]);
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [usersLoading, setUsersLoading] = useState(isSuperuser);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -88,7 +93,20 @@ export function SensorsTab() {
       .finally(() => setLoading(false));
   }
 
+  function loadUsers() {
+    if (!isSuperuser) return;
+    setUsersLoading(true);
+    api
+      .users()
+      .then((r) => setUsers(r.results))
+      .catch(() => setUsers([]))
+      .finally(() => setUsersLoading(false));
+  }
+
   useEffect(loadSensors, []);
+  // Loaded once for the admin: feeds both the per-sensor Access control and
+  // the Logins section. Reloaded by onChanged whenever either mutates.
+  useEffect(loadUsers, [isSuperuser]);
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
@@ -264,20 +282,34 @@ export function SensorsTab() {
         <button onClick={() => handleToggleActive(sensor)} disabled={busy}>
           {sensor.is_active ? "Deactivate" : "Reactivate"}
         </button>
-        {confirmDeleteId === sensor.id ? (
-          <>
-            <button onClick={() => handleDelete(sensor)} disabled={busy} className="danger-button">
-              Confirm delete
-            </button>
-            <button onClick={() => setConfirmDeleteId(null)} disabled={busy}>
-              Cancel
-            </button>
-          </>
-        ) : (
-          <button onClick={() => setConfirmDeleteId(sensor.id)} disabled={busy}>
-            Delete
-          </button>
+        {/* Admin-only: assign this sensor to non-admin logins, and delete it.
+            A scoped user can rename/regenerate/deactivate their own device but
+            not give it away or delete it (the backend 403s those regardless). */}
+        {isSuperuser && (
+          <SensorOwnersControl
+            sensor={sensor}
+            users={users}
+            onChanged={() => {
+              loadSensors();
+              loadUsers();
+            }}
+          />
         )}
+        {isSuperuser &&
+          (confirmDeleteId === sensor.id ? (
+            <>
+              <button onClick={() => handleDelete(sensor)} disabled={busy} className="danger-button">
+                Confirm delete
+              </button>
+              <button onClick={() => setConfirmDeleteId(null)} disabled={busy}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button onClick={() => setConfirmDeleteId(sensor.id)} disabled={busy}>
+              Delete
+            </button>
+          ))}
       </div>
     );
   }
@@ -285,19 +317,21 @@ export function SensorsTab() {
   return (
     <div>
       <p className="page-hint">
-        A sensor is one Android device. Create one to get a token, then paste the backend URL and this token into the
-        app's Settings screen — or scan the QR code below — to start scanning. Give each sensor a name that identifies
-        the person or phone (e.g. "Max — Pixel 10a"); you can rename it any time without regenerating the token. Once a
-        device sends a crash report or diagnostic log, its reported model shows in the Device column.
+        A sensor is one Android device.{" "}
+        {isSuperuser
+          ? 'Create one to get a token, then paste the backend URL and this token into the app\'s Settings screen — or scan the QR code below — to start scanning. Give each sensor a name that identifies the person or phone (e.g. "Max — Pixel 10a"); you can rename it any time without regenerating the token. Use the Access button to let a colleague\'s login see a sensor. Once a device sends a crash report or diagnostic log, its reported model shows in the Device column.'
+          : "These are the sensors assigned to you. You can rename one or regenerate its token without reinstalling. Once a device sends a crash report or diagnostic log, its reported model shows in the Device column."}
       </p>
 
-      <form onSubmit={handleCreate} className="field">
-        <span>New sensor name</span>
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Pixel 8" />
-        <button type="submit" disabled={creating || !newName.trim()}>
-          {creating ? "Creating…" : "Create sensor"}
-        </button>
-      </form>
+      {isSuperuser && (
+        <form onSubmit={handleCreate} className="field">
+          <span>New sensor name</span>
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Pixel 8" />
+          <button type="submit" disabled={creating || !newName.trim()}>
+            {creating ? "Creating…" : "Create sensor"}
+          </button>
+        </form>
+      )}
 
       {revealed && (
         <div className="download-card">
@@ -403,6 +437,10 @@ export function SensorsTab() {
             ))}
           </div>
         </>
+      )}
+
+      {isSuperuser && (
+        <UserManagementSection users={users} loading={usersLoading} onChanged={loadUsers} />
       )}
     </div>
   );

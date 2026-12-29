@@ -156,7 +156,28 @@ export interface Sensor {
    * generically named sensor to a physical phone, not an authoritative field. */
   latest_device_model: string | null;
   latest_os_version: string | null;
+  /** Non-admin logins assigned to this sensor (per-user scoping). Only
+   * populated for a superuser viewer; empty otherwise. See Sensor.users on the
+   * backend. */
+  users: SensorOwner[];
   scan_policy: SensorScanPolicy;
+}
+
+/** A non-admin login shown against a sensor it is assigned to. */
+export interface SensorOwner {
+  id: number;
+  username: string;
+}
+
+/** A non-admin login account, for the admin-only user management in the
+ * Sensors tab. The only effect of such an account is which sensors it can see
+ * (its sensor_ids). */
+export interface UserAccount {
+  id: number;
+  username: string;
+  is_active: boolean;
+  date_joined: string;
+  sensor_ids: string[];
 }
 
 export interface SensorWithToken extends Sensor {

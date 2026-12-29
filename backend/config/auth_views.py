@@ -26,7 +26,7 @@ def login_view(request):
     if user is None:
         return Response({"detail": "Invalid credentials."}, status=401)
     login(request, user)
-    return Response({"authenticated": True, "username": user.username})
+    return Response({"authenticated": True, "username": user.username, "is_superuser": user.is_superuser})
 
 
 @api_view(["POST"])
@@ -43,5 +43,9 @@ def logout_view(request):
 @permission_classes([AllowAny])
 def session_view(request):
     if request.user and request.user.is_authenticated:
-        return Response({"authenticated": True, "username": request.user.username})
+        return Response({
+            "authenticated": True,
+            "username": request.user.username,
+            "is_superuser": request.user.is_superuser,
+        })
     return Response({"authenticated": False})

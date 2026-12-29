@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api/client";
 
-export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
+export function LoginPage({
+  onLoggedIn,
+}: {
+  onLoggedIn: (info?: { username: string; isSuperuser: boolean }) => void;
+}) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -12,8 +16,8 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
     setSubmitting(true);
     setError(null);
     try {
-      await api.login(username, password);
-      onLoggedIn();
+      const result = await api.login(username, password);
+      onLoggedIn({ username: result.username, isSuperuser: Boolean(result.is_superuser) });
     } catch {
       setError("Invalid username or password.");
     } finally {

@@ -314,7 +314,7 @@ class IngestSignatureTests(TestCase):
             "service_data": ["0000fd5a-0000-1000-8000-00805f9b34fb:01"],
         })
         reader = APIClient()
-        reader.force_authenticate(user=get_user_model().objects.create_user(username="op", password="pw-123456"))
+        reader.force_authenticate(user=get_user_model().objects.create_superuser(username="op", password="pw-123456"))
         exported = reader.get("/api/v1/scan-sessions/export/").json()
         ble = exported["sessions"][0]["ble_observations"][0]
         self.assertEqual(ble["manufacturer_records"], ["0075:0102"])
@@ -333,7 +333,7 @@ class IngestSignatureTests(TestCase):
     def test_read_serializer_exposes_matches(self):
         self._post("sig-read", {"ble_mac": "7A:11:22:33:44:5B", "rssi": -60, "device_name": "Flipper"})
         reader = APIClient()
-        reader.force_authenticate(user=get_user_model().objects.create_user(username="op2", password="pw-123456"))
+        reader.force_authenticate(user=get_user_model().objects.create_superuser(username="op2", password="pw-123456"))
         rows = reader.get("/api/v1/ble-devices/7A:11:22:33:44:5B/ble-observations/").json()
         self.assertEqual(rows[0]["signature_matches"], [{"id": "fleet-flipper", "rule": "NAME_CONTAINS"}])
         self.assertEqual(rows[0]["signature_catalog_version"], 98)
@@ -344,7 +344,7 @@ class IngestSignatureTests(TestCase):
         self._post("sig-cov-2", {"ble_mac": "7A:11:22:33:44:5C", "rssi": -62, "device_name": ""})
         self._post("sig-cov-3", {"ble_mac": "7A:11:22:33:44:5D", "rssi": -62, "device_name": "Kitchen scale"})
         reader = APIClient()
-        reader.force_authenticate(user=get_user_model().objects.create_user(username="op3", password="pw-123456"))
+        reader.force_authenticate(user=get_user_model().objects.create_superuser(username="op3", password="pw-123456"))
         rows = {r["key"]: r for r in reader.get("/api/v1/ble-observations/coverage/").json()["results"]}
         self.assertEqual(rows["7A:11:22:33:44:5C"]["signature_names"], ["Flipper Zero"])
         self.assertEqual(rows["7A:11:22:33:44:5D"]["signature_names"], [])
@@ -360,7 +360,7 @@ class RelabelAndApiTests(TestCase):
         self.airtag = self._raw("5C:00:00:00:00:02", legacy="004c:12190000")
         self.plain = self._raw("7A:00:00:00:00:03", name="Kitchen scale")
         self.reader = APIClient()
-        self.reader.force_authenticate(user=get_user_model().objects.create_user(username="op", password="pw-123456"))
+        self.reader.force_authenticate(user=get_user_model().objects.create_superuser(username="op", password="pw-123456"))
 
     def _raw(self, mac, name="", legacy=""):
         """A row created without ingest, so it carries no labels yet."""

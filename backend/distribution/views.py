@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from sensors.authentication import SensorTokenAuthentication
+from sensors.permissions import IsSuperUser
 
 from .models import AppRelease
 from .serializers import AppReleaseSerializer
@@ -29,10 +30,11 @@ def latest_release(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def trigger_build_view(request):
-    # Session-only (human clicking the button in the PWA) — this is
-    # deliberately not something the Android app itself can invoke.
+    # Session-only, and admin-only: building and distributing the Android app
+    # is a maintainer action, not something a scoped colleague does — this is
+    # deliberately not something the Android app itself can invoke either.
     try:
         release = trigger_build(
             version_name=request.data.get("version_name", ""), notes=request.data.get("notes", "")

@@ -1,6 +1,9 @@
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from .models import CrashReport, Sensor, SensorScanPolicy
+
+User = get_user_model()
 
 # Anything tighter than this trips Android's own WiFi scan throttle (4 scans
 # per 2 minutes), so the device would just sit in a back-off loop instead of
@@ -137,6 +140,10 @@ class SensorSerializer(serializers.ModelSerializer):
     # non-annotated instance.
     latest_device_model = serializers.SerializerMethodField()
     latest_os_version = serializers.SerializerMethodField()
+    # Which non-admin logins may see this sensor (per-user scoping). Only
+    # populated for a superuser viewer — a scoped co-owner has no business
+    # enumerating the other people a shared sensor is assigned to.
+    users = serializers.SerializerMethodField()
 
     class Meta:
         model = Sensor
@@ -150,6 +157,7 @@ class SensorSerializer(serializers.ModelSerializer):
             "last_scan_upload_at",
             "latest_device_model",
             "latest_os_version",
+            "users",
             "scan_policy",
         ]
         # token is deliberately excluded here — it's only ever shown once,
@@ -174,6 +182,12 @@ class SensorSerializer(serializers.ModelSerializer):
 
     def get_latest_os_version(self, obj):
         return getattr(obj, "latest_os_version", None) or None
+
+    def get_users(self, obj):
+        request = self.context.get("request")
+        if not (request and getattr(request.user, "is_superuser", False)):
+            return []
+        return [{"id": u.id, "username": u.username} for u in obj.users.all()]
 
 
 class CrashReportIngestSerializer(serializers.Serializer):
@@ -228,3 +242,43 @@ class SensorTokenRevealSerializer(serializers.ModelSerializer):
         model = Sensor
         fields = ["id", "name", "sensor_type", "is_active", "created_at", "last_seen_at", "token"]
         read_only_fields = ["id", "is_active", "created_at", "last_seen_at", "token"]
+
+
+class UserAccountSerializer(serializers.ModelSerializer):
+    """A non-admin login and the sensors assigned to it, for the admin-only
+    user management in the PWA's Sensors tab."""
+
+    sensor_ids = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "is_active", "date_joined", "sensor_ids"]
+
+    def get_sensor_ids(self, obj):
+        return [str(s.id) for s in obj.sensors.all()]
+
+
+class UserCreateSerializer(serializers.Serializer):
+    """Create a plain non-admin login. Deliberately not a ModelSerializer:
+    the password must go through set_password (hashing), and the account is
+    forced to is_staff=False/is_superuser=False so this endpoint can never
+    mint an administrator or a Django-admin user."""
+
+    username = serializers.CharField(max_length=150)
+    password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_username(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("A username is required.")
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError("A user with that name already exists.")
+        return value
+
+    def create(self, validated_data):
+        return User.objects.create_user(
+            username=validated_data["username"],
+            password=validated_data["password"],
+            is_staff=False,
+            is_superuser=False,
+        )

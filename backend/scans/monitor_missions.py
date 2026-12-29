@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from sensors.authentication import SensorTokenAuthentication
 from sensors.models import Sensor
+from sensors.scoping import scoped_sensor_ids
 
 from .models import MonitorMission
 from .monitor_import import import_safely
@@ -45,6 +46,12 @@ def monitor_missions(request):
     missions = MonitorMission.objects.select_related("sensor")
     if isinstance(request.user, Sensor):
         missions = missions.filter(sensor=request.user)
+    else:
+        # A scoped human sees only missions from the sensors assigned to them;
+        # a superuser sees all (scoped_sensor_ids returns None).
+        ids = scoped_sensor_ids(request.user)
+        if ids is not None:
+            missions = missions.filter(sensor_id__in=ids)
     return Response([mission_data(mission) for mission in missions])
 
 

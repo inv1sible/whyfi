@@ -139,7 +139,7 @@ class IngestWifiSignatureTests(TestCase):
         self.ingest = APIClient()
         self.ingest.credentials(HTTP_AUTHORIZATION=f"Token {self.sensor.token}")
         self.reader = APIClient()
-        self.reader.force_authenticate(user=get_user_model().objects.create_user(username="op", password="pw-123456"))
+        self.reader.force_authenticate(user=get_user_model().objects.create_superuser(username="op", password="pw-123456"))
 
     def _post(self, client_scan_id, *observations):
         response = self.ingest.post("/api/v1/scan-sessions/", {
@@ -223,7 +223,7 @@ class RelabelWifiAndApiTests(TestCase):
         self.drone = self._raw("9E:AA:BB:00:00:01", "drone-1", ["FA:0B:BC"])
         self.plain = self._raw("9E:AA:BB:00:00:02", "Home")
         self.reader = APIClient()
-        self.reader.force_authenticate(user=get_user_model().objects.create_user(username="op", password="pw-123456"))
+        self.reader.force_authenticate(user=get_user_model().objects.create_superuser(username="op", password="pw-123456"))
 
     def _raw(self, bssid, ssid, ies=()):
         """Created without ingest, so it carries no labels yet."""

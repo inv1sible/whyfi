@@ -52,6 +52,18 @@ class Sensor(models.Model):
     last_scan_upload_at = models.DateTimeField(null=True, blank=True)
     # Set only on a USB_ADAPTER source: the phone it is plugged into.
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="usb_sources")
+    # Per-user data scoping. A non-superuser may only see the sensors assigned
+    # to them here (and nothing else); a superuser sees every sensor regardless
+    # of this set. Many-to-many so one phone can be shared between colleagues
+    # and one person can own several phones. Empty for a sensor nobody has been
+    # given — which means only superusers can see it. Enforced centrally in
+    # scans/views.py via sensors.scoping.scoped_sensor_ids; see AGENTS.md.
+    users = models.ManyToManyField(
+        "auth.User",
+        blank=True,
+        related_name="sensors",
+        help_text="Non-admin users who may see this sensor's data. Superusers see all sensors regardless.",
+    )
 
     def __str__(self):
         return f"{self.name} ({self.sensor_type})"

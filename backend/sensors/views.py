@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
@@ -8,6 +9,8 @@ from rest_framework.response import Response
 
 from .authentication import SensorTokenAuthentication
 from .models import CrashReport, Sensor, SensorScanPolicy, generate_sensor_token
+from .permissions import IsSuperUser
+from .scoping import scoped_sensor_ids
 from .serializers import (
     CrashReportIngestSerializer,
     CrashReportSerializer,
@@ -16,7 +19,11 @@ from .serializers import (
     SensorScanPolicyUpdateSerializer,
     SensorSerializer,
     SensorTokenRevealSerializer,
+    UserAccountSerializer,
+    UserCreateSerializer,
 )
+
+User = get_user_model()
 
 
 def _policy_for(sensor: Sensor) -> SensorScanPolicy:
@@ -72,10 +79,49 @@ class SensorViewSet(
         .order_by("name")
     )
 
+    def get_queryset(self):
+        """Per-user scoping: a superuser manages every sensor; a non-admin
+        account only sees (and so can only rename/regenerate/control) the
+        sensors assigned to it via ``Sensor.users``. Because get_object() runs
+        through here, the self-manage actions below are automatically confined
+        to the caller's own sensors — a scoped user asking for another's sensor
+        gets a 404, not a 403. See sensors/scoping.py."""
+        qs = self.queryset.all()
+        ids = scoped_sensor_ids(self.request.user)
+        if ids is not None:
+            qs = qs.filter(id__in=ids)
+        return qs
+
+    def get_permissions(self):
+        # Minting a new sensor, deleting one, and assigning it to users are
+        # maintainer actions. Everything else (list/retrieve and the
+        # self-manage actions) is allowed for any logged-in user and then
+        # scoped to their own sensors by get_queryset.
+        if self.action in {"create", "destroy", "owners"}:
+            return [IsSuperUser()]
+        return [IsAuthenticated()]
+
     def get_serializer_class(self):
         if self.action == "create":
             return SensorTokenRevealSerializer
         return SensorSerializer
+
+    @action(detail=True, methods=["post"], url_path="owners")
+    def owners(self, request, pk=None):
+        """Set which users may see this sensor's data (admin only).
+
+        Replaces the whole assignment set with ``user_ids`` — the Sensors tab
+        sends the complete list of ticked users, so set() (not add/remove) is
+        what keeps the UI and the stored set in step. A superuser is never
+        added here: they already see every sensor regardless.
+        """
+        sensor = self.get_object()
+        user_ids = request.data.get("user_ids")
+        if not isinstance(user_ids, list):
+            return Response({"detail": "user_ids must be a list."}, status=status.HTTP_400_BAD_REQUEST)
+        users = list(User.objects.filter(id__in=user_ids, is_superuser=False))
+        sensor.users.set(users)
+        return Response(SensorSerializer(sensor, context={"request": request}).data)
 
     @action(detail=True, methods=["post"], url_path="regenerate-token")
     def regenerate_token(self, request, pk=None):
@@ -239,6 +285,13 @@ class CrashReportViewSet(
         from .serializers import LOG_MARKER
 
         qs = CrashReport.objects.select_related("sensor").all()
+        # Per-user scoping: a non-admin only sees diagnostic logs / crashes from
+        # the sensors assigned to them (list/retrieve/destroy are session-auth,
+        # so request.user is a Django user here; create is token-auth and never
+        # reaches get_queryset). Superusers see all.
+        ids = scoped_sensor_ids(self.request.user)
+        if ids is not None:
+            qs = qs.filter(sensor_id__in=ids)
         # ?kind=crash|log separates real crashes from diagnostic logs.
         kind = self.request.query_params.get("kind")
         if kind == "log":
@@ -278,6 +331,69 @@ class CrashReportViewSet(
         serializer.is_valid(raise_exception=True)
         report = serializer.save()
         return Response(CrashReportSerializer(report).data, status=status.HTTP_201_CREATED)
+
+
+class UserAccountViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Admin-only management of the non-admin login accounts used for per-user
+    sensor scoping.
+
+    This is intentionally minimal — create a login, list logins with their
+    sensor assignments, reset a password, delete a login. It is *not* a general
+    account system (see AGENTS.md "Don't add a real multi-user system"): the
+    accounts it makes are ordinary non-superuser Django users whose only effect
+    is which sensors they can see (Sensor.users). Superusers are managed through
+    Django's own tooling, not here, and are never listed, deleted or
+    password-reset through this endpoint.
+    """
+
+    permission_classes = [IsSuperUser]
+    serializer_class = UserAccountSerializer
+
+    def get_queryset(self):
+        return User.objects.filter(is_superuser=False).order_by("username").prefetch_related("sensors")
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return UserCreateSerializer
+        return UserAccountSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = UserCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        return Response(UserAccountSerializer(user).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path="set-password")
+    def set_password(self, request, pk=None):
+        """Reset a login's password (admin only). Also reactivates a disabled
+        account, since the only reason to set a new password is to hand it
+        back to the person."""
+        user = self.get_object()
+        password = request.data.get("password")
+        if not isinstance(password, str) or len(password) < 8:
+            return Response({"detail": "password must be at least 8 characters."}, status=status.HTTP_400_BAD_REQUEST)
+        user.set_password(password)
+        if not user.is_active:
+            user.is_active = True
+        user.save(update_fields=["password", "is_active"])
+        return Response(UserAccountSerializer(user).data)
+
+    @action(detail=True, methods=["post"], url_path="set-active")
+    def set_active(self, request, pk=None):
+        """Enable or disable a login without deleting it — a disabled account
+        can't sign in but keeps its sensor assignments for when it returns."""
+        user = self.get_object()
+        is_active = request.data.get("is_active")
+        if not isinstance(is_active, bool):
+            return Response({"detail": "is_active must be a boolean."}, status=status.HTTP_400_BAD_REQUEST)
+        user.is_active = is_active
+        user.save(update_fields=["is_active"])
+        return Response(UserAccountSerializer(user).data)
 
 
 @api_view(["POST"])

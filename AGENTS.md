@@ -88,13 +88,29 @@ credentials, or publish secrets.
   from an empty area. See MEMORY.md.
 - **Auth is two independent layers**: (1) the Android app authenticates
   ingest with a per-`Sensor` token, admin-managed; (2) every read endpoint
-  (and the PWA itself) requires a logged-in Django session — the same
-  superuser account as `/admin/`, no separate account system. Don't add a
-  real multi-user system without checking with the maintainer first; do keep
-  using `IsAuthenticated` + `SessionAuthentication` as the default for any
-  new read endpoint (that's the project-wide `REST_FRAMEWORK` default in
-  `config/settings.py`, so new viewsets get this for free unless you
-  override it). See `docs/api.md` and `MEMORY.md`.
+  (and the PWA itself) requires a logged-in Django session. The superuser
+  account (same as `/admin/`) sees everything. Keep using `IsAuthenticated` +
+  `SessionAuthentication` as the default for any new read endpoint (that's the
+  project-wide `REST_FRAMEWORK` default in `config/settings.py`, so new
+  viewsets get this for free unless you override it). See `docs/api.md` and
+  `MEMORY.md`.
+- **Per-user sensor scoping (maintainer-approved 2026-12-29).** Non-superuser
+  Django accounts now exist: each sees **only** the sensors assigned to it via
+  `Sensor.users` (M2M), across every data endpoint; a superuser sees all. This
+  is the one exception to "no separate account system" and was explicitly
+  asked for — any *further* widening of the account model (roles beyond
+  admin/scoped, real registration) still needs checking with the maintainer.
+  The scoping is centralised and must stay that way: `sensors/scoping.py`
+  decides the visible set, and in `scans/views.py` **every** sensor-derived
+  queryset goes through `effective_sensor_ids` →
+  `apply_sensor_filter`/`recent_session_ids` (both treat `None` as "no limit"
+  and an empty list as "nothing" — never test truthiness). A new data endpoint
+  that queries observations/sessions/device aggregates must route through those
+  helpers, or it leaks one colleague's data to another. Config/analytical and
+  destructive endpoints (floor plans, ground truth, calibration, the
+  localization benchmark, bulk delete/import, Android builds, account/owner
+  management) are gated with `sensors.permissions.IsSuperUser` instead. Isolation
+  is pinned by `sensors/test_user_scoping.py` — keep it green.
 - **Serving**: Django (gunicorn + WhiteNoise for static, MEDIA for APKs) is
   the only container that serves HTTP. Do not add an nginx or Caddy
   container — see `MEMORY.md`.

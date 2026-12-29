@@ -453,6 +453,47 @@ h2 {
   font-weight: 600;
 }
 
+/* Per-sensor "Access" control (admin-only owner assignment) in the Sensors tab */
+.sensor-owners {
+  position: relative;
+  display: inline-block;
+}
+
+.sensor-owners-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 40;
+  margin-top: 0.25rem;
+  min-width: 15rem;
+  max-height: 20rem;
+  overflow-y: auto;
+  padding: 0.5rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.sensor-owners-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.25rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.user-management {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.user-create-form input {
+  margin-right: 0.5rem;
+}
+
 .sensor-filter-check {
   display: inline-block;
   width: 1rem;

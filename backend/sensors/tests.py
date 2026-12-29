@@ -23,7 +23,7 @@ class SensorModelTests(TestCase):
 
 class SensorListEndpointTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
 
     def test_anonymous_request_is_rejected(self):
         # 403, not 401: SessionAuthentication defines no WWW-Authenticate
@@ -45,7 +45,7 @@ class SensorListEndpointTests(TestCase):
 
 class SensorCreateAndRegenerateTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -92,7 +92,7 @@ class SensorRenameTests(TestCase):
     work after creation without touching the token. See SensorViewSet.rename."""
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -132,7 +132,7 @@ class SensorDeviceModelAnnotationTests(TestCase):
     sensor can be matched to the right phone. See SensorViewSet.queryset."""
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -184,7 +184,7 @@ class SensorDeactivateAndDeleteTests(TestCase):
     SensorViewSet.set_active/perform_destroy."""
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -405,7 +405,7 @@ class CrashReportTests(TestCase):
         self.sensor = Sensor.objects.create(name="Test Phone")
         self.ingest = APIClient()
         self.ingest.credentials(HTTP_AUTHORIZATION=f"Token {self.sensor.token}")
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -514,7 +514,7 @@ class SensorCsrfProtectionTests(TestCase):
     this exercises the real login+cookie+header flow. See MEMORY.md."""
 
     def setUp(self):
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = Client(enforce_csrf_checks=True)
         self.client.login(username="operator", password="test-pass-123")
         self.client.get("/api/v1/auth/session/")  # sets csrftoken, mirrors the SPA's app-load check
@@ -644,7 +644,7 @@ class ScanPolicyEndpointTests(TestCase):
     """The operator half — session-authenticated writes from the PWA."""
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.sensor = Sensor.objects.create(name="Phone A")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
@@ -723,7 +723,7 @@ class ScanPolicyEndpointTests(TestCase):
 
 class ScanNowNonceTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.sensor = Sensor.objects.create(name="Phone A")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
@@ -747,7 +747,7 @@ class ScanNowNonceTests(TestCase):
 
 class ResetCountersTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.sensor = Sensor.objects.create(name="Phone A")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
@@ -908,7 +908,7 @@ class ScanPolicyCsrfTests(TestCase):
     MEMORY.md."""
 
     def setUp(self):
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.sensor = Sensor.objects.create(name="Phone A")
         self.client = Client(enforce_csrf_checks=True)
         self.client.login(username="operator", password="test-pass-123")
@@ -937,7 +937,7 @@ class ScanPolicyCsrfTests(TestCase):
 
 class AuthEndpointTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
 
     def test_session_reports_unauthenticated_by_default(self):
         response = APIClient().get("/api/v1/auth/session/")
@@ -952,7 +952,10 @@ class AuthEndpointTests(TestCase):
         self.assertEqual(login_response.status_code, 200)
 
         session_response = client.get("/api/v1/auth/session/")
-        self.assertEqual(session_response.json(), {"authenticated": True, "username": "operator"})
+        self.assertEqual(
+            session_response.json(),
+            {"authenticated": True, "username": "operator", "is_superuser": True},
+        )
 
     def test_login_with_bad_credentials_rejected(self):
         response = APIClient().post(
@@ -974,7 +977,7 @@ class AdaptiveScanPolicyTests(TestCase):
     edit the same values — see SensorScanPolicy.adaptive_scan_enabled."""
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.sensor = Sensor.objects.create(name="Phone A")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)

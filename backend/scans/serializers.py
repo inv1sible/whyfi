@@ -3,6 +3,8 @@ from datetime import timedelta
 from django.db import transaction
 from rest_framework import serializers
 
+from sensors.scoping import scoped_sensor_ids
+
 from .ble_signatures import label_ble_observation, load_catalog, merge_signature_ids
 from .geocoding import GEOCODE_PRECISION
 from .location_quality import HOP_MAX_DT_S, ingest_correction
@@ -103,16 +105,41 @@ def security_type_from_capabilities(capabilities: str) -> str:
 
 # --- Read serializers ---
 
-def signature_refs(obj, include_notes=False, include_vias=False):
+def visible_observations(obj, context):
+    """``obj.observations`` narrowed to the sensors the current viewer may see.
+
+    A device aggregate (AccessPoint/CellTower/BLEDevice/LANDevice) only appears
+    to a scoped viewer because one of *their* sensors saw it — but the device's
+    observation set still spans every sensor that ever saw it. Any per-object
+    value derived from that set (latest sighting, signature rule kinds) must be
+    computed from the viewer's own readings only, or a scoped user learns what
+    another sensor observed. Superusers (and non-request contexts) are
+    unrestricted. See sensors/scoping.py.
+    """
+    qs = obj.observations
+    request = context.get("request") if context else None
+    ids = scoped_sensor_ids(request.user) if request is not None else None
+    if ids is None:
+        return qs
+    return qs.filter(scan_session__sensor__in=ids)
+
+
+def signature_refs(obj, include_notes=False, include_vias=False, observations=None):
     """`signatures` for a BLEDevice or AccessPoint: one entry per stored
     signature id with its catalog name/class and the rule kinds that hit
-    across the device's observations. Informational only."""
+    across the device's observations. Informational only.
+
+    `observations` lets the caller pass a viewer-scoped observation queryset
+    (see visible_observations); it defaults to every observation of the device.
+    """
     if not obj.signature_ids:
         return []
     rules: dict[str, set[str]] = {}
     vias: dict[str, set[str]] = {}
+    if observations is None:
+        observations = obj.observations
     # Distinct match lists only: one AP's sightings mostly repeat the same.
-    distinct = obj.observations.exclude(signature_matches=[]).order_by().values_list("signature_matches", flat=True)
+    distinct = observations.exclude(signature_matches=[]).order_by().values_list("signature_matches", flat=True)
     for matches in distinct.distinct():
         for match in matches:
             rules.setdefault(match["id"], set()).add(match["rule"])
@@ -159,11 +186,11 @@ class AccessPointSerializer(serializers.ModelSerializer):
     include_signature_notes = False
 
     def get_signatures(self, obj):
-        return signature_refs(obj, include_notes=self.include_signature_notes, include_vias=True)
+        return signature_refs(obj, include_notes=self.include_signature_notes, include_vias=True, observations=visible_observations(obj, self.context))
 
     def _latest(self, obj):
         if not hasattr(obj, "_latest_observation_cache"):
-            obj._latest_observation_cache = obj.observations.select_related("scan_session").order_by("-observed_at").first()
+            obj._latest_observation_cache = visible_observations(obj, self.context).select_related("scan_session").order_by("-observed_at").first()
         return obj._latest_observation_cache
 
     def get_latest_rssi(self, obj):
@@ -329,7 +356,7 @@ class CellTowerSerializer(serializers.ModelSerializer):
 
     def _latest(self, obj):
         if not hasattr(obj, "_latest_observation_cache"):
-            obj._latest_observation_cache = obj.observations.select_related("scan_session").order_by("-observed_at").first()
+            obj._latest_observation_cache = visible_observations(obj, self.context).select_related("scan_session").order_by("-observed_at").first()
         return obj._latest_observation_cache
 
     def get_latest_signal_dbm(self, obj):
@@ -379,11 +406,11 @@ class BLEDeviceSerializer(serializers.ModelSerializer):
     include_signature_notes = False
 
     def get_signatures(self, obj):
-        return signature_refs(obj, include_notes=self.include_signature_notes)
+        return signature_refs(obj, include_notes=self.include_signature_notes, observations=visible_observations(obj, self.context))
 
     def _latest(self, obj):
         if not hasattr(obj, "_latest_observation_cache"):
-            obj._latest_observation_cache = obj.observations.select_related("scan_session").order_by("-observed_at").first()
+            obj._latest_observation_cache = visible_observations(obj, self.context).select_related("scan_session").order_by("-observed_at").first()
         return obj._latest_observation_cache
 
     def get_latest_rssi(self, obj):
@@ -456,7 +483,7 @@ class LANDeviceSerializer(serializers.ModelSerializer):
 
     def _latest(self, obj):
         if not hasattr(obj, "_latest_observation_cache"):
-            obj._latest_observation_cache = obj.observations.select_related("scan_session").order_by("-observed_at").first()
+            obj._latest_observation_cache = visible_observations(obj, self.context).select_related("scan_session").order_by("-observed_at").first()
         return obj._latest_observation_cache
 
     def get_latest_open_ports(self, obj):

@@ -30,10 +30,11 @@ from scans.views import (
     mission_cell_observations,
     mission_wifi_observations,
 )
-from sensors.views import CrashReportViewSet, SensorViewSet, sensor_heartbeat
+from sensors.views import CrashReportViewSet, SensorViewSet, UserAccountViewSet, sensor_heartbeat
 
 router = DefaultRouter()
 router.register("sensors", SensorViewSet, basename="sensor")
+router.register("users", UserAccountViewSet, basename="user")
 router.register("crash-reports", CrashReportViewSet, basename="crash-report")
 router.register("access-points", AccessPointViewSet, basename="access-point")
 router.register("scan-sessions", ScanSessionViewSet, basename="scan-session")

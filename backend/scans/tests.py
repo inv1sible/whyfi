@@ -273,7 +273,7 @@ class ReadEndpointTests(TestCase):
             format="json",
         )
 
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -357,7 +357,7 @@ class LimitablePaginationTests(TestCase):
                 },
                 format="json",
             )
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -451,7 +451,7 @@ class ScanSessionRadioCountTests(TestCase):
             },
             format="json",
         )
-        self.user = get_user_model().objects.create_user(username="counter", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="counter", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -531,7 +531,7 @@ class SearchFilterTests(TestCase):
             },
             format="json",
         )
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -623,7 +623,7 @@ class QueryParamRobustnessTests(TestCase):
             },
             format="json",
         )
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -705,7 +705,7 @@ class CoverageTruncationTests(TestCase):
                 },
                 format="json",
             )
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -771,7 +771,7 @@ class TimeWindowFilterTests(TestCase):
                 },
                 format="json",
             )
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -850,7 +850,7 @@ class ActiveWindowFilterTests(TestCase):
             AccessPoint.objects.filter(bssid=f"aa:bb:cc:dd:ee:1{index}").update(
                 last_seen_at=f"2026-07-16T{hour:02d}:00:00Z"
             )
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -930,7 +930,7 @@ class AreaFilterTests(TestCase):
             (48.1351, 11.5820, -55),
             (48.1551, 11.5820, -55),
         ])
-        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -1299,7 +1299,7 @@ class FtmPositionEndpointTests(TestCase):
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Test Phone")
         self.access_point = AccessPoint.objects.create(bssid="aa:bb:cc:dd:ee:ff", ssid="TargetAP")
-        self.user = get_user_model().objects.create_user(username="ftm-operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="ftm-operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -1609,7 +1609,7 @@ class PositionEndpointTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Test Phone")
-        self.user = get_user_model().objects.create_user(username="pos-operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="pos-operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -1686,7 +1686,7 @@ class MeshGroupsEndpointTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Test Phone")
-        self.user = get_user_model().objects.create_user(username="mesh-operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="mesh-operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -1759,7 +1759,7 @@ class MissionWifiObservationsTests(TestCase):
         # directly), so it can't prove SessionAuthentication is actually
         # rejected here. A real logged-in session is the only way to test
         # that this sensor-token-only endpoint really excludes it.
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.session_client = APIClient()
         self.session_client.login(username="operator", password="test-pass-123")
 
@@ -1885,7 +1885,7 @@ class MissionBleObservationsTests(TestCase):
         self.ingest.credentials(HTTP_AUTHORIZATION=f"Token {self.sensor.token}")
         self._ingest_scan("scan-ble-near", self.NEAR_LAT, self.NEAR_LNG)
         self._ingest_scan("scan-ble-far", self.FAR_LAT, self.FAR_LNG)
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.session_client = APIClient()
         self.session_client.login(username="operator", password="test-pass-123")
 
@@ -1951,7 +1951,7 @@ class MissionCellObservationsTests(TestCase):
         self.ingest.credentials(HTTP_AUTHORIZATION=f"Token {self.sensor.token}")
         self._ingest_scan("scan-cell-near", self.NEAR_LAT, self.NEAR_LNG)
         self._ingest_scan("scan-cell-far", self.FAR_LAT, self.FAR_LNG)
-        get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        get_user_model().objects.create_superuser(username="operator", password="test-pass-123")
         self.session_client = APIClient()
         self.session_client.login(username="operator", password="test-pass-123")
 
@@ -2061,7 +2061,7 @@ class GroundTruthTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Test Phone")
-        self.user = get_user_model().objects.create_user(username="gt-operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="gt-operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
         self.ap = AccessPoint.objects.create(bssid="aa:bb:cc:dd:ee:ff", ssid="Target")
@@ -2147,7 +2147,7 @@ class ExportImportTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Field Phone")
-        self.user = get_user_model().objects.create_user(username="io-operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="io-operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -2339,7 +2339,7 @@ class FloorPlanCoverageTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Test Phone")
-        self.user = get_user_model().objects.create_user(username="fp-operator", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="fp-operator", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -2754,7 +2754,7 @@ class FloorPlanOutlineTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Outline Phone")
-        self.user = get_user_model().objects.create_user(username="outline-op", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="outline-op", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -2930,7 +2930,7 @@ class FloorPlanPredictedCoverageTests(TestCase):
 
     def setUp(self):
         self.sensor = Sensor.objects.create(name="Predict Phone")
-        self.user = get_user_model().objects.create_user(username="predict-op", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="predict-op", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -3088,7 +3088,7 @@ class FloorPlanOutlineFromMapTests(TestCase):
     """
 
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="map-outline", password="test-pass-123")
+        self.user = get_user_model().objects.create_superuser(username="map-outline", password="test-pass-123")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
         self.plan = FloorPlan.objects.create(

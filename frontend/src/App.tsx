@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Route, Routes } from "react-router-dom";
 import { api } from "./api/client";
 import { Layout } from "./components/layout/Layout";
+import { AuthProvider } from "./context/AuthContext";
 import { FilterProvider } from "./context/FilterContext";
 import { BLEDeviceDetailPage } from "./pages/BLEDeviceDetailPage";
 import { BLEDevicesPage } from "./pages/BLEDevicesPage";
@@ -30,11 +31,15 @@ type AuthState = "checking" | "authenticated" | "anonymous";
 
 export function App() {
   const [authState, setAuthState] = useState<AuthState>("checking");
+  const [auth, setAuth] = useState({ username: "", isSuperuser: false });
 
   useEffect(() => {
     api
       .session()
-      .then((s) => setAuthState(s.authenticated ? "authenticated" : "anonymous"))
+      .then((s) => {
+        setAuth({ username: s.username ?? "", isSuperuser: Boolean(s.is_superuser) });
+        setAuthState(s.authenticated ? "authenticated" : "anonymous");
+      })
       .catch(() => setAuthState("anonymous"));
   }, []);
 
@@ -43,10 +48,18 @@ export function App() {
   }
 
   if (authState === "anonymous") {
-    return <LoginPage onLoggedIn={() => setAuthState("authenticated")} />;
+    return (
+      <LoginPage
+        onLoggedIn={(info) => {
+          setAuth({ username: info?.username ?? "", isSuperuser: Boolean(info?.isSuperuser) });
+          setAuthState("authenticated");
+        }}
+      />
+    );
   }
 
   return (
+    <AuthProvider value={auth}>
     <FilterProvider>
       <Layout onLogout={() => setAuthState("anonymous")}>
         <Routes>
@@ -74,5 +87,6 @@ export function App() {
         </Routes>
       </Layout>
     </FilterProvider>
+    </AuthProvider>
   );
 }
