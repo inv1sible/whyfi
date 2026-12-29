@@ -25,7 +25,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
     <div className="login-shell">
       <form className="login-card" onSubmit={handleSubmit}>
         <h1>whyfi</h1>
-        <p className="page-hint">Log in with your whyfi admin account (the one from DJANGO_SUPERUSER_* in .env).</p>
+        <p className="page-hint">Sign in to continue.</p>
 
         <label className="field">
           <span>Username</span>
