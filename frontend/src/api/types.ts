@@ -150,6 +150,12 @@ export interface Sensor {
   /** When this device last actually uploaded a scan — distinct from
    * last_seen_at, which any authenticated request bumps, heartbeats included. */
   last_scan_upload_at: string | null;
+  /** Best-effort hardware identity, from the most recent crash report /
+   * diagnostic log this sensor sent (the device reports no model on scan
+   * ingest or heartbeat). Null until it has sent one — a hint for matching a
+   * generically named sensor to a physical phone, not an authoritative field. */
+  latest_device_model: string | null;
+  latest_os_version: string | null;
   scan_policy: SensorScanPolicy;
 }
 

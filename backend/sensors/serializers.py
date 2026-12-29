@@ -129,6 +129,14 @@ class SensorHeartbeatSerializer(serializers.ModelSerializer):
 
 class SensorSerializer(serializers.ModelSerializer):
     scan_policy = serializers.SerializerMethodField()
+    # Best-effort hardware identity for telling devices apart in the UI,
+    # taken from the most recent diagnostic log / crash report this sensor
+    # sent (the device reports no model on scan ingest or heartbeat). Null
+    # until the device has sent one. Populated by the annotation on
+    # SensorViewSet.queryset; getattr keeps this null-safe for any
+    # non-annotated instance.
+    latest_device_model = serializers.SerializerMethodField()
+    latest_os_version = serializers.SerializerMethodField()
 
     class Meta:
         model = Sensor
@@ -140,6 +148,8 @@ class SensorSerializer(serializers.ModelSerializer):
             "created_at",
             "last_seen_at",
             "last_scan_upload_at",
+            "latest_device_model",
+            "latest_os_version",
             "scan_policy",
         ]
         # token is deliberately excluded here — it's only ever shown once,
@@ -158,6 +168,12 @@ class SensorSerializer(serializers.ModelSerializer):
         if policy is None:
             policy = SensorScanPolicy(sensor=obj)
         return SensorScanPolicySerializer(policy).data
+
+    def get_latest_device_model(self, obj):
+        return getattr(obj, "latest_device_model", None) or None
+
+    def get_latest_os_version(self, obj):
+        return getattr(obj, "latest_os_version", None) or None
 
 
 class CrashReportIngestSerializer(serializers.Serializer):

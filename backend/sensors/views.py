@@ -1,3 +1,4 @@
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.authentication import SessionAuthentication
@@ -51,7 +52,25 @@ class SensorViewSet(
     holder.
     """
 
-    queryset = Sensor.objects.select_related("scan_policy").order_by("name")
+    # The device reports no hardware identity of its own on scan ingest or
+    # heartbeat, so the only machine-sourced clue to *which* physical phone a
+    # sensor is comes from the diagnostic logs / crash reports it has sent.
+    # Annotate the most recent non-blank model/OS so the UI can show it
+    # alongside the operator-chosen name — a one-subquery lookup instead of
+    # an N+1 across the sensor list.
+    _latest_crash = (
+        CrashReport.objects.filter(sensor=OuterRef("pk"))
+        .exclude(device_model="")
+        .order_by("-occurred_at")
+    )
+    queryset = (
+        Sensor.objects.select_related("scan_policy")
+        .annotate(
+            latest_device_model=Subquery(_latest_crash.values("device_model")[:1]),
+            latest_os_version=Subquery(_latest_crash.values("os_version")[:1]),
+        )
+        .order_by("name")
+    )
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -81,6 +100,28 @@ class SensorViewSet(
             return Response({"detail": "is_active must be a boolean."}, status=status.HTTP_400_BAD_REQUEST)
         sensor.is_active = is_active
         sensor.save(update_fields=["is_active"])
+        return Response(SensorSerializer(sensor).data)
+
+    @action(detail=True, methods=["post"], url_path="rename")
+    def rename(self, request, pk=None):
+        """Change a sensor's display name after creation.
+
+        This is the only way to tell devices apart in the UI: a device
+        reports no identity of its own (the token *is* the identity), so the
+        operator-chosen name is all there is. A name picked once at
+        token-mint time shouldn't be permanent — renaming must not force a
+        token regeneration and reinstall. POST rather than PATCH for the same
+        reason as set_active: the PWA api client only has get/post/del.
+        """
+        sensor = self.get_object()
+        name = request.data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return Response({"detail": "name must be a non-empty string."}, status=status.HTTP_400_BAD_REQUEST)
+        name = name.strip()
+        if len(name) > 100:
+            return Response({"detail": "name must be at most 100 characters."}, status=status.HTTP_400_BAD_REQUEST)
+        sensor.name = name
+        sensor.save(update_fields=["name"])
         return Response(SensorSerializer(sensor).data)
 
     def destroy(self, request, *args, **kwargs):

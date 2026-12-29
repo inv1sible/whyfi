@@ -71,6 +71,8 @@ export function SensorsTab() {
   const [copied, setCopied] = useState(false);
   const [revealed, setRevealed] = useState<RevealedToken | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteConflict, setDeleteConflict] = useState<DeleteConflict | null>(null);
 
@@ -115,6 +117,25 @@ export function SensorsTab() {
       setRevealed({ name: updated.name, token: updated.token });
     } catch (err) {
       setError(`Could not regenerate token — ${describeError(err)}`);
+    }
+  }
+
+  async function handleRename(sensor: Sensor) {
+    const name = renameValue.trim();
+    if (!name || name === sensor.name) {
+      setRenameId(null);
+      return;
+    }
+    setBusyId(sensor.id);
+    setError(null);
+    try {
+      await api.renameSensor(sensor.id, name);
+      setRenameId(null);
+      loadSensors();
+    } catch (err) {
+      setError(`Could not rename "${sensor.name}" — ${describeError(err)}`);
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -171,6 +192,30 @@ export function SensorsTab() {
   function renderActions(sensor: Sensor): ReactNode {
     const busy = busyId === sensor.id;
 
+    if (renameId === sensor.id) {
+      return (
+        <div className="sensor-actions">
+          <input
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            maxLength={100}
+            autoFocus
+            aria-label={`New name for ${sensor.name}`}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleRename(sensor);
+              if (e.key === "Escape") setRenameId(null);
+            }}
+          />
+          <button onClick={() => handleRename(sensor)} disabled={busy || !renameValue.trim()}>
+            Save name
+          </button>
+          <button onClick={() => setRenameId(null)} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      );
+    }
+
     if (deleteConflict?.sensorId === sensor.id) {
       const { scanSessionCount, crashReportCount } = deleteConflict;
       const parts = [
@@ -204,6 +249,15 @@ export function SensorsTab() {
 
     return (
       <div className="sensor-actions">
+        <button
+          onClick={() => {
+            setRenameId(sensor.id);
+            setRenameValue(sensor.name);
+          }}
+          disabled={busy}
+        >
+          Rename
+        </button>
         <button onClick={() => handleRegenerate(sensor)} disabled={busy}>
           Regenerate token
         </button>
@@ -232,7 +286,9 @@ export function SensorsTab() {
     <div>
       <p className="page-hint">
         A sensor is one Android device. Create one to get a token, then paste the backend URL and this token into the
-        app's Settings screen — or scan the QR code below — to start scanning.
+        app's Settings screen — or scan the QR code below — to start scanning. Give each sensor a name that identifies
+        the person or phone (e.g. "Max — Pixel 10a"); you can rename it any time without regenerating the token. Once a
+        device sends a crash report or diagnostic log, its reported model shows in the Device column.
       </p>
 
       <form onSubmit={handleCreate} className="field">
@@ -297,6 +353,7 @@ export function SensorsTab() {
             <thead>
               <tr>
                 <th>Name</th>
+                <th>Device</th>
                 <th>Type</th>
                 <th>Active</th>
                 <th>Last seen</th>
@@ -307,6 +364,13 @@ export function SensorsTab() {
               {sensors.map((sensor) => (
                 <tr key={sensor.id}>
                   <td>{sensor.name}</td>
+                  <td>
+                    {sensor.latest_device_model ? (
+                      <span title={sensor.latest_os_version ?? undefined}>{sensor.latest_device_model}</span>
+                    ) : (
+                      <span className="page-hint">—</span>
+                    )}
+                  </td>
                   <td>{sensor.sensor_type}</td>
                   <td>
                     <span className={`badge ${sensor.is_active ? "badge-ok" : "badge-neutral"}`}>
@@ -330,6 +394,7 @@ export function SensorsTab() {
                   </span>
                 </div>
                 <p className="page-hint">
+                  {sensor.latest_device_model ? `${sensor.latest_device_model} · ` : ""}
                   {sensor.sensor_type} · last seen{" "}
                   {sensor.last_seen_at ? new Date(sensor.last_seen_at).toLocaleString() : "never"}
                 </p>

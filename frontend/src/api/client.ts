@@ -303,6 +303,7 @@ export const api = {
   regenerateSensorToken: (id: string) => post<SensorWithToken>(`/sensors/${id}/regenerate-token/`),
   setSensorActive: (id: string, isActive: boolean) =>
     post<Sensor>(`/sensors/${id}/set-active/`, { is_active: isActive }),
+  renameSensor: (id: string, name: string) => post<Sensor>(`/sensors/${id}/rename/`, { name }),
   deleteSensor: (id: string, opts: { onConflict?: "delete_data" | "keep_data" } = {}) =>
     del<void>(`/sensors/${id}/`, opts.onConflict ? { on_conflict: opts.onConflict } : undefined),
 

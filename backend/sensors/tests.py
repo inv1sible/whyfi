@@ -6,7 +6,7 @@ from django.test import Client, TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Sensor, SensorScanPolicy
+from .models import CrashReport, Sensor, SensorScanPolicy
 
 
 class SensorModelTests(TestCase):
@@ -85,6 +85,97 @@ class SensorCreateAndRegenerateTests(TestCase):
         sensor = Sensor.objects.create(name="Old Phone")
         response = APIClient().post(f"/api/v1/sensors/{sensor.id}/regenerate-token/")
         self.assertEqual(response.status_code, 403)
+
+
+class SensorRenameTests(TestCase):
+    """Renaming is the only way to tell devices apart in the UI, so it has to
+    work after creation without touching the token. See SensorViewSet.rename."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_rename_changes_the_name_and_keeps_the_token(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        token = sensor.token
+        response = self.client.post(
+            f"/api/v1/sensors/{sensor.id}/rename/", {"name": "  Max — Pixel 10a  "}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["name"], "Max — Pixel 10a")
+        sensor.refresh_from_db()
+        self.assertEqual(sensor.name, "Max — Pixel 10a")
+        self.assertEqual(sensor.token, token)
+
+    def test_rename_rejects_blank(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        response = self.client.post(f"/api/v1/sensors/{sensor.id}/rename/", {"name": "   "}, format="json")
+        self.assertEqual(response.status_code, 400)
+        sensor.refresh_from_db()
+        self.assertEqual(sensor.name, "Phone A")
+
+    def test_rename_rejects_overlong(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        response = self.client.post(f"/api/v1/sensors/{sensor.id}/rename/", {"name": "x" * 101}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_rename_requires_auth(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        response = APIClient().post(f"/api/v1/sensors/{sensor.id}/rename/", {"name": "Nope"}, format="json")
+        self.assertEqual(response.status_code, 403)
+
+
+class SensorDeviceModelAnnotationTests(TestCase):
+    """The sensor list surfaces the most recent device model/OS a sensor
+    reported through a crash report or diagnostic log, so a generically named
+    sensor can be matched to the right phone. See SensorViewSet.queryset."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="operator", password="test-pass-123")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _sensor_in_list(self, sensor_id):
+        response = self.client.get("/api/v1/sensors/")
+        self.assertEqual(response.status_code, 200)
+        return next(s for s in response.json()["results"] if s["id"] == str(sensor_id))
+
+    def test_null_when_no_reports(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        row = self._sensor_in_list(sensor.id)
+        self.assertIsNone(row["latest_device_model"])
+        self.assertIsNone(row["latest_os_version"])
+
+    def test_latest_non_blank_model_is_exposed(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        now = timezone.now()
+        CrashReport.objects.create(
+            sensor=sensor, occurred_at=now - datetime.timedelta(hours=2),
+            device_model="Pixel 8", os_version="Android 15", stack_trace="x",
+        )
+        CrashReport.objects.create(
+            sensor=sensor, occurred_at=now,
+            device_model="Pixel 10a", os_version="Android 16", stack_trace="y",
+        )
+        row = self._sensor_in_list(sensor.id)
+        self.assertEqual(row["latest_device_model"], "Pixel 10a")
+        self.assertEqual(row["latest_os_version"], "Android 16")
+
+    def test_blank_model_reports_are_skipped(self):
+        sensor = Sensor.objects.create(name="Phone A")
+        now = timezone.now()
+        CrashReport.objects.create(
+            sensor=sensor, occurred_at=now - datetime.timedelta(hours=1),
+            device_model="Pixel 8", os_version="Android 15", stack_trace="x",
+        )
+        # A newer report with no model (older APK / log without device info)
+        # must not blank out the model we already know.
+        CrashReport.objects.create(
+            sensor=sensor, occurred_at=now, device_model="", os_version="", stack_trace="y",
+        )
+        row = self._sensor_in_list(sensor.id)
+        self.assertEqual(row["latest_device_model"], "Pixel 8")
 
 
 class SensorDeactivateAndDeleteTests(TestCase):
