@@ -149,6 +149,23 @@ object LuckyShot {
     private data class Five(val pair: Pair<String, String>, val msg: Int, val eapol: ByteArray,
                            val client: String, val ap: String)
 
+    /** The handshake as a hashcat-22000 line (`WPA*02*…`): paste into
+     *  hashcat (mode 22000) or any online cracker for external attacks the
+     *  phone's wordlist can't cover. MACs lowercase without separators, the
+     *  SSID hex-coded, and the exported M2 carries a zeroed MIC (the field
+     *  position hashcat reconstructs it from). */
+    fun hc22000(h: Handshake, ssid: String): String {
+        val hex = { b: ByteArray -> b.joinToString("") { "%02x".format(it) } }
+        val m2z = h.m2.copyOf().also { for (i in MIC_OFFSET until MIC_OFFSET + MIC_LEN) it[i] = 0 }
+        return "WPA*02**" + h.ap.replace(":", "").lowercase() +
+            "*" + h.client.replace(":", "").lowercase() +
+            "*" + hex(ssid.toByteArray()) +
+            "*" + hex(h.mic) +
+            "*" + hex(h.anonce) +
+            "*" + hex(h.snonce) +
+            "*" + hex(m2z)
+    }
+
     /** Tries each candidate; returns the PSK whose MIC verifies, or null. */
     fun crack(h: Handshake, ssid: String, candidates: Sequence<String>,
               onProgress: ((Int) -> Unit)? = null): String? {

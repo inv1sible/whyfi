@@ -40,15 +40,30 @@ and positioned readings. Vendor/type labels are informational matches.
    WPA key traffic but not a complete four-way handshake. Tap it: the
    client is kicked and re-associates, and the capture catches the full
    exchange. The 🔑 turns solid when the handshake is crackable.
-3. **Lucky shot** — tap the solid 🔑. The phone tries the handshake's
+3. **Every op has its dialog** — tapping ⚡, a dimmed 🔑 or 🪄 opens it:
+   what the operation does, that it transmits (authorized engagements
+   only), how long it runs (one burst / continuously), and a Start/Stop
+   button. While an op runs its icon is a spinner; tapping the spinner
+   reopens the dialog with Stop and, once finished, the result.
+4. **Lucky shot** — tap the solid 🔑. The phone tries the handshake's
    password offline: the built-in wordlist, your words from
    **Settings → 🔑 Lucky shot**, and guesses derived from the network name.
    A found password shows in a dialog and in the mission PDF's *Lucky
    shots* section. With a server, found passwords also appear in the web
    UI under **USB monitoring**. This works on replays too — the solid 🔑
    of a saved mission cracks against its stored PCAP.
-4. **🪄** marks APs that advertise unlocked WPS — the Pixie-Dust attack
-   path (the attack itself is coming; the mark shows where it applies).
+5. **Copy password / hash** — the lucky-shot dialog has *Copy password*
+   (when found; a row whose password is already known reveals it without
+   re-running) and *Copy hash* (the handshake as a hashcat-22000 line —
+   paste into hashcat or an online cracker).
+6. **From the Scan view too** — Live cards carry ⚡ and 🔑: tapping one
+   favorites the device, jumps to Net ops and opens the op dialog; a
+   solid 🔑 jumps for the lucky shot. In Net ops, favorites stay pinned
+   at the top (the burger's Order menu also offers Latest and Strongest),
+   and the **Updates Auto/Manual** toggle at the bottom freezes or
+   live-follows the list in both views.
+7. **🪄** marks APs that advertise unlocked WPS — its dialog explains the
+   coming Pixie-Dust attack (the attack itself is next).
 
 A mission retains an event log and, if enabled, a PCAP capped at 200 MB.
 **Scan → Missions → Create PDF** generates its report on request.

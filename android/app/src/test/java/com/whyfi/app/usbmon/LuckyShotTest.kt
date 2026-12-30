@@ -1,6 +1,7 @@
 package com.whyfi.app.usbmon
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import java.io.ByteArrayOutputStream
@@ -174,5 +175,27 @@ class LuckyShotTest {
         val full = pcap(frame)
         val hs = LuckyShot.extractHandshakes(full)
         assertEquals(0, hs.size)
+    }
+
+    @Test
+    fun `hc22000 line is well formed and mic zeroed`() {
+        val (m1, m2) = synthetic4Way()
+        val hs = LuckyShot.extractHandshakes(pcap(m1, m2)).single()
+        val line = LuckyShot.hc22000(hs, ssid)
+        val f = line.split("*")
+        assertEquals("WPA", f[0])
+        assertEquals("02", f[1])          // EAPOL (handshake, not PMKID)
+        assertEquals("", f[2])            // no PMKID
+        assertEquals("020000000001", f[3]) // AP MAC, no colons, lowercase
+        assertEquals("060000000002", f[4]) // client MAC
+        assertEquals(ssid, String(f[5].chunked(2).map { it.toInt(16).toByte() }.toByteArray()))
+        // MIC then nonces then the MIC-zeroed M2; the M2's own MIC field must
+        // read as zeros in the export.
+        val mic = f[6]
+        val m2Hex = f[9]
+        assertTrue(mic.isNotEmpty())
+        assertEquals(m2Hex.length, hs.m2.size * 2)
+        val zeroedMic = m2Hex.substring(81 * 2, 81 * 2 + 32)
+        assertEquals("0".repeat(32), zeroedMic)
     }
 }

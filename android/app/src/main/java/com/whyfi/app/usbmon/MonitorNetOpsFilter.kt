@@ -71,4 +71,40 @@ object MonitorNetOpsFilter {
                 .thenByDescending { it.first.bestRssi ?: -1000 }
                 .thenBy { it.first.mac },
         )
+
+    /** Net ops sort (UX round 2): the order-menu choices. NEWEST is the
+     *  composite default; LATEST and STRONGEST are the explicit singles. */
+    enum class Sort(val label: String) {
+        NEWEST("Newest first"), LATEST("Latest"), STRONGEST("Strongest"),
+    }
+
+    /** The Order menu's sort, with favorites pinned above everything
+     *  (stable within groups — the sort's own order survives under the pin). */
+    fun ordered(
+        rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+        sort: Sort = Sort.NEWEST,
+        favorites: Set<String> = emptySet(),
+    ): List<Pair<SniffedDevices.Device, SniffedDevices.Guess>> =
+        pinFavorites(
+            when (sort) {
+                Sort.NEWEST -> defaultOrder(rows)
+                Sort.LATEST -> rows.sortedWith(
+                    compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.lastMs }
+                        .thenBy { it.first.mac },
+                )
+                Sort.STRONGEST -> rows.sortedWith(
+                    compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.bestRssi ?: -1000 }
+                        .thenBy { it.first.mac },
+                )
+            },
+            favorites,
+        )
+
+    /** Favorites to the top, stably — also over the matches-first order. */
+    fun pinFavorites(
+        rows: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
+        favorites: Set<String>,
+    ): List<Pair<SniffedDevices.Device, SniffedDevices.Guess>> =
+        if (favorites.isEmpty()) rows
+        else rows.sortedByDescending { it.first.mac in favorites }
 }

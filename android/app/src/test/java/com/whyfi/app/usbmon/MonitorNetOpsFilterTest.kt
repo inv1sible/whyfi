@@ -148,4 +148,58 @@ class MonitorNetOpsFilterTest {
             )).map { it.first.mac },
         )
     }
+
+    /** Net ops sort (UX round 2): favorites pinned, Latest + Strongest. */
+    private fun dev(mac: String, lastMs: Long, rssi: Int?) =
+        device(mac).copy(lastMs = lastMs, bestRssi = rssi)
+
+    @org.junit.Test
+    fun `favorites pin above everything regardless of order`() {
+        val rows = listOf(
+            dev("aa:aa:aa:aa:aa:01", lastMs = 9_999, rssi = -40),
+            dev("bb:bb:bb:bb:bb:02", lastMs = 1, rssi = -90),
+        ).map { it to guess(SniffedDevices.Kind.ACCESS_POINT) }
+        val favs = setOf("bb:bb:bb:bb:bb:02")
+        for (sort in MonitorNetOpsFilter.Sort.entries) {
+            val ordered = MonitorNetOpsFilter.ordered(rows, sort, favs)
+            assertEquals("favorite on top for $sort", "bb:bb:bb:bb:bb:02", ordered.first().first.mac)
+        }
+    }
+
+    @org.junit.Test
+    fun `latest sorts by last seen`() {
+        val rows = listOf(
+            dev("aa:aa:aa:aa:aa:01", lastMs = 5, rssi = -30),
+            dev("bb:bb:bb:bb:bb:02", lastMs = 50, rssi = -90),
+            dev("cc:cc:cc:cc:cc:03", lastMs = 10, rssi = -40),
+        ).map { it to guess(SniffedDevices.Kind.ACCESS_POINT) }
+        assertEquals(
+            listOf("bb:bb:bb:bb:bb:02", "cc:cc:cc:cc:cc:03", "aa:aa:aa:aa:aa:01"),
+            MonitorNetOpsFilter.ordered(rows, MonitorNetOpsFilter.Sort.LATEST, emptySet()).map { it.first.mac },
+        )
+    }
+
+    @org.junit.Test
+    fun `strongest sorts by rssi with nulls last`() {
+        val rows = listOf(
+            dev("aa:aa:aa:aa:aa:01", lastMs = 0, rssi = -30),
+            dev("bb:bb:bb:bb:bb:02", lastMs = 0, rssi = null),
+            dev("cc:cc:cc:cc:cc:03", lastMs = 0, rssi = -60),
+        ).map { it to guess(SniffedDevices.Kind.ACCESS_POINT) }
+        assertEquals(
+            listOf("aa:aa:aa:aa:aa:01", "cc:cc:cc:cc:cc:03", "bb:bb:bb:bb:bb:02"),
+            MonitorNetOpsFilter.ordered(rows, MonitorNetOpsFilter.Sort.STRONGEST, emptySet()).map { it.first.mac },
+        )
+    }
+
+    @org.junit.Test
+    fun `favorites pin within matches-first too`() {
+        val rows = listOf(
+            dev("aa:aa:aa:aa:aa:01", lastMs = 9, rssi = -30),
+            dev("bb:bb:bb:bb:bb:02", lastMs = 1, rssi = -90),
+        ).map { it to guess(SniffedDevices.Kind.ACCESS_POINT) }
+        val sorted = MonitorNetOpsFilter.pinFavorites(
+            MonitorNetOpsFilter.defaultOrder(rows), setOf("bb:bb:bb:bb:bb:02"))
+        assertEquals("bb:bb:bb:bb:bb:02", sorted.first().first.mac)
+    }
 }
