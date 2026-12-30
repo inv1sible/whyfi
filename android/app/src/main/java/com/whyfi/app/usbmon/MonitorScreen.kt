@@ -1145,6 +1145,11 @@ private fun MonitorWorkspace(
                 modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             // Net ops: one unified device list. The multi-select filter menu
             // and the single search line sit below the table.
+            val apMasksForEvidence = buildMap {
+                for ((d, _) in displayDevices) for ((ap, mask) in d.handshakes) {
+                    put(ap, ((this[ap] ?: 0) or mask))
+                }
+            }
             val netOpsRows = MonitorNetOpsFilter.keep(
                 categoryDevices,
                 netOpsFilters,
@@ -1205,6 +1210,7 @@ private fun MonitorWorkspace(
                     else notes.joinToString("\n")
                 },
                 wpsRunning = state.wps?.takeIf { it.phase != "done" },
+                apMasks = apMasksForEvidence,
             )
             // A menu cycle of the kick settings (mode or intensity): with no
             // kick running it only turns the state; with one running it
@@ -2100,6 +2106,9 @@ private fun NetOpsTable(
     wpsRunning: com.whyfi.app.scan.WpsState? = null,
     /** ⚠ tap: the threat info dialog for this row. */
     onThreatInfo: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
+    /** Per-AP aggregated client-evidence masks from the UNFILTERED device
+     *  set (review: filters/search must never decide the evidence). */
+    apMasks: Map<String, Int> = emptyMap(),
     /** 🪄 tap: the Pixie-Dust info dialog (attack comes next round). */
     onPixie: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** The running harvest's (ap, client): its rows' 🔑 spins (null = none). */
@@ -2179,7 +2188,7 @@ private fun NetOpsTable(
                         // crackable pair captured (tap = lucky shot — works
                         // live AND in replay), dimmed = partial (tap =
                         // harvest; on an AP that is the BSS-wide variant).
-                        val keyState = if (device.isAp) LuckyShotUi.apKeyState(device, devices)
+                        val keyState = if (device.isAp) LuckyShotUi.apKeyState(device, apMasks[device.mac] ?: 0)
                         else LuckyShotUi.keyState(device)
                         if (keyState != LuckyShotUi.KeyState.NONE) {
                             val complete = keyState == LuckyShotUi.KeyState.COMPLETE
