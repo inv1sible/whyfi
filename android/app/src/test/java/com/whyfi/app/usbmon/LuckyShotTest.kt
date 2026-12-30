@@ -149,14 +149,16 @@ class LuckyShotTest {
     }
 
     @Test
-    fun `m2 without m1 is still extracted via m2 and m3 fallback`() {
+    fun `m2 without a preceding m1 is not extracted`() {
+        // Same-run pairing: a lone M2 has no ANonce — extracting it would
+        // pair a wrong (zeroed) ANonce and never verify a correct password.
         val (m1, m2) = synthetic4Way()
-        // An M3 is ack|mic|install (pairwise) — the real capture's M3 also
-        // sets secure/encdata, but the classifier only needs ack && mic.
-        val m3 = qosDataFrame(toDs = false, src = ap, dst = client, payload = eapolKey(0x01c8, anonce, ByteArray(16)))
-        val hs = LuckyShot.extractHandshakes(pcap(m2, m3))
-        assertEquals(1, hs.size)
-        assertEquals(psk, LuckyShot.crack(hs[0], ssid, sequenceOf(psk)))
+        val hs = LuckyShot.extractHandshakes(pcap(m2))
+        assertEquals(0, hs.size)
+        // With its M1 first, it extracts and cracks.
+        val ok = LuckyShot.extractHandshakes(pcap(m1, m2))
+        assertEquals(1, ok.size)
+        assertEquals(psk, LuckyShot.crack(ok[0], ssid, sequenceOf(psk)))
     }
 
     @Test

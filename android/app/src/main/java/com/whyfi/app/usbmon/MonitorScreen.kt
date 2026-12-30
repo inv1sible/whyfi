@@ -734,6 +734,7 @@ private fun MonitorWorkspace(
             val apMac = if (device.isAp) device.mac else hs.first().ap
             val ssid = displayDevices
                 .firstOrNull { it.first.mac == apMac }?.first?.ssid.orEmpty()
+                .ifBlank { LuckyShot.ssidFor(File(pcap).readBytes(), apMac).orEmpty() }
             // The hashcat line for external cracking, and the
             // session-remembered PSK: a row whose password is
             // already known reveals instantly without re-cracking.
@@ -763,7 +764,7 @@ private fun MonitorWorkspace(
             shotDetail = "ap=$apMac client=${device.mac} ssid=${MonitorMission.escapeField(ssid)} result=" +
                 (found?.let { "found psk=$it" } ?: "noluck")
             found?.let { "🔑 PSK found: $it" }
-                ?: "No luck — ${candidates.count()} candidates tried (extend the wordlist in Settings)"
+                ?: "No luck — ${candidates.count()} candidates tried against SSID \"${ssid}\" (extend the wordlist in Settings; check the SSID matches the network's real name)"
         }.getOrElse { "Lucky shot failed: ${it.message}" }
         shotDetail?.let { detail ->
             // The event belongs to the mission whose PCAP was
@@ -1906,9 +1907,14 @@ private fun DeviceCard(
                         cardIcon(if (favorite) "★" else "☆",
                             if (favorite) "Remove favorite" else "Add favorite", true,
                             onClick = { onFavorite(device.mac) })
+                        // ONE hide icon (user 2026-12-31: "why both the huge
+                        // icon and the ape?"): ⊘ hides the item — an AP from
+                        // the whole mission (opsec), anything else from Live.
                         if (device.isAp && onHideAp != null) cardIcon(if (hidden) "↩" else "⊘",
-                            if (hidden) "Show AP in mission" else "Hide AP for mission", true,
+                            if (hidden) "Show AP in mission" else "Hide this AP (mission-wide)", true,
                             onClick = { onHideAp(device) })
+                        else if (onHideDevice != null) cardIcon("⊘", "Hide this device (Live view)", true,
+                            onClick = { onHideDevice(device.mac) })
                         if (onLocate != null) cardIcon("📍", "Show on Track map", true,
                             onClick = { onLocate(device.mac) })
                         // 📶 Focus: the capture listens ONLY on this device's
@@ -1924,11 +1930,7 @@ private fun DeviceCard(
                         LocalHuntAction.current?.let { hunt ->
                             cardIcon("🧭", "Hunt this device", true, onClick = { hunt(device.mac) })
                         }
-                        // 🙈 Hide this device from the Live view for the rest
-                        // of the mission (user 2026-12-31) — the raw evidence
-                        // stays in the PCAP/log; Net ops keeps the row.
-                        if (onHideDevice != null) cardIcon("🙈", "Hide this device", true,
-                            onClick = { onHideDevice(device.mac) })
+
                     }
                     if (onAttack != null) Row {
                         cardIcon("⚡",

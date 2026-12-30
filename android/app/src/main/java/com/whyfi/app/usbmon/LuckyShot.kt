@@ -48,7 +48,11 @@ object LuckyShot {
         val little = magic == 0xa1b2c3d4.toInt() || magic == 0xa1b23c4d.toInt()
         if (!little && magic != Integer.reverseBytes(0xa1b2c3d4.toInt()) &&
             magic != Integer.reverseBytes(0xa1b23c4d.toInt())) return emptyList()
-        var m1: MutableMap<Pair<String, String>, ByteArray>? = null   // (client, ap) -> M1 eapol
+        // Same-run pairing (the bench no-find report): the M1 that
+        // immediately PRECEDES an M2 is its run's M1 — a later M1 from a
+        // retry must not steal the slot. Multiple handshakes in one capture
+        // pair correctly now.
+        var pendingM1: MutableMap<Pair<String, String>, ByteArray>? = null
         var m2: MutableMap<Pair<String, String>, Handshake>? = null
         var m3: MutableMap<Pair<String, String>, ByteArray>? = null // ANonce fallback via M3
         var off = 24
@@ -68,24 +72,21 @@ object LuckyShot {
             val parsed = parseEapol(frame) ?: continue
             val (pair, msg, eapol, client, ap) = parsed
             when (msg) {
-                1 -> (m1 ?: mutableMapOf<Pair<String, String>, ByteArray>().also { m1 = it })[pair] = eapol
-                2 -> (m2 ?: mutableMapOf<Pair<String, String>, Handshake>().also { m2 = it })[pair] =
-                    Handshake(client, ap, ByteArray(0), eapol.sliceArray(NONCE_OFFSET until NONCE_OFFSET + NONCE_LEN),
-                        eapol.sliceArray(MIC_OFFSET until MIC_OFFSET + MIC_LEN), eapol, null)
+                1 -> (pendingM1 ?: mutableMapOf<Pair<String, String>, ByteArray>().also { pendingM1 = it })[pair] = eapol
+                2 -> {
+                    val p1 = pendingM1?.remove(pair)
+                    if (p1 != null) {
+                        (m2 ?: mutableMapOf<Pair<String, String>, Handshake>().also { m2 = it })[pair] =
+                            Handshake(client, ap, p1.sliceArray(NONCE_OFFSET until NONCE_OFFSET + NONCE_LEN),
+                                eapol.sliceArray(NONCE_OFFSET until NONCE_OFFSET + NONCE_LEN),
+                                eapol.sliceArray(MIC_OFFSET until MIC_OFFSET + MIC_LEN), eapol, null)
+                    }
+                }
                 3 -> (m3 ?: mutableMapOf<Pair<String, String>, ByteArray>().also { m3 = it })[pair] = eapol
             }
         }
-        val result = mutableListOf<Handshake>()
-        // Preferred: M1+M2 (M2's own nonces/MIC are complete).
-        m2?.forEach { (pair, h) ->
-            val anonce = m1?.get(pair)?.let { m ->
-                m.sliceArray(NONCE_OFFSET until NONCE_OFFSET + NONCE_LEN)
-            } ?: m3?.get(pair)?.let { m ->
-                m.sliceArray(NONCE_OFFSET until NONCE_OFFSET + NONCE_LEN)
-            } ?: return@forEach
-            result += h.copy(anonce = anonce)
-        }
-        return result
+        // m2 entries are same-run M1+M2 pairs (the anonce already in).
+        return m2?.values?.toList() ?: emptyList()
     }
 
     /** A pairwise EAPOL-Key frame, or null. Returns (client-ap pair, msg,
@@ -171,6 +172,47 @@ object LuckyShot {
      *  (e.g. the same MACs seen on a different network) is dropped. */
     fun verifiedPsk(h: Handshake, ssid: String, cached: String?): String? =
         cached?.takeIf { crack(h, ssid, sequenceOf(it)) != null }
+
+    /** The AP's SSID from its beacons in the PCAP — the crack's salt,
+     *  independent of any device list state (the bench: a correct password
+     *  did not verify with an empty salt). */
+    fun ssidFor(pcap: ByteArray, apMac: String): String? {
+        if (pcap.size < 24) return null
+        val be = ByteBuffer.wrap(pcap, 0, 24).order(ByteOrder.LITTLE_ENDIAN)
+        if (be.int != 0xa1b2c3d4.toInt() && be.int != 0xa1b23c4d.toInt()) return null
+        var off = 24
+        var ssid: String? = null
+        val target = apMac.lowercase()
+        while (off + 16 <= pcap.size && ssid == null) {
+            val incl = u32(pcap, off + 8)
+            if (incl <= 0 || off + 16 + incl > pcap.size) break
+            val f = pcap.copyOfRange(off + 16, off + 16 + incl)
+            if (f.size > 38 && ((f[0].toInt() and 0xff) shr 2) == 0 && ((f[0].toInt() and 0xf0) shr 4) == 8) {
+                var mac = ""
+                for (i in 10..15) mac += "%02x:".format(f[i]).let { if (i == 15) it.dropLast(1) else it }
+                if (mac == target) {
+                    // SSID IE at 36 (fixed params) then IEs.
+                    var i = 36
+                    while (i + 2 <= f.size) {
+                        val eid = f[i].toInt() and 0xff
+                        val len = f[i + 1].toInt() and 0xff
+                        if (i + 2 + len > f.size) break
+                        if (eid == 0 && len > 0) {
+                            ssid = String(f, i + 2, len, Charsets.UTF_8)
+                            break
+                        }
+                        i += 2 + len
+                    }
+                }
+            }
+            off += 16 + incl
+        }
+        return ssid
+    }
+
+    private fun u32(b: ByteArray, i: Int): Int =
+        (b[i].toInt() and 0xff) or ((b[i + 1].toInt() and 0xff) shl 8) or
+            ((b[i + 2].toInt() and 0xff) shl 16) or ((b[i + 3].toInt() and 0xff) shl 24)
 
     /** Tries each candidate; returns the PSK whose MIC verifies, or null. */
     fun crack(h: Handshake, ssid: String, candidates: Sequence<String>,

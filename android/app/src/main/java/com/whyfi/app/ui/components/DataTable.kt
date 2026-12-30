@@ -181,9 +181,14 @@ fun DataTable(
         .filter { row -> query.isBlank() || row.cells.any { it.contains(query, ignoreCase = true) } }
         .let { filtered ->
             val active = sort ?: return@let filtered
-            fun keyOf(r: DataTableRow): String =
-                r.sortKeys?.getOrElse(active.columnIndex) { "" }
-                    ?: r.cells.getOrElse(active.columnIndex) { "" }
+            fun keyOf(r: DataTableRow): String {
+                // A column's key wins only when non-empty (the user: "ALL
+                // columns are not sortable" — empty keys compared equal and
+                // nothing visibly moved); otherwise the display text sorts.
+                val k = r.sortKeys?.getOrElse(active.columnIndex) { "" }.orEmpty()
+                return if (k.isNotEmpty()) k
+                else r.cells.getOrElse(active.columnIndex) { "" }
+            }
             val compared = filtered.sortedWith { a, b ->
                 val pin = (if (isPinned(b)) 1 else 0) - (if (isPinned(a)) 1 else 0)
                 if (pin != 0) pin

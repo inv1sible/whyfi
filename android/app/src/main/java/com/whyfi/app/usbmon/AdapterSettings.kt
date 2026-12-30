@@ -85,16 +85,27 @@ internal fun LuckyShotSection(settingsRepository: SettingsRepository) {
             onDismissRequest = { showBuiltin = false },
             title = { Text("Built-in wordlist ($builtinCount)") },
             text = {
-                // Lazy (user: "password scrolling still doesn't work") — 4k
-                // eager Text composables froze the dialog; only the visible
-                // rows render now, so it scrolls.
+                // Lazy + instant search (user 2026-12-31): only matching
+                // visible rows render.
                 val entries = remember { runCatching {
                     context.assets.open("luckyshot_wordlist.txt").bufferedReader().readLines()
                 }.getOrDefault(emptyList()) }
-                androidx.compose.foundation.lazy.LazyColumn(
-                    Modifier.heightIn(max = 420.dp)
-                ) {
-                    items(entries.size) { i -> Text(entries[i], style = MaterialTheme.typography.bodySmall) }
+                var q by remember { mutableStateOf("") }
+                Column {
+                    OutlinedTextField(
+                        value = q, onValueChange = { q = it },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        placeholder = { Text("Search the built-in list…") },
+                        singleLine = true,
+                    )
+                    val shown = if (q.isBlank()) entries else entries.filter { it.contains(q, ignoreCase = true) }
+                    Text("${shown.size} of ${entries.size}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        Modifier.heightIn(max = 380.dp)
+                    ) {
+                        items(shown.size) { i -> Text(shown[i], style = MaterialTheme.typography.bodySmall) }
+                    }
                 }
             },
             confirmButton = { TextButton({ showBuiltin = false }) { Text("Close") } },
