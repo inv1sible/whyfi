@@ -221,6 +221,24 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun uploadScrubHandlesAQuoteInsideThePsk() {
+        // A WPA PSK may contain a quote; Gson serializes it as \" inside
+        // the value — the scrub must consume escape pairs, not stop at the
+        // escaped quote (review round 4).
+        fun line(details: String) =
+            com.google.gson.Gson().toJson(mapOf("at_ms" to 1L, "event" to "luckyshot", "details" to details))
+        val original = line("ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Home result=found psk=pass\"word")
+        val scrubbed = MonitorMission.scrubUploadedLog(original)
+        assertFalse(scrubbed.contains("pass"))
+        assertTrue(scrubbed.endsWith("}"))
+
+        // And the gate sees it (either escaping) — same pattern, one source.
+        assertTrue(MonitorMission.lineIsLuckyshotWithPsk(original))
+        assertTrue(MonitorMission.lineIsLuckyshotWithPsk(line("x result=found psk=plain")))
+        assertFalse(MonitorMission.lineIsLuckyshotWithPsk(line("x result=noluck")))
+    }
+
+    @Test
     fun uploadReportOmitsPsksWhenAsked() {
         val events = listOf(
             MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"),

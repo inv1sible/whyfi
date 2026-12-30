@@ -153,12 +153,21 @@ object MonitorMission {
         return out.toString()
     }
 
-    /** One log line; a found PSK (both Gson's \\u003d and a plain =) is cut
-     *  from luckyshot events' details, up to the closing JSON quote. */
+    /** A luckyshot PSK field as Gson serializes it: ' psk' + the equals in
+     *  either spelling (\\u003d or =) + the value, consuming escape pairs so
+     *  a quote INSIDE the password cannot end the match early (review
+     *  round 4). One pattern is the scrubber and the gate — they cannot
+     *  desynchronize. */
+    internal val luckyshotPskField = Regex(""" psk(\\u003d|\\u003D|=)(\\.|[^"\\])*""")
+
+    /** One log line; a found PSK is cut from luckyshot events' details. */
     internal fun scrubUploadedLogLine(line: String): String =
-        if (line.contains(""""event":"luckyshot""""))
-            Regex(""" psk(\\u003d|\\u003D|=)[^"]*""").replace(line, "")
-        else line
+        if (lineIsLuckyshotWithPsk(line)) luckyshotPskField.replace(line, "") else line
+
+    /** The upload-report gate: does this serialized log line carry a
+     *  luckyshot PSK (either escaping)? */
+    internal fun lineIsLuckyshotWithPsk(line: String): Boolean =
+        line.contains(""""event":"luckyshot"""") && luckyshotPskField.containsMatchIn(line)
 
     /** Deletes only one UUID-named local mission; an active capture is never removable. */
     fun delete(context: Context, mission: Stored, activeLogPath: String?): Boolean =
@@ -367,15 +376,15 @@ object MonitorMission {
      *  mission's log carries no luckyshot PSK. */
     fun uploadReport(context: Context, mission: Stored): File? {
         val report = mission.report.takeIf { it.isFile } ?: return null
-        val hasPsk = mission.log.useLines { lines ->
-            lines.any { it.contains(""""event":"luckyshot"""") && it.contains("psk=") }
-        }
+        val hasPsk = mission.log.useLines { lines -> lines.any(::lineIsLuckyshotWithPsk) }
         if (!hasPsk) return report
         val temp = File.createTempFile("report-upload", ".pdf")
+        // Fail closed (review round 4): if regeneration fails, no report is
+        // uploaded at all — never the PSK-carrying local one.
         return runCatching {
             buildReport(context, mission, temp, includePsks = false)
             temp
-        }.getOrNull() ?: report
+        }.onFailure { temp.delete() }.getOrNull()
     }
 
     private fun buildReport(context: Context, mission: Stored, target: File, includePsks: Boolean) {
