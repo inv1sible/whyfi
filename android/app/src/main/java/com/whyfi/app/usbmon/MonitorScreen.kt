@@ -603,7 +603,19 @@ private fun MonitorWorkspace(
     DisposableEffect(hunt) { onDispose { hunt.stop() } }
     // UX round 4 (user 2026-12-31): attacks start directly — no dialog. Tap
     // starts, the icon spins, tap again stops. Shared by rows and cards.
+    // A once-per-session toast carries the authorized-engagements reminder
+    // the deleted dialog used to show (review).
+    var activeOpWarned by rememberSaveable { mutableStateOf(false) }
+    fun warnOnce() {
+        if (!activeOpWarned) {
+            activeOpWarned = true
+            Toast.makeText(context, "Active operation — transmits on the air (authorized engagements only)",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun startOrStopKick(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
+        if (!MonitorKickUi.rowIsActive(state.kick?.ap, state.kick?.client, row.first.mac)) warnOnce()
         val active = state.kick
         if (MonitorKickUi.rowIsActive(active?.ap, active?.client, row.first.mac)) {
             scope.launch {
@@ -622,10 +634,17 @@ private fun MonitorWorkspace(
 
     fun startOrStopHarvest(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
         val target = MonitorKick.target(row, kickAps) ?: return
+        // Stop when the tapped row is EITHER end of the running harvest
+        // (the kick path's ends-based check — review: an exact-pair match
+        // could never stop a broadcast harvest, and a tap meant as stop
+        // could start a second one).
         val active = state.harvest
-        if (active?.result == null && active?.ap == target.ap && active?.client == target.client) {
+        if (active?.result == null && active != null &&
+            (active.ap == row.first.mac || active.client == row.first.mac ||
+                (active.client.isEmpty() && active.ap == target.ap))) {
             scope.launch { withContext(Dispatchers.IO) { service?.harvestStop() } }
         } else {
+            if (replaying) return  // live radio op (review)
             if (hunt.showing) hunt.stop()
             scope.launch { withContext(Dispatchers.IO) { service?.harvestStart(target) } }
         }
@@ -636,13 +655,18 @@ private fun MonitorWorkspace(
         val w = state.wps
         if (w?.ap == mac && w.phase != "done") {
             scope.launch { withContext(Dispatchers.IO) { service?.wpsStop() } }
-        } else if (row.first.ssid.isBlank() || row.first.announcedChannel <= 0) {
-            Toast.makeText(context, "Pixie-Dust needs the AP's SSID and channel — wait until it is heard",
-                Toast.LENGTH_SHORT).show()
-        } else scope.launch {
-            val code = withContext(Dispatchers.IO) { service?.wpsStart(mac, row.first.ssid, row.first.announcedChannel) } ?: -1
-            if (code != 0) Toast.makeText(context, "Pixie-Dust needs a running capture with the adapter",
-                Toast.LENGTH_SHORT).show()
+        } else {
+            warnOnce()
+            if (row.first.ssid.isBlank() || row.first.announcedChannel <= 0) {
+                Toast.makeText(context, "Pixie-Dust needs the AP's SSID and channel — wait until it is heard",
+                    Toast.LENGTH_SHORT).show()
+            } else scope.launch {
+                val code = withContext(Dispatchers.IO) {
+                    service?.wpsStart(mac, row.first.ssid, row.first.announcedChannel)
+                } ?: -1
+                if (code != 0) Toast.makeText(context, "Pixie-Dust needs a running capture with the adapter",
+                    Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1783,7 +1807,7 @@ private fun DeviceCard(
                             pair.forEach { icon ->
                                 val color = if (icon.enabled) androidx.compose.ui.graphics.Color.Unspecified
                                 else MaterialTheme.colorScheme.onSurfaceVariant
-                                IconButton(icon.onClick,
+                                IconButton(icon.onClick, enabled = icon.enabled,
                                     modifier = Modifier.size(36.dp).semantics { contentDescription = icon.desc }) {
                                     if (icon.spinning) androidx.compose.material3.CircularProgressIndicator(
                                         strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
