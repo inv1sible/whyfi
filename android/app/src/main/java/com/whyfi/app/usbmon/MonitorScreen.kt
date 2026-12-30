@@ -1158,7 +1158,7 @@ private fun MonitorWorkspace(
                 harvesting = if (replaying) null else state.harvest
                     ?.takeIf { it.result == null }?.let { it.ap to it.client },
                 deviceStatus = if (replaying) emptyMap() else deviceStatus,
-                seen = if (replaying) replaySeen else seenSpans,
+                seen = if (replaying) replaySeen else seenSpans + recordedSeen,
                 nowWallMs = if (replaying) replayCutoffMs else System.currentTimeMillis(),
                 replaying = replaying,
                 kicking = if (replaying) null else state.kick,

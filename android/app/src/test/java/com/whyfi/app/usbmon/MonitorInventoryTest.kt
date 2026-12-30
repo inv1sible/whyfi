@@ -29,4 +29,19 @@ class MonitorInventoryTest {
         assertEquals(listOf(better.mac, old.mac, fresh.mac), sorted.map { it.first.mac })
         assertTrue(MonitorInventory.matches(listOf(old), listOf(old.copy(mac = "da:11:22:33:44:99"))).isEmpty())
     }
+
+    @Test fun recordedHandshakeEvidenceSurvivesAReHeardDevice() {
+        // The bench bug (user 2026-12-31): a pair heard in an earlier capture
+        // of the mission vanished the moment the client was heard again — the
+        // merge kept only the latest (empty) map.
+        val recorded = device("00:11:22:33:44:55", -40).copy(
+            handshakes = mapOf("aa:bb:cc:dd:ee:ff" to 0x09))  // M1|M4
+        val reHeard = device("00:11:22:33:44:55", -50)
+        val merged = MonitorInventory.merge(listOf(recorded), listOf(reHeard))
+        assertEquals(mapOf("aa:bb:cc:dd:ee:ff" to 0x09), merged.single().handshakes)
+        // A NEW pair in the current capture accumulates, not replaces.
+        val again = reHeard.copy(handshakes = mapOf("11:22:33:44:55:66" to 0x03))
+        val merged2 = MonitorInventory.merge(listOf(recorded), listOf(again))
+        assertEquals(mapOf("aa:bb:cc:dd:ee:ff" to 0x09, "11:22:33:44:55:66" to 0x03), merged2.single().handshakes)
+    }
 }

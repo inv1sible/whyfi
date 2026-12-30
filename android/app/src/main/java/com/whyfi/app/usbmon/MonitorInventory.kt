@@ -23,9 +23,23 @@ internal object MonitorInventory {
                 pairwiseCiphers = latest.pairwiseCiphers.ifBlank { old.pairwiseCiphers },
                 groupCipher = latest.groupCipher.ifBlank { old.groupCipher },
                 pmf = latest.pmf.ifBlank { old.pmf },
+                announcedChannel = if (latest.announcedChannel > 0) latest.announcedChannel else old.announcedChannel,
+                // 🔑 Handshake evidence accumulates: a recorded session's
+                // pairs survive into the next capture (the merge used to keep
+                // only the latest — an empty map — so evidence heard earlier in
+                // the mission vanished the moment the device was heard again).
+                handshakes = old.handshakesUnion(latest.handshakes),
+                pmkids = old.pmkids + latest.pmkids,
             )
         }
         return devices.values.toList()
+    }
+
+    /** Mask union per AP: earlier + current evidence. */
+    private fun SniffedDevices.Device.handshakesUnion(other: Map<String, Int>): Map<String, Int> {
+        val out = other.toMutableMap()
+        for ((ap, mask) in handshakes) out[ap] = (out[ap] ?: 0) or mask
+        return out
     }
 
     fun matches(recorded: List<SniffedDevices.Device>, incoming: List<SniffedDevices.Device>): Set<String> =
