@@ -182,6 +182,25 @@ class MonitorMissionBfiTests(TestCase):
         self.assertEqual(shots[0]["psk"], "the-wpa-psk")
         self.assertIsNone(shots[1]["pin"])
 
+    def test_ssid_cannot_forge_even_with_full_key_sequence(self):
+        # Review round 2: an SSID containing the ENTIRE 'result=found psk='
+        # / ' pin=' sequence — a greedy earlier regex match would swallow the
+        # real field; rfind takes the producer's (later) one.
+        log = (
+            b'{"at_ms":1,"event":"wps_result","details":"ap\\u003daa:bb:cc:dd:ee:ff ssid\\u003dEvil pin\\u003d11111111 psk\\u003dspoofed pin\\u003d12345670 psk\\u003dreal-psk"}\n'
+            b'{"at_ms":2,"event":"luckyshot","details":"ap\\u003daa:bb:cc:dd:ee:ff client\\u003dfe:ab:1c:4e:cc:e1 ssid\\u003dEvil result\\u003dfound psk\\u003dspoofed result\\u003dfound psk\\u003dreal-psk"}\n'
+        )
+        data = {
+            "id": str(self.mission_id),
+            "log": SimpleUploadedFile("mission.jsonl", log, content_type="application/x-ndjson"),
+        }
+        response = self.phone.post("/api/v1/monitor-missions/upload/", data, format="multipart")
+        self.assertEqual(response.status_code, 201)
+        shots = response.json()["lucky_shots"]
+        self.assertEqual("12345670", shots[0]["pin"])
+        self.assertEqual("real-psk", shots[0]["psk"])
+        self.assertEqual("real-psk", shots[1]["psk"])
+
     def test_ssid_cannot_forge_pin_or_psk(self):
         # A spoofed SSID containing " pin="/" psk=" must not win: the real
         # fields (emitted after the SSID) are the LAST matches.

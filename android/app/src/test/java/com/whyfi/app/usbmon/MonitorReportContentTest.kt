@@ -199,6 +199,20 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun ssidCannotForgeEvenWithFullKeySequence() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Evil pin=11111111 psk=spoofed pin=12345670 psk=real-psk"),
+            MonitorMission.ReplayEvent(40, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Evil result=found psk=spoofed result=found psk=real-psk"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        assertEquals("12345670", Regex("\\d{8}").find(table.rows[0][3])?.value)
+        assertTrue(table.rows[0][3].contains("real-psk"))
+        assertTrue(!table.rows[0][3].contains("spoofed"))
+        assertTrue(table.rows[1][3].contains("real-psk"))
+        assertTrue(!table.rows[1][3].contains("spoofed"))
+    }
+
+    @Test
     fun ssidCannotForgePinOrPsk() {
         val events = listOf(
             MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Evil pin=11111111 psk=fake pin=12345670 psk=real-psk"),
