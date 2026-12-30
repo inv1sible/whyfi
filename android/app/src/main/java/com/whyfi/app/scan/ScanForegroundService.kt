@@ -1240,6 +1240,11 @@ class ScanForegroundService : Service() {
         // A newer kick owns the stop bookkeeping: cancel a pending one-shot's
         // delayed stop so it can never kill this kick instead of its own.
         oneshotStopJob?.cancel()
+        // …and a running 🔑 harvest watcher: it would otherwise race this
+        // kick's state (review 2026-12-30). harvestStart re-arms its own
+        // watcher after this returns.
+        harvestJob?.cancel()
+        harvestJob = null
         val code = runCatching { UsbMonitorNative.kickStart(target.ap, target.client, mode.native, intensity.native) }
             .getOrDefault(-1)
         if (code >= 0) {
@@ -1251,7 +1256,9 @@ class ScanForegroundService : Service() {
             logMonitorEvent(KICK_START_EVENT,
                 "ap=${target.ap} client=${if (target.broadcast) "all" else target.client} mode=${mode.label} intensity=${intensity.label}")
             val started = KickState(target.ap, target.client, mode.label, intensity.label)
-            _monitorState.update { it.copy(kick = started) }
+            // A plain kick replaces any harvest context (its watcher was
+            // canceled above); harvestStart sets its own state after this.
+            _monitorState.update { it.copy(kick = started, harvest = null) }
             if (intensity == MonitorKickIntensity.ONE_SHOT) {
                 // The native loop already stopped itself; this only joins it,
                 // reads the true frame count and closes the log entry. The
@@ -1283,13 +1290,17 @@ class ScanForegroundService : Service() {
         // A one-shot's delayed bookkeeping is obsolete the moment the user
         // stops explicitly — the reason=user entry below is the record.
         oneshotStopJob?.cancel()
+        // A ⚡ stop also ends a running harvest (its watcher would race the
+        // stopped kick — review 2026-12-30).
+        harvestJob?.cancel()
+        harvestJob = null
         // No kick in the state = nothing to stop (the capture-end path keeps
         // its own condition and calls native itself): return early rather
         // than log a spurious stop.
         if (_monitorState.value.kick == null) return@synchronized 0
         val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
         logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=user")
-        _monitorState.update { it.copy(kick = null) }
+        _monitorState.update { it.copy(kick = null, harvest = null) }
         return frames
     }
 
@@ -1320,9 +1331,16 @@ class ScanForegroundService : Service() {
                     if (!_monitorState.value.running) break
                     val mask = harvestMask(target)
                     val elapsed = android.os.SystemClock.elapsedRealtime() - state.startedAtElapsedMs
+                    // A reached decision ENDS the watcher — without the
+                    // return the loop would re-fire finishHarvest every
+                    // 500 ms (review 2026-12-30).
                     when (MonitorHarvest.decide(target, mask, elapsed, timeoutMs)) {
-                        MonitorHarvest.HarvestDecision.COMPLETE -> finishHarvest(state, "complete")
-                        MonitorHarvest.HarvestDecision.TIMEOUT -> finishHarvest(state, "timeout")
+                        MonitorHarvest.HarvestDecision.COMPLETE -> {
+                            finishHarvest(state, "complete"); return@launch
+                        }
+                        MonitorHarvest.HarvestDecision.TIMEOUT -> {
+                            finishHarvest(state, "timeout"); return@launch
+                        }
                         MonitorHarvest.HarvestDecision.WAIT -> {}
                     }
                 }
@@ -1341,7 +1359,10 @@ class ScanForegroundService : Service() {
         frames
     }
 
-    private fun finishHarvest(state: MonitorHarvest.HarvestState, reason: String) {
+    private fun finishHarvest(state: MonitorHarvest.HarvestState, reason: String) = synchronized(kickLock) {
+        // Identity guard (the one-shot kick's pattern): only this watcher's
+        // own harvest is closed — a replaced one owns its bookkeeping.
+        if (_monitorState.value.harvest != state) return@synchronized
         harvestJob = null
         val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
         logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=harvest")
