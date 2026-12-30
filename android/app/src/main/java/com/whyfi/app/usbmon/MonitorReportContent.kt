@@ -200,7 +200,7 @@ internal object MonitorReportContent {
         time: (Long) -> String = { "" },
         includePsks: Boolean = true,
     ): ReportTable {
-        val shots = events.filter { it.event == "luckyshot" }.sortedBy { it.atMs }
+        val shots = events.filter { it.event == "luckyshot" || it.event == "wps_result" }.sortedBy { it.atMs }
         return ReportTable(
             columns = listOf(
                 ReportColumn("Time", 1.1f, CellKind.MONO), ReportColumn("Network", 1.6f),
@@ -211,8 +211,19 @@ internal object MonitorReportContent {
                 val client = e.details.substringAfter("client=", "").substringBefore(' ').ifBlank { "—" }
                 // psk is the LAST field the producer writes: anchored to the
                 // end so a PSK containing spaces round-trips (review 2026-12-30).
-                val psk = Regex("psk=(.+)$").find(e.details)?.groupValues?.get(1)
+                // wps_result: pin then psk, space-bounded; luckyshot: the
+                // end-anchored psk (spaces round-trip — the earlier test).
+                val isWps = e.event == "wps_result"
+                val pin = Regex("pin=(\\d+)").find(e.details)?.groupValues?.get(1)
+                val psk = if (isWps) Regex("psk=(\\S+)").find(e.details)?.groupValues?.get(1)
+                else Regex("psk=(.+)$").find(e.details)?.groupValues?.get(1)
                 val outcome = when {
+                    isWps -> when {
+                        psk != null && includePsks -> "🪄 PIN ${pin ?: "?"} · password: $psk"
+                        psk != null -> "🪄 PIN ${pin ?: "?"} · password found"
+                        pin != null -> "🪄 PIN $pin"
+                        else -> "🪄 ${e.details.substringAfter("reason=", "no result")}"
+                    }
                     psk != null && includePsks -> "🔑 found: $psk"
                     psk != null -> "🔑 found"
                     e.details.contains("result=error") -> "error"

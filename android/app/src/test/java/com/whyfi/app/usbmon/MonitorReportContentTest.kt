@@ -199,6 +199,18 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun wpsResultsListPinAndPsk() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Magenta pin=12345670 psk=the-wpa-psk"),
+            MonitorMission.ReplayEvent(40, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Magenta reason=timeout"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        assertEquals(2, table.rows.size)
+        assertTrue(table.rows[0].any { it.contains("12345670") && it.contains("the-wpa-psk") })
+        assertTrue(table.rows[1].any { it.contains("timeout") })
+    }
+
+    @Test
     fun uploadReportOmitsPsksWhenAsked() {
         val events = listOf(
             MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"),

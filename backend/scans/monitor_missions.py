@@ -49,9 +49,10 @@ def mission_data(mission):
 # and match the DECODED details, never the raw bytes.
 _LUCKYSHOT_AP = re.compile(r"ap=(\S+)")
 _LUCKYSHOT_CLIENT = re.compile(r"client=(\S+)")
-_LUCKYSHOT_SSID = re.compile(r"ssid=(.*?) result=")
+_LUCKYSHOT_SSID = re.compile(r"ssid=(.*?)(?= (?:pin|psk|result|reason)=|$)")
 _LUCKYSHOT_RESULT = re.compile(r"result=(\S+)")
-_LUCKYSHOT_PSK = re.compile(r" psk=(.+)$")
+_LUCKYSHOT_PSK = re.compile(r" psk=(\S+)$")
+_LUCKYSHOT_PIN = re.compile(r" pin=(\d+)")
 
 
 def parse_lucky_shots(log_field):
@@ -60,13 +61,13 @@ def parse_lucky_shots(log_field):
     try:
         with log_field.open("rb") as f:
             for raw in f:
-                if b"luckyshot" not in raw:
+                if b"luckyshot" not in raw and b"wps_result" not in raw:
                     continue
                 try:
                     row = json.loads(raw)
                 except ValueError:
                     continue
-                if row.get("event") != "luckyshot":
+                if row.get("event") not in ("luckyshot", "wps_result"):
                     continue
                 details = row.get("details", "")
 
@@ -82,6 +83,9 @@ def parse_lucky_shots(log_field):
                     "result": grab(_LUCKYSHOT_RESULT),
                     "psk": grab(_LUCKYSHOT_PSK),
                 }
+                # 🪄 Pixie dust (wps_result): the PIN rides along.
+                if row.get("event") == "wps_result":
+                    shot["pin"] = _LUCKYSHOT_PIN.search(details).group(1) if _LUCKYSHOT_PIN.search(details) else None
                 shots.append(shot)
     except OSError:
         return shots

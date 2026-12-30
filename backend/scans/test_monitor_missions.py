@@ -164,6 +164,24 @@ class MonitorMissionBfiTests(TestCase):
         self.assertIn(self.phone.get(url).status_code, (401, 403))
         self.assertEqual(self.operator.get(f"/api/v1/monitor-missions/{uuid.uuid4()}/bfi/").status_code, 404)
 
+    def test_wps_result_pin_and_psk_are_parsed(self):
+        # Telekom round: the 🪄 try's wps_result carries pin= psk= (the
+        # phone writes it with the same Gson escaping as everything else).
+        log = (
+            b'{"at_ms":1,"event":"wps_result","details":"ap\\u003daa:bb:cc:dd:ee:ff ssid\\u003dMagenta pin\\u003d12345670 psk\\u003dthe-wpa-psk"}\n'
+            b'{"at_ms":2,"event":"wps_result","details":"ap\\u003daa:bb:cc:dd:ee:ff ssid\\u003dMagenta reason\\u003dtimeout"}\n'
+        )
+        data = {
+            "id": str(self.mission_id),
+            "log": SimpleUploadedFile("mission.jsonl", log, content_type="application/x-ndjson"),
+        }
+        response = self.phone.post("/api/v1/monitor-missions/upload/", data, format="multipart")
+        self.assertEqual(response.status_code, 201)
+        shots = response.json()["lucky_shots"]
+        self.assertEqual(shots[0]["pin"], "12345670")
+        self.assertEqual(shots[0]["psk"], "the-wpa-psk")
+        self.assertIsNone(shots[1]["pin"])
+
     def test_lucky_shot_passwords_are_parsed_and_returned(self):
         # Gson HTML-safe escaping: '=' inside string values is \u003d — the
         # parser must decode the JSON line, not regex the raw bytes.
