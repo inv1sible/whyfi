@@ -68,14 +68,18 @@ class WpsEnrolleeTest {
             )))
         }
 
-        fun m8(): ByteArray {
+        fun m8(ourM7: ByteArray, pskText: String = "the-actual-wpa-psk"): ByteArray {
             val k = keys!!
-            val psk = "the-actual-wpa-psk".toByteArray()
-            return request(Wps.WSC_MSG, Wps.buildTlvs(mapOf(
+            val psk = pskText.toByteArray()
+            val body = Wps.buildTlvs(mapOf(
                 Wps.TLV_MSG_TYPE to byteArrayOf(Wps.MSG_TYPE_M8.toByte()),
                 Wps.TLV_ENC_SETTINGS to WpsCrypto.wrapEncryptedSettings(k,
                     byteArrayOf(0x10, 0x27, 0, psk.size.toByte()) + psk),
-            )))
+            ))
+            // Authenticator over our M7 and the M8 body (no auth TLV in it).
+            val auth = WpsCrypto.hmac256(k.authKey, ourM7 + body).copyOf(8)
+            return request(Wps.WSC_MSG, body + Wps.buildTlvs(mapOf(
+                Wps.TLV_AUTHENTICATOR to auth)))
         }
     }
 
@@ -93,6 +97,7 @@ class WpsEnrolleeTest {
                     var sawM3 = false
                     var sawM5 = false
                     var sawM7 = false
+                    var m7Raw: ByteArray? = null
                     for (f in step.frames) {
                         val eap = Wps.parseEapolEap(f) ?: continue
                         if (eap.type != Wps.EAP_EXPANDED) continue
@@ -106,7 +111,7 @@ class WpsEnrolleeTest {
                             }
                             Wps.MSG_TYPE_M3 -> sawM3 = true
                             Wps.MSG_TYPE_M5 -> sawM5 = true
-                            Wps.MSG_TYPE_M7 -> sawM7 = true
+                            Wps.MSG_TYPE_M7 -> { sawM7 = true; m7Raw = payload }
                         }
                     }
                     step = enrollee.onFrame(
@@ -114,7 +119,7 @@ class WpsEnrolleeTest {
                             sawM1 -> reply!!
                             sawM3 -> ap.m4()
                             sawM5 -> ap.m6()
-                            sawM7 -> ap.m8()
+sawM7 -> ap.m8(m7Raw!!)
                             else -> ap.request(Wps.WSC_START)
                         },
                     )
@@ -147,5 +152,61 @@ class WpsEnrolleeTest {
         assertTrue("finished, was $done", done is WpsEnrollee.Step.Finished)
         assertEquals("the-actual-wpa-psk", (done as WpsEnrollee.Step.Finished).psk)
         assertEquals("12345670", done.pin)
+
+        // A rogue M8 (wrong authenticator) fails closed — the PSK is not
+        // taken from an AP that cannot prove the exchange (review).
+        val ap2 = FakeRegistrar(ourMac, apMac, pin = "12345670")
+        var rogueStep: WpsEnrollee.Step = WpsEnrollee(ourMac, apMac, "Magenta-AP", knownPin = "12345670").start()
+        // Drive to the M8 by hand with a bad authenticator.
+        val e3 = WpsEnrollee(ourMac, apMac, "Magenta-AP", knownPin = "12345670")
+        rogueStep = e3.start()
+        var m1r: ByteArray? = null
+        var m3r: ByteArray? = null
+        var m5r: ByteArray? = null
+        var m7r: ByteArray? = null
+        var guard2 = 0
+        while (rogueStep is WpsEnrollee.Step.Send && guard2++ < 40) {
+            var reply: ByteArray? = null
+            for (f in (rogueStep as WpsEnrollee.Step.Send).frames) {
+                val eap = Wps.parseEapolEap(f) ?: continue
+                if (eap.type != Wps.EAP_EXPANDED) continue
+                val (op, payload) = Wps.parseWscExpanded(eap.data) ?: continue
+                if (op != Wps.WSC_MSG) continue
+                when (Wps.parseTlvs(payload)!![Wps.TLV_MSG_TYPE]?.get(0)?.toInt()) {
+                    Wps.MSG_TYPE_M1 -> { ap2.enrolleePub = Wps.parseTlvs(payload)!![Wps.TLV_PUBLIC_KEY]!!; reply = ap2.onM1(payload); m1r = payload }
+                    Wps.MSG_TYPE_M3 -> m3r = payload
+                    Wps.MSG_TYPE_M5 -> m5r = payload
+                    Wps.MSG_TYPE_M7 -> m7r = payload
+                }
+            }
+            rogueStep = e3.onFrame(
+                when {
+                    m1r != null && m3r == null -> reply!!
+                    m3r != null && m5r == null -> ap2.m4()
+                    m5r != null && m7r == null -> ap2.m6()
+                    m7r != null -> {
+                        // The rogue M8: a lying PSK with a bad authenticator.
+                        ap2.request(Wps.WSC_MSG, Wps.buildTlvs(mapOf(
+                            Wps.TLV_MSG_TYPE to byteArrayOf(Wps.MSG_TYPE_M8.toByte()),
+                            Wps.TLV_ENC_SETTINGS to WpsCrypto.wrapEncryptedSettings(ap2.keys!!,
+                                byteArrayOf(0x10, 0x27, 0, 5) + "rogue".toByteArray()),
+                            Wps.TLV_AUTHENTICATOR to ByteArray(8) { 7 },
+                        )))
+                    }
+                    else -> ap2.request(Wps.WSC_START)
+                },
+            )
+        }
+        assertTrue("rogue M8 fails closed, was $rogueStep", rogueStep is WpsEnrollee.Step.Failed)
+
+        // Out-of-order: a fresh enrollee ignores an unsolicited M8.
+        val fresh = WpsEnrollee(ourMac, apMac, "Magenta-AP")
+        fresh.start()
+        val unsolicited = ap2.request(Wps.WSC_MSG, Wps.buildTlvs(mapOf(
+            Wps.TLV_MSG_TYPE to byteArrayOf(Wps.MSG_TYPE_M8.toByte()),
+            Wps.TLV_ENC_SETTINGS to ByteArray(16),
+        )))
+        val ooo = fresh.onFrame(unsolicited)
+        assertTrue("out-of-order M8 not finished, was $ooo", ooo !is WpsEnrollee.Step.Finished)
     }
 }

@@ -92,11 +92,15 @@ class WpsEnrollee(
 
     private fun onWscMessage(payload: ByteArray): Step {
         val tlvs = Wps.parseTlvs(payload) ?: return Step.Failed("Malformed WSC TLVs")
-        return when (tlvs[Wps.TLV_MSG_TYPE]?.get(0)?.toInt()) {
-            Wps.MSG_TYPE_M2 -> onM2(tlvs)
-            Wps.MSG_TYPE_M4 -> onM4(tlvs)
-            Wps.MSG_TYPE_M6 -> onM6(tlvs)
-            Wps.MSG_TYPE_M8 -> onM8(tlvs)
+        // Defensive message type (a hostile/short TLV must not crash) and
+        // PHASE-gated dispatch (review: an out-of-order message must not
+        // reach a handler whose keys it presumes).
+        val type = tlvs[Wps.TLV_MSG_TYPE]?.takeIf { it.isNotEmpty() }?.get(0)?.toInt()
+        return when (type) {
+            Wps.MSG_TYPE_M2 -> if (phase == Phase.M2) onM2(tlvs) else Step.Send(emptyList())
+            Wps.MSG_TYPE_M4 -> if (phase == Phase.M4) onM4(tlvs) else Step.Send(emptyList())
+            Wps.MSG_TYPE_M6 -> if (phase == Phase.M6) onM6(tlvs) else Step.Send(emptyList())
+            Wps.MSG_TYPE_M8 -> if (phase == Phase.M8) onM8(tlvs, payload) else Step.Send(emptyList())
             else -> Step.Send(emptyList())
         }
     }
@@ -129,19 +133,29 @@ class WpsEnrollee(
     }
 
     private fun onM4(tlvs: Map<Int, ByteArray>): Step {
-        val rHash1 = tlvs[Wps.TLV_R_HASH1] ?: return Step.Failed("M4 without R-Hash1")
+        val k = keys ?: return Step.Failed("Exchange not started")
+        val rHash1 = tlvs[Wps.TLV_R_HASH1]?.takeIf { it.size == 32 }
+            ?: return Step.Failed("M4 without R-Hash1")
         val encr = tlvs[Wps.TLV_ENC_SETTINGS] ?: return Step.Failed("M4 without EncrSettings")
-        val plain = WpsCrypto.unwrapEncryptedSettings(keys!!, encr)
+        val plain = WpsCrypto.unwrapEncryptedSettings(k, encr)
             ?: return Step.Failed("M4 EncrSettings undecryptable")
         val inner = Wps.parseTlvs(plain) ?: return Step.Failed("M4 EncrSettings malformed")
-        val rSNonce1 = inner[Wps.TLV_R_SNONCE1] ?: return Step.Failed("M4 without R-SNonce1")
+        val rSNonce1 = inner[Wps.TLV_R_SNONCE1]?.takeIf { it.size == 16 }
+            ?: return Step.Failed("M4 without R-SNonce1")
         lastRHash1 = rHash1
         lastRSNonce1 = rSNonce1
+        if (knownPin != null) {
+            // Full run: the registrar PROVES knowledge of the PIN half
+            // (review: an evil twin without the PIN cannot proceed).
+            if (!WpsCrypto.rHashVerify(k, rHash1, rSNonce1,
+                    knownPin.substring(0, 4).toByteArray(), kp.publicKey, pkr!!, z!!))
+                return Step.Failed("M4 R-Hash1 does not prove the PIN")
+        }
         if (knownPin == null && knownFirstHalf == null) {
             // Probe run: hand the FIRST-half material to the offline attack.
             return Step.ProbeDone(
                 WpsPixie.Material(
-                    keys = keys!!, pke = kp.publicKey, pkr = pkr!!, dhKey = z!!,
+                    keys = k, pke = kp.publicKey, pkr = pkr!!, dhKey = z!!,
                     rHash1 = rHash1, rHash2 = ByteArray(32), // M6's, unknown yet
                     rSNonce1 = rSNonce1, rSNonce2 = ByteArray(16),
                 ),
@@ -158,17 +172,24 @@ class WpsEnrollee(
     }
 
     private fun onM6(tlvs: Map<Int, ByteArray>): Step {
-        val rHash2 = tlvs[Wps.TLV_R_HASH2] ?: return Step.Failed("M6 without R-Hash2")
+        val k = keys ?: return Step.Failed("Exchange not started")
+        val rHash2 = tlvs[Wps.TLV_R_HASH2]?.takeIf { it.size == 32 }
+            ?: return Step.Failed("M6 without R-Hash2")
         val encr = tlvs[Wps.TLV_ENC_SETTINGS] ?: return Step.Failed("M6 without EncrSettings")
-        val plain = WpsCrypto.unwrapEncryptedSettings(keys!!, encr)
+        val plain = WpsCrypto.unwrapEncryptedSettings(k, encr)
             ?: return Step.Failed("M6 EncrSettings undecryptable")
         val inner = Wps.parseTlvs(plain) ?: return Step.Failed("M6 EncrSettings malformed")
-        val rSNonce2 = inner[Wps.TLV_R_SNONCE2] ?: return Step.Failed("M6 without R-SNonce2")
+        val rSNonce2 = inner[Wps.TLV_R_SNONCE2]?.takeIf { it.size == 16 }
+            ?: return Step.Failed("M6 without R-SNonce2")
+        if (knownPin != null &&
+            !WpsCrypto.rHashVerify(k, rHash2, rSNonce2,
+                knownPin.substring(4).toByteArray(), kp.publicKey, pkr!!, z!!))
+            return Step.Failed("M6 R-Hash2 does not prove the PIN")
         if (knownPin == null) {
             // Half-known run: recover the second half from M6's material and
             // end the exchange (M7 would need the full pin).
             val material = WpsPixie.Material(
-                keys = keys!!, pke = kp.publicKey, pkr = pkr!!, dhKey = z!!,
+                keys = k, pke = kp.publicKey, pkr = pkr!!, dhKey = z!!,
                 rHash1 = lastRHash1 ?: ByteArray(32), rHash2 = rHash2,
                 rSNonce1 = lastRSNonce1 ?: ByteArray(16), rSNonce2 = rSNonce2,
             )
@@ -185,22 +206,50 @@ class WpsEnrollee(
             Wps.TLV_MSG_TYPE to byteArrayOf(Wps.MSG_TYPE_M7.toByte()),
             Wps.TLV_E_SNONCE2 to wrap(eSNonce2),
         ))
+        lastSentM7 = m7
         phase = Phase.M8
         return Step.Send(listOf(wscResponse(Wps.WSC_MSG, m7)))
     }
 
-    private fun onM8(tlvs: Map<Int, ByteArray>): Step {
-        val encr = tlvs[Wps.TLV_ENC_SETTINGS] ?: return Step.Failed("M8 without EncrSettings")
-        val plain = WpsCrypto.unwrapEncryptedSettings(keys!!, encr)
+    /** The M8 authenticator covers our M7 and the AP's M8 (each with its
+     *  Authenticator TLV absent) — an evil twin that proved the PIN but
+     *  lies in the settings still fails here (review). Bench-truth item:
+     *  the exact chaining input is corrected against real AP frames. */
+    private fun onM8(tlvs: Map<Int, ByteArray>?, rawM8: ByteArray): Step {
+        val k = keys ?: return Step.Failed("Exchange not started")
+        val encr = tlvs?.get(Wps.TLV_ENC_SETTINGS) ?: return Step.Failed("M8 without EncrSettings")
+        val theirAuth = tlvs[Wps.TLV_AUTHENTICATOR]?.takeIf { it.size == 8 }
+            ?: return Step.Failed("M8 without Authenticator")
+        val m8NoAuth = stripTlv(rawM8, Wps.TLV_AUTHENTICATOR)
+        val expect = WpsCrypto.hmac256(k.authKey, lastSentM7 + m8NoAuth).copyOf(8)
+        if (!java.security.MessageDigest.isEqual(theirAuth, expect))
+            return Step.Failed("M8 Authenticator mismatch")
+        val plain = WpsCrypto.unwrapEncryptedSettings(k, encr)
             ?: return Step.Failed("M8 EncrSettings undecryptable")
         val inner = Wps.parseTlvs(plain) ?: return Step.Failed("M8 EncrSettings malformed")
         val psk = inner[Wps.TLV_NETWORK_KEY]?.toString(Charsets.UTF_8)
         return Step.Finished(knownPin, psk)
     }
 
+    /** One TLV cut out of a raw TLV stream. */
+    private fun stripTlv(raw: ByteArray, id: Int): ByteArray {
+        var out = ByteArray(0)
+        var i = 0
+        while (i + 4 <= raw.size) {
+            val t = ((raw[i].toInt() and 0xff) shl 8) or (raw[i + 1].toInt() and 0xff)
+            val len = ((raw[i + 2].toInt() and 0xff) shl 8) or (raw[i + 3].toInt() and 0xff)
+            if (i + 4 + len > raw.size) break
+            if (t != id) out += raw.copyOfRange(i, i + 4 + len)
+            i += 4 + len
+        }
+        return out
+    }
+
     // Full-run bookkeeping so Finished can also verify the pin from M6's
     // material if asked.
     private var lastMaterial: WpsPixie.Material? = null
+    private var lastRSNonce2: ByteArray? = null
+    private var lastSentM7: ByteArray = ByteArray(0)
     private var lastRHash1: ByteArray? = null
     private var lastRSNonce1: ByteArray? = null
 
