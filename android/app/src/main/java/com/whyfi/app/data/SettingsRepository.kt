@@ -249,6 +249,13 @@ class SettingsRepository(context: Context) {
     val outboxQuotaBytes: Long
         get() = outboxQuotaMb.toLong() * 1024L * 1024L
 
+    /** 🔑 Lucky shot: extra password candidates (one per line) tried after
+     *  the built-in wordlist and the SSID mutations — Net ops → row 🔑 →
+     *  Lucky shot (docs/superpowers/specs/2026-12-30-handshake-harvest-design.md). */
+    var luckyShotUserWords: String
+        get() = prefs.getString(KEY_LUCKYSHOT_USER_WORDS, null) ?: ""
+        set(value) = prefs.edit { putString(KEY_LUCKYSHOT_USER_WORDS, value) }
+
     /** Pick the scan interval from how the phone is moving instead of using
      * one fixed cadence. A phone on a desk re-scans the same airwaves all day;
      * a phone in a car covers new ground every second. */
@@ -312,6 +319,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_MONITOR_TEST_PASSED = "monitor_test_passed"
         private const val KEY_WORKSPACE = "workspace"
         private const val KEY_MONITOR_CHANNELS = "monitor_channels"
+        private const val KEY_LUCKYSHOT_USER_WORDS = "luckyshot_user_words"
         private const val KEY_MONITOR_FAVORITES = "monitor_favorite_macs"
         private const val KEY_OUTBOX_QUOTA_MB = "outbox_quota_mb"
         private const val KEY_ADAPTIVE_SCAN = "adaptive_scan_enabled"
