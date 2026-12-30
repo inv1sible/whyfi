@@ -1590,6 +1590,7 @@ private fun LazyListScope.nearbyItems(
     onActiveOp: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, MonitorOpDialog.Kind) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     onJumpNetOps: () -> Unit = {},
+    attacksReady: Boolean = false,
 ) {
     val order = if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, seen)
     if (showHiddenAps) {
@@ -1624,7 +1625,7 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(row, newest, true, onFavorite,
                 if (row.first.isAp) byBssid[row.first.mac].orEmpty() else emptyList(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps)
+                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady)
         }
         item(key = "div-favorites") { HorizontalDivider() }
     }
@@ -1634,7 +1635,7 @@ private fun LazyListScope.nearbyItems(
         items(unassociated.distinctBy { it.first.mac }, key = { "una:" + it.first.mac }) {
             DeviceCard(it, newest, false, onFavorite, sort = sort, showActivity = true,
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps)
+                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady)
         }
     }
     item(key = "div-unassociated") { HorizontalDivider() }
@@ -1644,7 +1645,7 @@ private fun LazyListScope.nearbyItems(
         items(aps.distinctBy { it.first.mac }, key = { "ap:" + it.first.mac }) { ap ->
             DeviceCard(ap, newest, false, onFavorite, byBssid[ap.first.mac].orEmpty(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps)
+                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady)
         }
     }
 }
@@ -1798,7 +1799,7 @@ private fun DeviceCard(
                     Text("Associated stations (${stations.size})", style = MaterialTheme.typography.labelLarge)
                     stations.sortedWith(if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, LocalSeenSpans.current)).forEach {
                         DeviceCard(it, newest, it.first.mac in favorites, onFavorite, sort = sort,
-                            onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps,
+                            onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady,
                             onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate)
                     }
                 }
