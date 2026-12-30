@@ -41,6 +41,12 @@ object SniffedDevices {
     const val ROLE_AP = 1
     const val ROLE_CLIENT = 2
 
+    /** 4-way message mask bits (EapolKey.h's numbering — keep in sync). */
+    const val HS_M1 = 1
+    const val HS_M2 = 2
+    const val HS_M3 = 4
+    const val HS_M4 = 8
+
     data class Device(
         val mac: String,
         val roles: Int,
@@ -77,9 +83,26 @@ object SniffedDevices {
          * primary from its beacons); 0 = not announced. Adjacent-channel
          * bleed at 1 Mbps does not touch this — only the AP's own IE does. */
         val announcedChannel: Int = 0,
+        /** WPA 4-way messages seen for this client, per AP MAC — a mask of
+         *  [SniffedDevices.HS_M1]..[SniffedDevices.HS_M4] (handshake harvest;
+         *  group-key frames never enter it). */
+        val handshakes: Map<String, Int> = emptyMap(),
+        /** PMKID an M1 carried, per AP MAC (hex, no separators). */
+        val pmkids: Map<String, String> = emptyMap(),
     ) {
         val isAp get() = roles and ROLE_AP != 0
         val isClient get() = roles and ROLE_CLIENT != 0
+
+        /** A pair we can crack offline: M1+M2 or M2+M3 of the 4-way. */
+        val hasCompleteHandshake: Boolean
+            get() = handshakes.values.any {
+                (it and (HS_M1 or HS_M2)) == (HS_M1 or HS_M2) ||
+                    (it and (HS_M2 or HS_M3)) == (HS_M2 or HS_M3)
+            }
+
+        /** EAPOL-Key traffic seen, but nothing crackable yet. */
+        val hasPartialHandshake: Boolean
+            get() = handshakes.isNotEmpty() && !hasCompleteHandshake
 
         /** Locally administered bit: shown as randomized MAC, not proof of a rotating physical device. */
         val randomized get() = mac.substring(0, 2).toInt(16) and 0x02 != 0
@@ -129,6 +152,16 @@ object SniffedDevices {
         device.ssid.takeIf { it.isNotBlank() } ?: device.wpsName.takeIf { it.isNotBlank() }
             ?: guess.vendor?.takeIf { it.isNotBlank() } ?: if (device.randomized) "randomized MAC" else "unknown device"
 
+    /** Parses the handshake-harvest "ap:mask" / "ap:pmkid" column value:
+     *  comma-separated pairs, malformed entries skipped. Null when absent. */
+    private fun <V> parseApMap(column: String?, parseValue: (String) -> V?): Map<String, V>? =
+        column?.split(',')?.filter { it.isNotEmpty() }?.mapNotNull { entry ->
+            val i = entry.lastIndexOf(':')
+            if (i <= 0) return@mapNotNull null
+            val v = parseValue(entry.substring(i + 1)) ?: return@mapNotNull null
+            entry.substring(0, i) to v
+        }?.toMap()
+
     /** Parses the native TSV export; malformed lines are skipped. */
     fun parse(tsv: String): List<Device> = tsv.lineSequence().mapNotNull { line ->
         val f = line.split('\t')
@@ -160,6 +193,10 @@ object SniffedDevices {
                 // opposed to [channels]/[lastRssiChannel], which a 1 Mbps
                 // frame can bleed onto adjacent channels. 0 = not announced.
                 announcedChannel = f.getOrNull(31)?.toIntOrNull() ?: 0,
+                // Handshake harvest (whyfiusb.cpp appends these; old lines
+                // carry neither): "ap:mask[,ap:mask]" and "ap:pmkidhex[,...]".
+                handshakes = parseApMap(f.getOrNull(32)) { it.toIntOrNull() } ?: emptyMap(),
+                pmkids = parseApMap(f.getOrNull(33)) { it } ?: emptyMap(),
             )
         }.getOrNull()
     }.toList()
