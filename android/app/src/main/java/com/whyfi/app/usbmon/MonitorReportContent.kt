@@ -34,7 +34,7 @@ internal object MonitorReportContent {
     val TIMELINE_EVENTS = setOf(
         "mission_continued_from", "monitor_started", "mission_resumed", "monitor_finished",
         "mission_target", "ap_hidden", "move_suggested", "capture_summary", "co_travel_alert",
-        "threat", "kick", "kick_start", "kick_stop",
+        "threat", "kick", "kick_start", "kick_stop", "harvest_start", "harvest_stop", "luckyshot",
     )
     const val MAX_TIMELINE_ROWS = 150
     private const val METERS_PER_DEGREE = 111_320.0
@@ -187,6 +187,31 @@ internal object MonitorReportContent {
             rows = shown.take(MAX_TIMELINE_ROWS).map { listOf(time(it.atMs), it.event.replace('_', ' '), it.details.ifBlank { "–" }) },
             empty = "No mission events were logged.",
             note = if (shown.size > MAX_TIMELINE_ROWS) "First $MAX_TIMELINE_ROWS of ${shown.size} events; the mission log has all of them." else null,
+        )
+    }
+
+    /** 🔑 Lucky shots tried on this mission's captured handshakes: one row
+     *  per attempt (found PSK or no luck). Feed it events ALREADY routed
+     *  through [eventsWithoutHidden] — a hidden AP's PSK must never appear. */
+    fun luckyShotsTable(events: List<MonitorMission.ReplayEvent>, time: (Long) -> String = { "" }): ReportTable {
+        val shots = events.filter { it.event == "luckyshot" }.sortedBy { it.atMs }
+        return ReportTable(
+            columns = listOf(
+                ReportColumn("Time", 1.1f, CellKind.MONO), ReportColumn("Network", 1.6f),
+                ReportColumn("Client", 1.45f, CellKind.MONO), ReportColumn("Outcome", 1.9f),
+            ),
+            rows = shots.map { e ->
+                val ssid = Regex("ssid=(.*?) result=").find(e.details)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { "—" }
+                val client = e.details.substringAfter("client=", "").substringBefore(' ').ifBlank { "—" }
+                val psk = Regex("psk=(\\S+)").find(e.details)?.groupValues?.get(1)
+                val outcome = when {
+                    psk != null -> "🔑 found: $psk"
+                    e.details.contains("result=error") -> "error"
+                    else -> "no luck"
+                }
+                listOf(time(e.atMs), ssid, client, outcome)
+            },
+            empty = "No lucky shot was tried on this mission.",
         )
     }
 

@@ -149,4 +149,42 @@ class MonitorReportContentTest {
         assertEquals(listOf(2L, 3L, 5L), visible.map { it.atMs })
         assertEquals(events, MonitorReportContent.eventsWithoutHidden(events, emptySet(), emptySet()))
     }
+
+    @Test
+    fun timelineShowsHarvestAndLuckyShot() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(10, "harvest_start", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 timeout=30000"),
+            MonitorMission.ReplayEvent(20, "harvest_stop", "reason=complete"),
+            MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"),
+        )
+        val table = MonitorReportContent.timelineTable(events) { "t$it" }
+        assertEquals(3, table.rows.size)
+        assertEquals("harvest start", table.rows[0][1])
+        assertEquals("luckyshot", table.rows[2][1])
+    }
+
+    @Test
+    fun luckyShotsTableListsResults() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn Cube 2 result=found psk=hahnislecker"),
+            MonitorMission.ReplayEvent(40, "luckyshot", "ap=96:2a:6f:e6:91:1d client=02:00:00:00:00:42 ssid=UMR-ZEUS result=noluck"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        assertEquals(2, table.rows.size)
+        assertTrue(table.rows[0].any { it.contains("Cafe Hahn Cube 2") })
+        assertTrue(table.rows[0].any { it.contains("hahnislecker") })
+        assertTrue(table.rows[1].any { it.contains("no luck") })
+    }
+
+    @Test
+    fun luckyShotsHiddenApIsScrubbedIncludingPsk() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Agency result=found psk=topsecret123"),
+            MonitorMission.ReplayEvent(40, "luckyshot", "ap=96:2a:6f:e6:91:1d client=02:00:00:00:00:42 ssid=Public result=noluck"),
+        )
+        val scrubbed = MonitorReportContent.eventsWithoutHidden(events, setOf("aa:bb:cc:dd:ee:ff"), setOf("Agency"))
+        val table = MonitorReportContent.luckyShotsTable(scrubbed)
+        assertEquals(1, table.rows.size)
+        assertTrue(table.rows.none { it.any { c -> c.contains("topsecret123") || c.contains("Agency") } })
+    }
 }

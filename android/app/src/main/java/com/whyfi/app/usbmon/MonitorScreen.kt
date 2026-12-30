@@ -1038,10 +1038,10 @@ private fun MonitorWorkspace(
                     }
                     luckyShotRunning = true
                     scope.launch(Dispatchers.Default) {
+                        var shotDetail: String? = null
                         val outcome = runCatching {
-                            val pairs = LuckyShot.extractHandshakes(File(pcap).readBytes())
+                            val hs = LuckyShot.extractHandshakes(File(pcap).readBytes())
                                 .filter { it.client == device.mac || it.ap == device.mac }
-                            val hs = pairs
                             if (hs.isEmpty()) return@runCatching "No complete handshake in this capture yet."
                             // The SSID of the AP the handshake belongs to (the
                             // phone's own device rows are the source; the
@@ -1058,9 +1058,14 @@ private fun MonitorWorkspace(
                                 found = LuckyShot.crack(h, ssid, candidates)
                                 if (found != null) break
                             }
+                            // Mission log / PDF "Lucky shots" row (hidden-AP
+                            // scrubbing happens at report time, like kick).
+                            shotDetail = "ap=$apMac client=${device.mac} ssid=$ssid result=" +
+                                (found?.let { "found psk=$it" } ?: "noluck")
                             found?.let { "🔑 PSK found: $it" }
                                 ?: "No luck — ${candidates.count()} candidates tried (extend the wordlist in Settings)"
                         }.getOrElse { "Lucky shot failed: ${it.message}" }
+                        shotDetail?.let { recordAction("luckyshot", it) }
                         luckyShotResult = outcome
                         luckyShotRunning = false
                     }

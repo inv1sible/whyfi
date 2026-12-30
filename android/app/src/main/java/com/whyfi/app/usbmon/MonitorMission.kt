@@ -554,6 +554,16 @@ object MonitorMission {
             }
 
             doc.pageBreak()
+
+            // 🔑 Lucky shots only when one was tried: keeps older missions'
+            // layout untouched. timelineEvents is already hidden-AP-scrubbed
+            // (eventsWithoutHidden), so a hidden network's PSK never lands
+            // on paper (same gate as the timeline, review 2026-12-23).
+            if (timelineEvents.any { it.event == "luckyshot" }) {
+                doc.heading("7", "Lucky shots")
+                doc.paragraph("Password attempts against handshakes captured on this mission.", muted = true)
+                doc.table(MonitorReportContent.luckyShotsTable(timelineEvents, clock))
+            }
             doc.heading("A", "Appendix A · Device details")
             doc.paragraph("Associations, probed network names, security and WPS fields, and why each device type was guessed.", muted = true)
             // Scrubbed copies: a client's bssids/probed must not leak an
