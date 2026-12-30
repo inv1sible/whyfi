@@ -1308,6 +1308,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsArm(JNIEnv *env, jobject, jstring apStr,
                                                  jstring ourStr, jint channel) {
     if (!g_running.load() || !g_tx_armed.load()) return -1;
+    // One active radio op ever (review): a running kick owns the radio.
+    if (g_kick_channel.load() > 0 || g_kick_active.load()) return -1;
     const std::string apS = jstr(env, apStr), ourS = jstr(env, ourStr);
     uint8_t ap[6], our[6];
     unsigned v[6];
@@ -1344,11 +1346,21 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsDisarm(JNIEnv *, jobject) {
 // kick's rule.
 extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsSend(JNIEnv *env, jobject, jbyteArray bytes) {
-    if (!g_running.load() || !g_tx_armed.load()) return 0;
+    if (!bytes) return 0;
     const jsize n = env->GetArrayLength(bytes);
+    // The kick's lifetime handshake (review): the check and the send are
+    // atomic with the capture's teardown, and the radiotap choice reads the
+    // armed vectors under the same lock the kick loop uses.
+    std::lock_guard<std::mutex> kl(g_kick_mu);
+    if (!g_running.load() || !g_tx_armed.load() || !g_radio) return 0;
+    const int hold = g_wps_channel.load();
+    const int cur = static_cast<int>(g_stats[CURRENT_CHANNEL].load());
+    // A held exchange airs only on its channel — a send racing the hop
+    // thread's retune goes silent (the kick loop's gate; the Kotlin driver
+    // retries).
+    if (hold != 0 && cur != hold) return 0;
     std::vector<uint8_t> body(static_cast<size_t>(n));
     env->GetByteArrayRegion(bytes, 0, n, reinterpret_cast<jbyte *>(body.data()));
-    const int cur = static_cast<int>(g_stats[CURRENT_CHANNEL].load());
     const std::vector<uint8_t> &rt = (cur >= 1 && cur <= 14) ? g_rt_24 : g_rt_5;
     std::vector<uint8_t> pkt;
     pkt.reserve(rt.size() + body.size());
@@ -1456,6 +1468,8 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kickStart(JNIEnv *env, jobject, jstri
                                                      jint mode, jint intensity) {
     const std::string apS = jstr(env, apStr), clS = jstr(env, clientStr);
     if (!g_running.load() || !g_tx_armed.load()) return -1;
+    // One active radio op (review): an armed WPS exchange owns the radio.
+    if (wpsArmed()) return -1;
     uint8_t ap[6], client[6];
     unsigned v[6];
     // The six-specifier form, like setHunt: one %x per MAC octet, so the
