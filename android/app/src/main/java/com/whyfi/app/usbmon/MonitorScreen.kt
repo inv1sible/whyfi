@@ -2273,12 +2273,24 @@ private fun NetOpsTable(
                             glyph = "⚠", alpha = if (threatMark) 1f else 0.4f,
                             onClick = { onThreatInfo(row) }))
                     },
-                    sortKeys = List(12) { i ->
-                        // Column 2 is "Last seen": sort by wall-clock ms,
-                        // zero-padded so the string order IS the time order.
-                        if (i == 2) seen[device.mac]?.let { "%013d".format(it.lastMs) } ?: ""
-                        else ""
-                    },
+                    // A sort key per column (user 2026-12-31: all columns
+                    // sort right): times by zero-padded epoch, RSSI by
+                    // positive-padded dBm, channels zero-padded, text as-is.
+                    sortKeys = List(12) { i -> when (i) {
+                        // "Last seen"
+                        2 -> seen[device.mac]?.let { "%013d".format(it.lastMs) } ?: ""
+                        // "History" (deviceStatus text)
+                        4 -> ""
+                        // "RSSI"
+                        5 -> device.bestRssi?.let { "%04d".format(1000 + it) } ?: ""
+                        // "Channel"
+                        6 -> device.channels.minOrNull()?.let { "%03d".format(it) } ?: ""
+                        // "First seen"
+                        9 -> seen[device.mac]?.let { "%013d".format(it.firstMs) } ?: ""
+                        // "Activity"
+                        10 -> ""
+                        else -> ""
+                    } },
                     cells = listOf(
                         SniffedDevices.displayName(device, guess),
                         device.mac,
@@ -2379,7 +2391,6 @@ private fun NetOpsFilterMenu(
                 HorizontalDivider()
                 MenuSection("Order")
                 MenuChip(matchesFirst, onMatchesFirst, "Matches first ($matchedCount)")
-                MenuChip(false, onSort, "Sort: ${sort.label}")
                 HorizontalDivider()
                 MenuSection("With me")
                 MenuChip(false, {
