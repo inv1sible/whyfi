@@ -70,4 +70,15 @@ class MonitorOpDialogTest {
         assertTrue(c.lines.any { it.contains("Not yet implemented") })
         assertNull(c.button)
     }
+
+    @org.junit.Test
+    fun `harvest result only shows for its own pair`() {
+        val h = com.whyfi.app.scan.MonitorUiState(harvest =
+            MonitorHarvest.HarvestState("aa:aa:aa:aa:aa:01", "ff:ff:ff:ff:ff:0f", 0, result = "complete"))
+        assertNull(opResult(MonitorOpDialog.Kind.HARVEST, target, h))
+        assertNull(opResult(MonitorOpDialog.Kind.KICK, target, h))
+        val own = com.whyfi.app.scan.MonitorUiState(harvest =
+            MonitorHarvest.HarvestState(target.ap, target.client, 0, result = "timeout"))
+        assertEquals("timeout", opResult(MonitorOpDialog.Kind.HARVEST, target, own))
+    }
 }

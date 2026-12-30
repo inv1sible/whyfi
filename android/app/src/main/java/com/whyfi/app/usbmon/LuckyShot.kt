@@ -166,6 +166,12 @@ object LuckyShot {
             "*" + hex(m2z)
     }
 
+    /** A session-cached PSK counts only if it still verifies against THIS
+     *  handshake and SSID (one MIC check, ~ms) — a wrong or stale entry
+     *  (e.g. the same MACs seen on a different network) is dropped. */
+    fun verifiedPsk(h: Handshake, ssid: String, cached: String?): String? =
+        cached?.takeIf { crack(h, ssid, sequenceOf(it)) != null }
+
     /** Tries each candidate; returns the PSK whose MIC verifies, or null. */
     fun crack(h: Handshake, ssid: String, candidates: Sequence<String>,
               onProgress: ((Int) -> Unit)? = null): String? {

@@ -1035,6 +1035,10 @@ private fun MonitorWorkspace(
                     luckyShotRunning = true
                     scope.launch(Dispatchers.Default) {
                         var shotDetail: String? = null
+                        // A new run starts clean: a failed run must not offer
+                        // the previous run's copy buttons (review).
+                        luckyShotPsk = null
+                        luckyShotHc = null
                         val outcome = runCatching {
                             val hs = LuckyShot.extractHandshakes(File(pcap).readBytes())
                                 .filter { it.client == device.mac || it.ap == device.mac }
@@ -1049,8 +1053,15 @@ private fun MonitorWorkspace(
                             // session-remembered PSK: a row whose password is
                             // already known reveals instantly without re-cracking.
                             luckyShotHc = LuckyShot.hc22000(hs.first(), ssid)
-                            val pskKey = "$apMac|${if (device.isAp) hs.first().client else device.mac}"
-                            val known = foundPsks.value[pskKey]
+                            // Keyed with the SSID (the PBKDF2 salt) and
+                            // verified per use: a cached password only counts
+                            // while it still MIC-verifies against THIS
+                            // handshake (review).
+                            val pskKey = "$ssid|$apMac|${if (device.isAp) hs.first().client else device.mac}"
+                            val cachedRaw = foundPsks.value[pskKey]
+                            val known = LuckyShot.verifiedPsk(hs.first(), ssid, cachedRaw)
+                            if (cachedRaw != null && known == null)
+                                foundPsks.value = foundPsks.value - pskKey
                             val builtin = context.assets.open("luckyshot_wordlist.txt")
                                 .bufferedReader().readLines()
                             val candidates = LuckyShotWordlist.candidates(
@@ -1331,13 +1342,13 @@ private fun MonitorWorkspace(
             onDismissRequest = { opDialogKind = null },
             title = { Text(MonitorOpDialog.content(dialogKind,
                 running = opRunning(dialogKind, dialogTarget, state),
-                result = if (dialogKind == MonitorOpDialog.Kind.HARVEST) state.harvest?.result else null,
+                result = opResult(dialogKind, dialogTarget, state),
                 target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow).title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     MonitorOpDialog.content(dialogKind,
                         running = opRunning(dialogKind, dialogTarget, state),
-                        result = if (dialogKind == MonitorOpDialog.Kind.HARVEST) state.harvest?.result else null,
+                        result = opResult(dialogKind, dialogTarget, state),
                         target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow).lines.forEach {
                             Text(it, style = MaterialTheme.typography.bodyMedium)
                         }
@@ -1346,7 +1357,7 @@ private fun MonitorWorkspace(
             confirmButton = {
                 val c = MonitorOpDialog.content(dialogKind,
                     running = opRunning(dialogKind, dialogTarget, state),
-                    result = if (dialogKind == MonitorOpDialog.Kind.HARVEST) state.harvest?.result else null,
+                    result = opResult(dialogKind, dialogTarget, state),
                     target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow)
                 if (c.button == null) TextButton({ opDialogKind = null }) { Text("OK") }
                 else TextButton({
@@ -1883,6 +1894,12 @@ internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): Lis
     d.wpsDetails.takeIf { it.isNotBlank() }?.let { "WPS $it" },
     g.reasons.takeIf { it.isNotEmpty() }?.let { "why: ${it.joinToString("; ")}" },
 )
+
+/** The dialog's op result, but only when it belongs to the dialog's own
+ *  target — a sticky result from ANOTHER pair must not leak in (review). */
+internal fun opResult(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): String? =
+    if (kind != MonitorOpDialog.Kind.HARVEST) null
+    else state.harvest?.takeIf { it.ap == target.ap && it.client == target.client }?.result
 
 /** Is the dialog's op the currently running one? (kick state or the
  *  harvest watcher; PIXIE never runs yet.) */

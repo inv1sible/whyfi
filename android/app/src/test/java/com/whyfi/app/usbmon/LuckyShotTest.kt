@@ -198,4 +198,15 @@ class LuckyShotTest {
         val zeroedMic = m2Hex.substring(81 * 2, 81 * 2 + 32)
         assertEquals("0".repeat(32), zeroedMic)
     }
+
+    @Test
+    fun `verifiedPsk only accepts a cached password that still verifies`() {
+        val (m1, m2) = synthetic4Way()
+        val h = LuckyShot.extractHandshakes(pcap(m1, m2)).single()
+        assertEquals(psk, LuckyShot.verifiedPsk(h, ssid, psk))
+        assertNull(LuckyShot.verifiedPsk(h, ssid, psk + "x"))
+        assertNull(LuckyShot.verifiedPsk(h, ssid, null))
+        // Different SSID (PBKDF2 salt) invalidates the cached value.
+        assertNull(LuckyShot.verifiedPsk(h, "OtherNet", psk))
+    }
 }
