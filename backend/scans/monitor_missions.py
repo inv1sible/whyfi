@@ -96,11 +96,17 @@ def parse_lucky_shots(log_field):
                         raw_psk = m.group(0) if m else None
                 else:
                     raw_psk = after_last("result=found psk=")
+                # The producer escapes the SSID (space -> %20, % -> %25) so
+                # key tokens cannot be injected from it; decode for display
+                # (legacy unescaped values decode unchanged).
+                def unescape(value):
+                    return value.replace("%20", " ").replace("%25", "%")
+
                 shot = {
                     "at_ms": row.get("at_ms"),
                     "ap": grab(_LUCKYSHOT_AP),
                     "client": grab(_LUCKYSHOT_CLIENT),
-                    "ssid": grab(_LUCKYSHOT_SSID).strip() if grab(_LUCKYSHOT_SSID) else None,
+                    "ssid": unescape(grab(_LUCKYSHOT_SSID).strip()) if grab(_LUCKYSHOT_SSID) else None,
                     "result": grab(_LUCKYSHOT_RESULT),
                     "psk": raw_psk,
                 }

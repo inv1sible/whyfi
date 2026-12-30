@@ -1076,7 +1076,7 @@ private fun MonitorWorkspace(
                             luckyShotPsk = found
                             // Mission log / PDF "Lucky shots" row (hidden-AP
                             // scrubbing happens at report time, like kick).
-                            shotDetail = "ap=$apMac client=${device.mac} ssid=$ssid result=" +
+                            shotDetail = "ap=$apMac client=${device.mac} ssid=${MonitorMission.escapeField(ssid)} result=" +
                                 (found?.let { "found psk=$it" } ?: "noluck")
                             found?.let { "🔑 PSK found: $it" }
                                 ?: "No luck — ${candidates.count()} candidates tried (extend the wordlist in Settings)"

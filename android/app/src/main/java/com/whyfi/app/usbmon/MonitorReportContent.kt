@@ -207,7 +207,8 @@ internal object MonitorReportContent {
                 ReportColumn("Client", 1.45f, CellKind.MONO), ReportColumn("Outcome", 1.9f),
             ),
             rows = shots.map { e ->
-                val ssid = Regex("ssid=(.*?) result=").find(e.details)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { "—" }
+                val ssid = Regex("ssid=(.*?) (?:pin|psk|result|reason)=").find(e.details)?.groupValues?.get(1)
+                    ?.let { MonitorMission.unescapeField(it).trim() }.orEmpty().ifBlank { "—" }
                 val client = e.details.substringAfter("client=", "").substringBefore(' ').ifBlank { "—" }
                 // psk is the LAST field the producer writes: anchored to the
                 // end so a PSK containing spaces round-trips (review 2026-12-30).

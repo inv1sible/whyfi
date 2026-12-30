@@ -199,6 +199,30 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun escapedSsidCannotInjectTokens() {
+        // Review round 4's case: a FAILED try whose SSID contains the whole
+        // pin/psk sequence — with the producer now escaping, nothing but the
+        // reason shows.
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "wps_result",
+                "ap=aa:bb:cc:dd:ee:ff ssid=Evil%20pin=12345670%20psk=hunter2 reason=timeout"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        assertEquals("Evil pin=12345670 psk=hunter2", table.rows[0][1])
+        assertTrue(table.rows[0][3].contains("timeout"))
+        assertTrue(!table.rows[0][3].contains("12345670"))
+        assertTrue(!table.rows[0][3].contains("hunter2"))
+    }
+
+    @Test
+    fun fieldEscapeRoundTrips() {
+        val evil = "Evil %20 pin=12345670 psk=hunter2 result=found"
+        assertEquals(evil, MonitorMission.unescapeField(MonitorMission.escapeField(evil)))
+        // Legacy values without % decode unchanged.
+        assertEquals("Plain-SSID", MonitorMission.unescapeField("Plain-SSID"))
+    }
+
+    @Test
     fun wpsPskAbsentWhenOnlyTheSsidHasOne() {
         val events = listOf(
             MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Evil psk=spoofed pin=12345670 reason=timeout"),

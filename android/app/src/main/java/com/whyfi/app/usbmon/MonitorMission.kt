@@ -140,6 +140,16 @@ object MonitorMission {
         log.length()
     }
 
+    /** Mission-log field codec: ' ' -> %20, '%' -> %25. A space-free
+     *  field (the SSID) can never inject " pin="/" psk="/" result=" tokens
+     *  into the key=value details line — the delimiters are spaces (review).
+     *  Decoding is a no-op for legacy unescaped values without % signs. */
+    fun escapeField(value: String): String =
+        value.replace("%", "%25").replace(" ", "%20")
+
+    fun unescapeField(value: String): String =
+        value.replace("%20", " ").replace("%25", "%")
+
     /** Deletes only one UUID-named local mission; an active capture is never removable. */
     fun delete(context: Context, mission: Stored, activeLogPath: String?): Boolean =
         deleteDirectory(File(context.getExternalFilesDir(null), "monitor-missions"), mission.directory, activeLogPath)

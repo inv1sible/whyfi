@@ -1544,7 +1544,8 @@ class ScanForegroundService : Service() {
     private fun finishWps(ap: String, ssid: String, error: String?, pin: String? = null, psk: String? = null, gen: Long? = null) {
         if (gen != null && wpsGen.get() != gen) return  // a newer run owns the state
         logMonitorEvent(WPS_RESULT_EVENT,
-            "ap=$ap ssid=$ssid" + (pin?.let { " pin=$it" } ?: "") + (psk?.let { " psk=$it" } ?: "") +
+            "ap=$ap ssid=${com.whyfi.app.usbmon.MonitorMission.escapeField(ssid)}" +
+                (pin?.let { " pin=$it" } ?: "") + (psk?.let { " psk=$it" } ?: "") +
                 (error?.let { " reason=$it" } ?: ""))
         _monitorState.update {
             it.copy(wps = it.wps?.copy(phase = "done", pin = pin, psk = psk, error = error)
