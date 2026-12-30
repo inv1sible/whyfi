@@ -775,7 +775,8 @@ private fun MonitorWorkspace(
                     showUnassociatedCards, { showUnassociatedCards = !showUnassociatedCards },
                     showApCards, { showApCards = !showApCards }, matchedMacs, matchesFirst, deviceStatus,
                     seen = seenSpans,
-                    onActiveOp = if (!replaying && state.running) { row, kind ->
+                    attacksReady = state.running,
+                    onActiveOp = if (!replaying) { row, kind ->
                         // Favorite (without toggling an existing one off), jump
                         // to Net ops, and open the op dialog (UX round 2).
                         if (row.first.mac !in favorites) toggleFavorite(row.first.mac)
@@ -1256,15 +1257,16 @@ private fun MonitorWorkspace(
                                 recordPcap = !recordPcap
                                 settingsRepository.monitorRecordPcap = recordPcap
                             }, enabled = !state.running) { Text(if (recordPcap) "PCAP on" else "PCAP off") }
-                            // The device-list refresh control (moved here from
-                            // the Live header, user 2026-12-30 — every list
-                            // tab has the same bar): Auto = the list follows
-                            // the capture, Manual = frozen until ⟳.
-                            Text("Updates", style = MaterialTheme.typography.bodySmall)
-                            TextButton({
+                            // The device-list refresh control (user 2026-12-31:
+                            // compact icon toggle — 📜 auto feed, ✋ manual +
+                            // ⟳; no text label).
+                            IconButton({
                                 autoUpdate = !autoUpdate
                                 recordAction("update_mode", if (autoUpdate) "auto" else "manual")
-                            }) { Text(if (autoUpdate) "Auto" else "Manual") }
+                            }, modifier = Modifier.size(40.dp).semantics {
+                                contentDescription = if (autoUpdate) "List updates: auto (paper roll) — tap to freeze"
+                                else "List updates: manual (hand) — tap to follow the capture"
+                            }) { Text(if (autoUpdate) "📜" else "✋", style = MaterialTheme.typography.titleMedium) }
                             if (!autoUpdate) {
                                 IconButton({
                                     displayDevices = MonitorInventory.merge(recordedDevices, state.devices.map { it.first }).map { d ->
@@ -1685,8 +1687,11 @@ private fun DeviceCard(
     onActiveOp: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, MonitorOpDialog.Kind) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     onJumpNetOps: () -> Unit = {},
+    /** Greyed state for the attack affordances when nothing is captured. */
+    attacksReady: Boolean = false,
 ) {
     var expanded by rememberSaveable(row.first.mac) { mutableStateOf(false) }
+    var attackOpen by rememberSaveable(row.first.mac + "a") { mutableStateOf(false) }
     val (device, guess) = row
     Card(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1717,19 +1722,36 @@ private fun DeviceCard(
                     modifier = Modifier.size(40.dp).semantics {
                         contentDescription = if (hidden) "Show AP in mission" else "Hide AP for mission"
                     }) { Text(if (hidden) "↩" else "⊘", style = MaterialTheme.typography.titleMedium) }
-                // UX round 2: initiate active ops from the card — the ⚡/🔑
-                // tap favorites this device and opens the op dialog in Net
-                // ops (a solid 🔑 jumps for the lucky shot instead).
-                if (onActiveOp != null && kickable(row)) IconButton({ onActiveOp(row, MonitorOpDialog.Kind.KICK) },
-                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Kick — op dialog" }) {
-                    Text("⚡", style = MaterialTheme.typography.titleMedium)
+                // UX round 3 (user 2026-12-31): the card's attack icons sit
+                // behind ONE ⚔ button — tap unfolds the compact attack row
+                // (⚡ kick / 🔑 handshake). Always visible, greyed when no
+                // capture runs.
+                if (onActiveOp != null) IconButton({ attackOpen = !attackOpen },
+                    modifier = Modifier.size(40.dp).semantics {
+                        contentDescription = if (attackOpen) "Hide attack options" else "Attack options (kick, handshake)"
+                    }) {
+                    Text("⚔", style = MaterialTheme.typography.titleMedium,
+                        color = if (attacksReady) androidx.compose.ui.graphics.Color.Unspecified
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (onActiveOp != null) {
+                IconButton({ onFavorite(device.mac) }, modifier = Modifier.size(40.dp).semantics {
+                    contentDescription = if (favorite) "Remove favorite" else "Add favorite"
+                }) { Text(if (favorite) "★" else "☆", style = MaterialTheme.typography.titleMedium) }
+            }
+            if (attackOpen && onActiveOp != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ onActiveOp(row, MonitorOpDialog.Kind.KICK) },
+                        modifier = Modifier.size(36.dp).semantics { contentDescription = "Kick — op dialog" }) {
+                        Text("⚡", style = MaterialTheme.typography.titleMedium,
+                            color = if (attacksReady && kickable(row)) androidx.compose.ui.graphics.Color.Unspecified
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     val keyState = LuckyShotUi.keyState(device)
                     if (keyState != LuckyShotUi.KeyState.NONE) IconButton({
                         if (keyState == LuckyShotUi.KeyState.COMPLETE) onJumpNetOps()
                         else onActiveOp(row, MonitorOpDialog.Kind.HARVEST)
-                    }, modifier = Modifier.size(40.dp).semantics {
+                    }, modifier = Modifier.size(36.dp).semantics {
                         contentDescription = if (keyState == LuckyShotUi.KeyState.COMPLETE)
                             "Handshake captured — jump to Net ops for the lucky shot" else "Harvest — op dialog"
                     }) {
@@ -1739,9 +1761,6 @@ private fun DeviceCard(
                             else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                IconButton({ onFavorite(device.mac) }, modifier = Modifier.size(40.dp).semantics {
-                    contentDescription = if (favorite) "Remove favorite" else "Add favorite"
-                }) { Text(if (favorite) "★" else "☆", style = MaterialTheme.typography.titleMedium) }
             }
             if (device.isAp || device.security.isNotBlank() || device.wpsDetails.isNotBlank()) {
                 val wps = when {
@@ -2007,19 +2026,21 @@ private fun NetOpsTable(
                     }) else null,
                     leadingIcons = buildList {
                         add(LeadingIcon("Show on the Track map", vector = MapCardIcon, onClick = { onOpenMap(device.mac) }))
-                        // ⚡ Always available while a capture runs (user,
-                        // 2026-12-22: no arm mode); never in replay and
-                        // never without a live capture to transmit on.
-                        val kickTarget = if (kickEnabled && !replaying) MonitorKick.target(row, aps) else null
-                        if (kickTarget != null) {
+                        // ⚡ Visible at ALL times in the live view (user,
+                        // 2026-12-31), greyed when no capture runs; never in
+                        // replay (there is nothing to transmit on).
+                        val kickTarget = if (!replaying) MonitorKick.target(row, aps) else null
+                        if (!replaying) {
                             // The running kick's ends show a spinning wheel
                             // instead of ⚡ (user, 2026-12-23); the tap target
                             // stays (stop this kick).
                             val spinning = MonitorKickUi.rowIsActive(kicking?.ap, kicking?.client, device.mac)
                             add(LeadingIcon(
-                                if (kickTarget.broadcast) "Kick — ${kickMode.label} (${kickIntensity.label}) to this AP's whole BSS"
-                                else "Kick — ${kickMode.label} (${kickIntensity.label}) from its AP to this client",
-                                glyph = "⚡", onClick = { onKick(row) }, spinner = spinning))
+                                if (kickTarget?.broadcast == true) "Kick — ${kickMode.label} (${kickIntensity.label}) to this AP's whole BSS"
+                                else if (kickTarget != null) "Kick — ${kickMode.label} (${kickIntensity.label}) from its AP to this client"
+                                else "Kick — needs a known AP (BSSID or probed SSID)",
+                                glyph = "⚡", alpha = if (kickEnabled && kickTarget != null) 1f else 0.4f,
+                                onClick = { onKick(row) }, spinner = spinning))
                         }
                         if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
                         if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
@@ -2045,9 +2066,14 @@ private fun NetOpsTable(
                         }
                         // 🪄 WPS advertised and not locked: the Pixie-Dust
                         // attack path exists (phase 2 — the mark only).
-                        if (LuckyShotUi.pixieDustEligible(device))
-                            add(LeadingIcon("WPS advertised, not locked — Pixie-Dust eligible", glyph = "🪄",
-                                onClick = { onPixie(row) }))
+                        // 🪄 on every AP row in the live view (user 2026-12-31:
+                        // attack icons always visible), greyed when the AP is
+                        // locked or no capture runs.
+                        if (!replaying) add(LeadingIcon(
+                            if (LuckyShotUi.pixieDustEligible(device)) "WPS advertised, not locked — Pixie-Dust attack"
+                            else "WPS — not advertised or setup-locked",
+                            glyph = "🪄", alpha = if (kickEnabled && LuckyShotUi.pixieDustEligible(device)) 1f else 0.4f,
+                            onClick = { onPixie(row) }))
                     },
                     cells = listOf(
                         SniffedDevices.displayName(device, guess),
