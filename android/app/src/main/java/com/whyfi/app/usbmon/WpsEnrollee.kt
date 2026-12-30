@@ -144,11 +144,13 @@ class WpsEnrollee(
             ?: return Step.Failed("M4 without R-SNonce1")
         lastRHash1 = rHash1
         lastRSNonce1 = rSNonce1
-        if (knownPin != null) {
-            // Full run: the registrar PROVES knowledge of the PIN half
-            // (review: an evil twin without the PIN cannot proceed).
+        val expectedFirstHalf = (knownPin ?: knownFirstHalf)?.substring(0, 4)
+        if (expectedFirstHalf != null) {
+            // Full or half-known run: the registrar PROVES knowledge of the
+            // first PIN half (review: an evil twin without the PIN cannot
+            // advance the exchange past M4 in any run mode).
             if (!WpsCrypto.rHashVerify(k, rHash1, rSNonce1,
-                    knownPin.substring(0, 4).toByteArray(), kp.publicKey, pkr!!, z!!))
+                    expectedFirstHalf.toByteArray(), kp.publicKey, pkr!!, z!!))
                 return Step.Failed("M4 R-Hash1 does not prove the PIN")
         }
         if (knownPin == null && knownFirstHalf == null) {

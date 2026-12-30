@@ -199,6 +199,36 @@ sawM7 -> ap.m8(m7Raw!!)
         }
         assertTrue("rogue M8 fails closed, was $rogueStep", rogueStep is WpsEnrollee.Step.Failed)
 
+        // A lying M4 in the HALF-KNOWN run fails closed too (review): the
+        // registrar that cannot prove the first half must not reach M6.
+        val apLiar = FakeRegistrar(ourMac, apMac, pin = "99999995")
+        val halfRun = WpsEnrollee(ourMac, apMac, "Magenta-AP", knownFirstHalf = "1234")
+        var ls: WpsEnrollee.Step = halfRun.start()
+        var l1: ByteArray? = null
+        var l3: ByteArray? = null
+        var guardL = 0
+        while (ls is WpsEnrollee.Step.Send && guardL++ < 40) {
+            var reply: ByteArray? = null
+            for (f in (ls as WpsEnrollee.Step.Send).frames) {
+                val eap = Wps.parseEapolEap(f) ?: continue
+                if (eap.type != Wps.EAP_EXPANDED) continue
+                val (op, payload) = Wps.parseWscExpanded(eap.data) ?: continue
+                if (op != Wps.WSC_MSG) continue
+                when (Wps.parseTlvs(payload)!![Wps.TLV_MSG_TYPE]?.get(0)?.toInt()) {
+                    Wps.MSG_TYPE_M1 -> { apLiar.enrolleePub = Wps.parseTlvs(payload)!![Wps.TLV_PUBLIC_KEY]!!; reply = apLiar.onM1(payload); l1 = payload }
+                    Wps.MSG_TYPE_M3 -> l3 = payload
+                }
+            }
+            ls = halfRun.onFrame(
+                when {
+                    l3 != null -> apLiar.m4()   // hash over the LIAR's pin
+                    l1 != null -> reply!!
+                    else -> apLiar.request(Wps.WSC_START)
+                },
+            )
+        }
+        assertTrue("lying M4 fails closed in half-known run, was $ls", ls is WpsEnrollee.Step.Failed)
+
         // Out-of-order: a fresh enrollee ignores an unsolicited M8.
         val fresh = WpsEnrollee(ourMac, apMac, "Magenta-AP")
         fresh.start()
