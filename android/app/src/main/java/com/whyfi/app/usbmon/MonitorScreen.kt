@@ -215,7 +215,9 @@ private fun MonitorWorkspace(
     var displayDevices by remember { mutableStateOf(state.devices) }
     var displayMatches by remember { mutableStateOf<Set<String>>(emptySet()) }
     var starting by remember { mutableStateOf(false) }
-    var recordPcap by remember { mutableStateOf(settingsRepository.monitorRecordPcap) }
+    // Re-read when the Setup tab (the new PCAP toggle's home) is left, so a
+    // Settings change is live at the next Start (review: stale cached state).
+    var recordPcap by remember(selected) { mutableStateOf(settingsRepository.monitorRecordPcap) }
     var error by remember { mutableStateOf<String?>(null) }
     // Kept in settings too, so switching to the phone and back (or
     // reopening the app) comes back to the same tab.
