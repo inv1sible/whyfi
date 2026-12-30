@@ -692,9 +692,15 @@ private fun MonitorWorkspace(
         if (luckyShotRunning) return
             val device = row.first
             val pcapPath = if (replaying) {
-        activeReplay?.log?.parentFile?.let { File(it, "capture.pcap") }
-            ?.takeIf { it.isFile }?.absolutePath
-            } else state.pcapPath
+            activeReplay?.log?.parentFile?.let { File(it, "capture.pcap") }
+                ?.takeIf { it.isFile }?.absolutePath
+            } else state.pcapPath ?: activeId?.let {
+                // No live capture (adapter absent or stopped): the OPEN
+                // mission's stored PCAP still carries the evidence (user
+                // 2026-12-31 — the lucky shot is offline work).
+                File(context.getExternalFilesDir(null), "monitor-missions/$it/capture.pcap")
+                    ?.takeIf { it.isFile }?.absolutePath
+            }
             val pcap = pcapPath ?: run {
             Toast.makeText(context, "No PCAP for this capture — start the monitor with PCAP on", Toast.LENGTH_SHORT).show()
             return
@@ -2228,6 +2234,12 @@ private fun NetOpsTable(
                             if (threatMark) "Threat near us" else "No threat mark",
                             glyph = "⚠", alpha = if (threatMark) 1f else 0.4f,
                             onClick = { onThreatInfo(row) }))
+                    },
+                    sortKeys = List(12) { i ->
+                        // Column 2 is "Last seen": sort by wall-clock ms,
+                        // zero-padded so the string order IS the time order.
+                        if (i == 2) seen[device.mac]?.let { "%013d".format(it.lastMs) } ?: ""
+                        else ""
                     },
                     cells = listOf(
                         SniffedDevices.displayName(device, guess),

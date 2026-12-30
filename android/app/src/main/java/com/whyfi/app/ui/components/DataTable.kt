@@ -69,6 +69,11 @@ data class LeadingIcon(
 data class DataTableRow(
     val key: String,
     val cells: List<String>,
+    /** Optional per-cell SORT keys (same size as cells): when present the
+     *  header sort orders by these, not the display strings (user
+     *  2026-12-31: "Last seen" mixes clock times, dates and '—' — string
+     *  sort is wrong). Empty string sorts first ascending. */
+    val sortKeys: List<String>? = null,
     val badge: TableBadge? = null,
     /** Rendered faded, for rows describing something no longer present. */
     val dimmed: Boolean = false,
@@ -176,13 +181,13 @@ fun DataTable(
         .filter { row -> query.isBlank() || row.cells.any { it.contains(query, ignoreCase = true) } }
         .let { filtered ->
             val active = sort ?: return@let filtered
+            fun keyOf(r: DataTableRow): String =
+                r.sortKeys?.getOrElse(active.columnIndex) { "" }
+                    ?: r.cells.getOrElse(active.columnIndex) { "" }
             val compared = filtered.sortedWith { a, b ->
                 val pin = (if (isPinned(b)) 1 else 0) - (if (isPinned(a)) 1 else 0)
                 if (pin != 0) pin
-                else naturalCompare(
-                    a.cells.getOrElse(active.columnIndex) { "" },
-                    b.cells.getOrElse(active.columnIndex) { "" },
-                )
+                else naturalCompare(keyOf(a), keyOf(b))
             }
             if (active.ascending) compared else compared.asReversed()
         }

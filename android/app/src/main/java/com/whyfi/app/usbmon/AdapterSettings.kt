@@ -10,6 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Text
@@ -71,6 +75,28 @@ internal fun LuckyShotSection(settingsRepository: SettingsRepository) {
             Text("Save words")
         }
         saved?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        // The full built-in list (user 2026-12-31: "I would like to see
+        // all entries of the wordlist").
+        var showBuiltin by remember { mutableStateOf(false) }
+        TextButton(onClick = { showBuiltin = true }) {
+            Text("Show built-in list ($builtinCount entries)")
+        }
+        if (showBuiltin) AlertDialog(
+            onDismissRequest = { showBuiltin = false },
+            title = { Text("Built-in wordlist ($builtinCount)") },
+            text = {
+                val entries = remember { runCatching {
+                    context.assets.open("luckyshot_wordlist.txt").bufferedReader().readLines()
+                }.getOrDefault(emptyList()) }
+                androidx.compose.foundation.layout.Column(
+                    Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())
+                        .heightIn(max = 420.dp)
+                ) {
+                    entries.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = { TextButton({ showBuiltin = false }) { Text("Close") } },
+        )
     }
 }
 
@@ -116,6 +142,7 @@ fun AdapterSettings(
     }
 
     val patternCount = noisePatterns.lines().count { it.isNotBlank() }
+    LuckyShotSection(settingsRepository)
     SettingsSection("PCAP recording", if (recordPcap) "On — every capture is recorded (200 MB cap)" else "Off — no PCAP, no lucky shot") {
         Text("Captures record a PCAP by default — the lucky shot and Pixie-Dust need it, and the mission keeps the raw evidence. Turn it off to save storage; the change applies to the next capture.",
             style = MaterialTheme.typography.bodySmall)
