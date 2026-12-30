@@ -50,7 +50,7 @@ internal fun LuckyShotSection(settingsRepository: SettingsRepository) {
         }.getOrDefault(0)
     }
     SettingsSection(
-        "🔑 Lucky shot",
+        "Lucky shot",
         "Password guesses for captured handshakes · built-in $builtinCount + yours",
     ) {
         Text(

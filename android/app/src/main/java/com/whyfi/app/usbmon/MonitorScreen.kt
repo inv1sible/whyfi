@@ -772,6 +772,13 @@ private fun MonitorWorkspace(
         }
         luckyShotResult = outcome
         luckyShotRunning = false
+        // Belt and braces (user: "no dialog at all"): the outcome also
+        // toasts, so a result can never be silently lost.
+        Toast.makeText(context, outcome, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+        // Anything runCatching missed still surfaces.
+        luckyShotResult = "Lucky shot failed: ${e.message ?: e.javaClass.simpleName}"
+        Toast.makeText(context, luckyShotResult, Toast.LENGTH_LONG).show()
             } finally {
                 // A coroutine that dies mid-run must not wedge the guard —
                 // every later tap would silently do nothing (the bench
@@ -1858,13 +1865,15 @@ private fun DeviceCard(
                 val wpsSpinning = wps?.ap == device.mac && wps.phase != "done"
 
                 @Composable fun cardIcon(glyph: String, desc: String, enabled: Boolean,
-                             spinning: Boolean = false, onClick: () -> Unit) {
-                    val color = if (enabled) androidx.compose.ui.graphics.Color.Unspecified
+                             spinning: Boolean = false, dim: Boolean = false,
+                             spinnerColor: Color? = null, onClick: () -> Unit) {
+                    val color = if (enabled && !dim) androidx.compose.ui.graphics.Color.Unspecified
                     else MaterialTheme.colorScheme.onSurfaceVariant
                     IconButton(onClick, enabled = enabled,
                         modifier = Modifier.size(36.dp).semantics { contentDescription = desc }) {
                         if (spinning) androidx.compose.material3.CircularProgressIndicator(
-                            strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            strokeWidth = 2.dp, modifier = Modifier.size(18.dp),
+                            color = spinnerColor ?: androidx.compose.ui.graphics.Color.Unspecified)
                         else Text(glyph, style = MaterialTheme.typography.titleMedium, color = color)
                     }
                 }
@@ -1908,7 +1917,9 @@ private fun DeviceCard(
                             },
                             keyState != LuckyShotUi.KeyState.NONE,
                             harvestSpinning || (luckyRunning && keyState == LuckyShotUi.KeyState.COMPLETE),
-                            { onAttack(row, if (keyState == LuckyShotUi.KeyState.COMPLETE) CardAttack.LUCKY else CardAttack.HARVEST) })
+                            dim = keyState == LuckyShotUi.KeyState.PARTIAL,
+                            spinnerColor = if (luckyRunning) MaterialTheme.colorScheme.tertiary else null,
+                            onClick = { onAttack(row, if (keyState == LuckyShotUi.KeyState.COMPLETE) CardAttack.LUCKY else CardAttack.HARVEST) })
                         if (device.isAp) cardIcon("🪄",
                             if (wpsSpinning) "Pixie-Dust running — tap to stop" else "Pixie-Dust",
                             attacksReady && pixieEligible(row), wpsSpinning,
