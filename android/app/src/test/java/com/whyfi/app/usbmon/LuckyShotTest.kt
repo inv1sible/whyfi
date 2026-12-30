@@ -156,4 +156,22 @@ class LuckyShotTest {
         assertEquals(1, hs.size)
         assertEquals(psk, LuckyShot.crack(hs[0], ssid, sequenceOf(psk)))
     }
+
+    @Test
+    fun `short eapol frames are skipped not crashed on`() {
+        // A truncated-but-classifiable M2 (key info set, but the frame ends
+        // before the MIC) must not throw when the nonce/MIC are sliced.
+        val body = ByteArray(40) // ends inside the nonce field
+        body[0] = 2; body[1] = 0x01; body[2] = 0x0a
+        val eapol = byteArrayOf(2, 3, 0, 40) + body
+        val hdr = ByteArray(26)
+        hdr[0] = 0x88.toByte(); hdr[1] = 0x01.toByte()
+        ap.copyInto(hdr, 4); client.copyInto(hdr, 10); ap.copyInto(hdr, 16)
+        val frame = hdr + byteArrayOf(
+            0xaa.toByte(), 0xaa.toByte(), 0x03, 0, 0, 0, 0x88.toByte(), 0x8e.toByte(),
+        ) + eapol
+        val full = pcap(frame)
+        val hs = LuckyShot.extractHandshakes(full)
+        assertEquals(0, hs.size)
+    }
 }

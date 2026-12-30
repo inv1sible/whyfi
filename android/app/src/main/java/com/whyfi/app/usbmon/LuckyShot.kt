@@ -110,7 +110,10 @@ object LuckyShot {
         if (!ok) return null
         val eapolLen = 4 + (((frame.get(hdrLen + 10).toInt() and 0xff) shl 8) or
             (frame.get(hdrLen + 11).toInt() and 0xff))
-        if (hdrLen + 8 + eapolLen > n || eapolLen < 9) return null
+        // A classifiable message must still carry nonce AND MIC — anything
+        // shorter is skipped, so no later slice can run off the end
+        // (short-but-classifiable frames are real in truncated captures).
+        if (hdrLen + 8 + eapolLen > n || eapolLen < MIC_OFFSET + MIC_LEN) return null
         val eapol = ByteArray(eapolLen)
         frame.position(hdrLen + 8)
         frame.get(eapol)
