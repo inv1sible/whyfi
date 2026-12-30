@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -299,10 +301,13 @@ private fun ThemeOption(
     current: ThemePreference,
     onSelect: (ThemePreference) -> Unit,
 ) {
+    // Icon-only (user 2026-12-31): the glyph is the chip; the word lives
+    // in the content description.
     FilterChip(
         selected = current == value,
         onClick = { onSelect(value) },
-        label = { Text("$glyph $label") },
+        label = { Text(glyph) },
+        modifier = Modifier.semantics { contentDescription = "Theme: $label" },
     )
 }
 
