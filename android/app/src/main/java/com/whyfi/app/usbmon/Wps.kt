@@ -44,6 +44,11 @@ object Wps {
 
     // ---- TLV ids ---------------------------------------------------------
     const val TLV_VERSION = 0x104A
+    const val TLV_E_SNONCE1 = 0x1034
+    const val TLV_E_SNONCE2 = 0x1046
+    const val TLV_R_SNONCE1 = 0x103D
+    const val TLV_R_SNONCE2 = 0x103E
+    const val TLV_NETWORK_KEY = 0x1027
     const val TLV_MSG_TYPE = 0x1022
     const val TLV_ENROLLEE_NONCE = 0x101A
     const val TLV_REGISTRAR_NONCE = 0x1039
@@ -108,8 +113,12 @@ object Wps {
     }
 
     /** An EAP-Response/Expanded WSC message (vendor 00:37:2A, type 1). */
-    fun eapWscMessage(id: Int, opcode: Int, payload: ByteArray): ByteArray = eap(
-        EAP_RESPONSE, id, EAP_EXPANDED,
+    fun eapWscMessage(id: Int, opcode: Int, payload: ByteArray): ByteArray =
+        eapWsc(id, opcode, payload, EAP_RESPONSE)
+
+    /** An EAP-Expanded WSC message, either direction. */
+    fun eapWsc(id: Int, opcode: Int, payload: ByteArray, code: Int): ByteArray = eap(
+        code, id, EAP_EXPANDED,
         byteArrayOf(0x00, 0x37, 0x2a, 0, 0, 0, 1) + byteArrayOf(opcode.toByte(), 0) + payload,
     )
 

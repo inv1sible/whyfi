@@ -22,8 +22,8 @@ class WpsPixieTest {
         val rkp = WpsCrypto.dhKeyPair()
         val keys = WpsCrypto.deriveKeys(
             macA = enrolleeMac, macB = registrarMac, nonceA = eNonce, nonceB = rNonce,
-            privateKey = BigInteger(1, ekp.privateKey), peerPublic = rkp.publicKey,
-            ourPublic = ekp.publicKey,
+            privateKey = BigInteger(1, ekp.privateKey), peerPub = rkp.publicKey,
+            pubA = ekp.publicKey, pubB = rkp.publicKey,
         )
         val z = WpsCrypto.dhSecret(rkp.privateKey, ekp.publicKey)
         // The registrar's hashes over the TRUE pin halves.

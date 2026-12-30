@@ -52,13 +52,17 @@ object WpsPixie {
         return null
     }
 
-    private fun half(m: Material, hash: ByteArray, nonce: ByteArray): String? {
+    /** Recover ONE half (the probe's M4 gives the first, an M6 the second). */
+    fun recoverHalf(m: Material, hash: ByteArray, nonce: ByteArray): String? {
         for (i in 0..9999) {
             val s = "%04d".format(i)
             if (verifyHalf(m, hash, nonce, s)) return s
         }
         return null
     }
+
+    private fun half(m: Material, hash: ByteArray, nonce: ByteArray): String? =
+        recoverHalf(m, hash, nonce)
 
     private fun verifyHalf(m: Material, hash: ByteArray, nonce: ByteArray, pinHalf: String): Boolean =
         java.security.MessageDigest.isEqual(

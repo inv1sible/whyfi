@@ -83,15 +83,17 @@ object WpsCrypto {
         return out.copyOf(bytes)
     }
 
-    /** The enrollee's key schedule. macA/nonceA/pubA are OURS; macB/nonceB/
-     *  peerPublic the registrar's. [privateKey] is our DH private exponent. */
+    /** The WPS key schedule, shared by both roles. A = the ENROLLEE's
+     *  material, B = the REGISTRAR's (that order is the KDF input's, so
+     *  both sides derive the same keys); [privateKey] is the CALLER's own
+     *  DH private exponent and [peerPub] the OTHER SIDE's public key. */
     fun deriveKeys(
         macA: ByteArray, macB: ByteArray, nonceA: ByteArray, nonceB: ByteArray,
-        privateKey: BigInteger, peerPublic: ByteArray, ourPublic: ByteArray,
+        privateKey: BigInteger, peerPub: ByteArray, pubA: ByteArray, pubB: ByteArray,
     ): Keys {
-        val z = dhSecret(privateKey, peerPublic)
-        val kdk = hmac256(z, sortedMacs(macA, macB) + nonceA + nonceB + ourPublic + peerPublic)
-        val derived = kdf(kdk, "WFA Simple Config Key", nonceA + nonceB + ourPublic + peerPublic, 80)
+        val z = dhSecret(privateKey, peerPub)
+        val kdk = hmac256(z, sortedMacs(macA, macB) + nonceA + nonceB + pubA + pubB)
+        val derived = kdf(kdk, "WFA Simple Config Key", nonceA + nonceB + pubA + pubB, 80)
         return Keys(derived.copyOf(32), derived.copyOfRange(32, 48), derived.copyOfRange(48, 80))
     }
 
