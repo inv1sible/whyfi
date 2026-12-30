@@ -20,7 +20,7 @@ class LuckyShotUiTest {
         return SniffedDevices.parse(
             (listOf("fe:ab:1c:4e:cc:e1", if (isAp) 1 else 2, 40, 0, 0, 0, "-60", "6", "", "", "0",
                 if (isAp) "" else ap, wpsName, "", "", 10, 100) +
-                List(8) { "" } + wpsLocked + List(5) { "" } + "0" +
+                List(8) { "" } + (if (wpsLocked.isBlank()) "no" else wpsLocked) + List(5) { "" } + "0" +
                 handshakes.entries.joinToString(",") { "${it.key}:${it.value}" })
                 .joinToString("\t"),
         ).single()

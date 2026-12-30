@@ -400,9 +400,13 @@ private fun MonitorWorkspace(
     val recentDevices = displayDevices.filter {
         it.first.mac !in staleMacs && (searchKeep == null || it.first.mac in searchKeep)
     }
+    // 🙈 Per-device hides from the Live view (user 2026-12-31).
+    var hiddenDevices by rememberSaveable { mutableStateOf(setOf<String>()) }
     // Live AP rows for MonitorKick's inference (also used by Net ops below).
     val kickAps = if (replaying) emptyList() else displayDevices.filter { it.first.isAp }
-    val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter {
+    val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter { row ->
+        row.first.mac !in hiddenDevices
+    }.filter {
         (focusedKinds.isEmpty() || it.second.kind in focusedKinds) || (showHiddenAps && MonitorApVisibility.isHidden(it.first, resolvedHiddenAps))
     }
     val noiseCount = nearbyDevices.count { row ->
@@ -637,7 +641,13 @@ private fun MonitorWorkspace(
     }
 
     fun startOrStopHarvest(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
-        val target = MonitorKick.target(row, kickAps) ?: return
+        val target = MonitorKick.target(row, kickAps) ?: run {
+            // A greyed key on a device with no known AP (unassociated,
+            // nothing probed): say so instead of silently doing nothing.
+            Toast.makeText(context, "No AP known for this device yet — wait for an association or probe",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
         // Stop when the tapped row is EITHER end of the running harvest
         // (the kick path's ends-based check — review: an exact-pair match
         // could never stop a broadcast harvest, and a tap meant as stop
@@ -969,6 +979,9 @@ private fun MonitorWorkspace(
                     } else null,
                     kickable = { row -> !replaying && MonitorKick.target(row, kickAps) != null },
                     pixieEligible = { row -> LuckyShotUi.pixieDustEligible(row.first) },
+                    onHideDevice = { mac ->
+                        hiddenDevices = if (mac in hiddenDevices) hiddenDevices - mac else hiddenDevices + mac
+                    },
                     apMasks = buildMap<String, MutableList<Int>> {
                         for ((d, _) in displayDevices) for ((ap, mask) in d.handshakes) {
                             getOrPut(ap) { mutableListOf<Int>() }.add(mask)
@@ -1352,7 +1365,7 @@ private fun MonitorWorkspace(
                     } else {
                         Text(if (selected == MonitorTab.MAPPING) locationSummary
                             else buildString {
-                                append("${state.frames} frames · ${state.receiverFixCount} location fixes · ${state.geoSamples} pinned")
+                                append("${state.frames} frames")
                                 // Compressed beamforming reports (VHT + HE) and distinct
                                 // beamformee>beamformer links; shown while running so a 0 is visible too.
                                 if (state.running || state.bfiFrames > 0)
@@ -1709,6 +1722,8 @@ private fun LazyListScope.nearbyItems(
     onChannelFocus: (Int) -> Unit = {},
     /** Precomputed per-AP aggregated client-evidence masks (the AP 🔑). */
     apMasks: Map<String, List<Int>> = emptyMap(),
+    /** 🙈 Hide this device from the Live view (per-mission). */
+    onHideDevice: ((String) -> Unit)? = null,
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
     harvesting: Pair<String, String>? = null,
@@ -1750,6 +1765,7 @@ private fun LazyListScope.nearbyItems(
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
                 onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
                     apMask = if (row.first.isAp) apMasks[row.first.mac] ?: emptyList() else emptyList(),
+                onHideDevice = onHideDevice,
                     attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
@@ -1763,6 +1779,7 @@ private fun LazyListScope.nearbyItems(
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
                 onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
                     apMask = if (it.first.isAp) apMasks[it.first.mac] ?: emptyList() else emptyList(),
+                onHideDevice = onHideDevice,
                     attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
@@ -1776,6 +1793,7 @@ private fun LazyListScope.nearbyItems(
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
                 onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
                     apMask = if (ap.first.isAp) apMasks[ap.first.mac] ?: emptyList() else emptyList(),
+                onHideDevice = onHideDevice,
                     attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
@@ -1828,6 +1846,8 @@ private fun DeviceCard(
     /** An AP row's per-client evidence masks (its own row carries none —
      *  the native export is client-side). */
     apMask: List<Int> = emptyList(),
+    /** 🙈 Hide this device from the Live view (per-mission). */
+    onHideDevice: ((String) -> Unit)? = null,
     /** Greyed state for the attack affordances when nothing is captured. */
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
@@ -1860,8 +1880,11 @@ private fun DeviceCard(
                 else LuckyShotUi.keyState(device)
                 val kickSpinning = kicking != null &&
                     MonitorKickUi.rowIsActive(kicking.ap, kicking.client, device.mac)
+                // Only the harvest's OWN ends spin — a BSS-wide harvest
+                // (empty client) spins that AP alone, never every card
+                // (user 2026-12-31: "clicking one key spins all APs").
                 val harvestSpinning = harvesting != null &&
-                    (harvesting.second.isEmpty() || harvesting.second == device.mac || harvesting.first == device.mac)
+                    (harvesting.first == device.mac || harvesting.second == device.mac)
                 val wpsSpinning = wps?.ap == device.mac && wps.phase != "done"
 
                 @Composable fun cardIcon(glyph: String, desc: String, enabled: Boolean,
@@ -1901,6 +1924,11 @@ private fun DeviceCard(
                         LocalHuntAction.current?.let { hunt ->
                             cardIcon("🧭", "Hunt this device", true, onClick = { hunt(device.mac) })
                         }
+                        // 🙈 Hide this device from the Live view for the rest
+                        // of the mission (user 2026-12-31) — the raw evidence
+                        // stays in the PCAP/log; Net ops keeps the row.
+                        if (onHideDevice != null) cardIcon("🙈", "Hide this device", true,
+                            onClick = { onHideDevice(device.mac) })
                     }
                     if (onAttack != null) Row {
                         cardIcon("⚡",
@@ -2218,8 +2246,7 @@ private fun NetOpsTable(
                             // While this pair's harvest runs, the 🔑 spins
                             // (the ⚡ pattern, UX round 2).
                             val spinning = harvesting != null &&
-                                (harvesting.second.isEmpty() || harvesting.second == device.mac ||
-                                    harvesting.first == device.mac)
+                                (harvesting.first == device.mac || harvesting.second == device.mac)
                             add(LeadingIcon(
                                 if (complete) "Handshake captured — tap for the lucky shot"
                                 else "Partial handshake — tap to harvest (kick + capture)",

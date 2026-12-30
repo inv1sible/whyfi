@@ -294,11 +294,16 @@ private fun IntervalField(label: String, value: String, onChange: (String) -> Un
 @Composable
 private fun ThemeOption(
     label: String,
+    glyph: String,
     value: ThemePreference,
     current: ThemePreference,
     onSelect: (ThemePreference) -> Unit,
 ) {
-    FilterChip(selected = current == value, onClick = { onSelect(value) }, label = { Text(label) })
+    FilterChip(
+        selected = current == value,
+        onClick = { onSelect(value) },
+        label = { Text("$glyph $label") },
+    )
 }
 
 /** Lines of the step log sent with "Send scan log": several passes' worth. */
@@ -341,9 +346,9 @@ fun SettingsHeader(themePreference: ThemePreference, onThemePreferenceChange: (T
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f))
         }
-        ThemeOption("System", ThemePreference.SYSTEM, themePreference, onThemePreferenceChange)
-        ThemeOption("Light", ThemePreference.LIGHT, themePreference, onThemePreferenceChange)
-        ThemeOption("Dark", ThemePreference.DARK, themePreference, onThemePreferenceChange)
+        ThemeOption("System", "🌗", ThemePreference.SYSTEM, themePreference, onThemePreferenceChange)
+        ThemeOption("Light", "☀️", ThemePreference.LIGHT, themePreference, onThemePreferenceChange)
+        ThemeOption("Dark", "🌙", ThemePreference.DARK, themePreference, onThemePreferenceChange)
     }
 }
 

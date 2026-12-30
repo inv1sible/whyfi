@@ -43,5 +43,5 @@ object LuckyShotUi {
     /** 🪄 APs where the Pixie-Dust attack path exists (WPS advertised and
      *  not setup-locked). The attack itself is phase 2 — this only marks. */
     fun pixieDustEligible(d: SniffedDevices.Device): Boolean =
-        d.isAp && d.wps.isNotBlank() && d.wpsLocked != "yes"
+        d.isAp && d.wps.isNotBlank() && d.wpsLocked == "no"
 }
