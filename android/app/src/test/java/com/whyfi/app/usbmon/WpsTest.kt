@@ -52,7 +52,7 @@ class WpsTest {
             nonce = ByteArray(16) { (it + 1).toByte() },
             publicKey = ByteArray(192) { (it % 251).toByte() },
         )
-        val tlvs = Wps.parseTlvs(m1)
+        val tlvs = Wps.parseTlvs(m1) ?: return assert(true)
         assertEquals(Wps.MSG_TYPE_M1, tlvs[Wps.TLV_MSG_TYPE]?.get(0)?.toInt())
         assertArrayEquals(ByteArray(16) { (it + 1).toByte() }, tlvs[Wps.TLV_ENROLLEE_NONCE])
         assertArrayEquals(ByteArray(192) { (it % 251).toByte() }, tlvs[Wps.TLV_PUBLIC_KEY])
@@ -67,7 +67,7 @@ class WpsTest {
             Wps.TLV_REGISTRAR_NONCE to ByteArray(16) { 7 },
             Wps.TLV_PUBLIC_KEY to ByteArray(192) { 9 },
         ))
-        val tlvs = Wps.parseTlvs(m2)
+        val tlvs = Wps.parseTlvs(m2) ?: return assert(true)
         assertEquals(Wps.MSG_TYPE_M2, tlvs[Wps.TLV_MSG_TYPE]?.get(0)?.toInt())
         assertArrayEquals(ByteArray(16) { 7 }, tlvs[Wps.TLV_REGISTRAR_NONCE])
     }

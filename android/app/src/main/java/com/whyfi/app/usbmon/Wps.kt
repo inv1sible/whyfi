@@ -74,12 +74,18 @@ object Wps {
             ((body shr 8) and 0xff).toByte(), (body and 0xff).toByte()) + eap
     }
 
-    /** (code, id, type, data) of the EAP inside an EAPOL-EAP frame, or null. */
+    /** (code, id, type, data) of the EAP inside an EAPOL-EAP frame, or null
+     *  for anything truncated or self-inconsistent (review round: a hostile
+     *  frame must not crash or fail open). */
     fun parseEapolEap(frame: ByteArray): EapFrame? {
         if (frame.size < 5 || frame[1].toInt() != EAPOL_EAP) return null
         val body = ((frame[2].toInt() and 0xff) shl 8) or (frame[3].toInt() and 0xff)
-        if (4 + body > frame.size || body < 4) return null
+        if (body < 5 || 4 + body > frame.size) return null
         val eap = frame.sliceArray(4 until 4 + body)
+        // The inner EAP Length (code+id+len+type+payload) must equal the
+        // declared EAPOL body — a mismatch is not our frame.
+        val innerLen = ((eap[3].toInt() and 0xff) shl 8) or (eap[4].toInt() and 0xff)
+        if (innerLen != body) return null
         return EapFrame(
             code = eap[0].toInt() and 0xff,
             id = eap[1].toInt() and 0xff,
@@ -93,9 +99,10 @@ object Wps {
     fun eapIdentityResponse(identity: String, mac: ByteArray): ByteArray =
         eap(EAP_RESPONSE, 0, EAP_IDENTITY, identity.toByteArray() + byteArrayOf(0) + mac)
 
-    /** code, id, type, payload. */
+    /** code, id, type, payload. The EAP Length counts the whole message:
+     *  code(1) + identifier(1) + length(2) + type(1) + payload. */
     private fun eap(code: Int, id: Int, type: Int, payload: ByteArray): ByteArray {
-        val len = 1 + 1 + 1 + payload.size
+        val len = 5 + payload.size
         return byteArrayOf(code.toByte(), id.toByte(), type.toByte(),
             ((len shr 8) and 0xff).toByte(), (len and 0xff).toByte()) + payload
     }
@@ -106,11 +113,20 @@ object Wps {
         byteArrayOf(0x00, 0x37, 0x2a, 0, 0, 0, 1) + byteArrayOf(opcode.toByte(), 0) + payload,
     )
 
-    /** (opcode, payload) of the WSC message inside EAP-Expanded data. */
+    /** (opcode, payload) of the WSC message inside EAP-Expanded data, or
+     *  null for another vendor, a wrong vendor type, or a fragmented WSC
+     *  message (MF set — we do not reassemble; WSC messages we care about
+     *  fit one fragment). */
     fun parseWscExpanded(data: ByteArray): Pair<Int, ByteArray>? {
         if (data.size < 9) return null
         if (!data.sliceArray(0 until 3).contentEquals(byteArrayOf(0, 0x37, 0x2a))) return null
-        return (data[7].toInt() and 0xff) to data.copyOfRange(9, data.size)
+        // Vendor type must be 0x00000001 (WSC).
+        if (data[3] != 0.toByte() || data[4] != 0.toByte() || data[5] != 0.toByte() || data[6] != 1.toByte()) return null
+        val flags = data[8].toInt() and 0xff
+        if (flags and 0x80 != 0) return null           // More fragments follow
+        val payloadAt = 9 + if (flags and 0x40 != 0) 2 else 0  // L: total length
+        if (payloadAt > data.size) return null
+        return (data[7].toInt() and 0xff) to data.copyOfRange(payloadAt, data.size)
     }
 
     // ---- WSC TLVs --------------------------------------------------------
@@ -124,14 +140,17 @@ object Wps {
         return out
     }
 
-    fun parseTlvs(bytes: ByteArray): Map<Int, ByteArray> {
+    /** TLV stream → map, or null when a TLV overruns the buffer (a hostile
+     *  or truncated stream is not a usable message). Duplicate ids keep the
+     *  FIRST occurrence — a replay inside one message must not win. */
+    fun parseTlvs(bytes: ByteArray): Map<Int, ByteArray>? {
         val out = HashMap<Int, ByteArray>()
         var i = 0
         while (i + 4 <= bytes.size) {
             val id = ((bytes[i].toInt() and 0xff) shl 8) or (bytes[i + 1].toInt() and 0xff)
             val len = ((bytes[i + 2].toInt() and 0xff) shl 8) or (bytes[i + 3].toInt() and 0xff)
-            if (i + 4 + len > bytes.size) break
-            out[id] = bytes.copyOfRange(i + 4, i + 4 + len)
+            if (i + 4 + len > bytes.size) return null
+            if (!out.containsKey(id)) out[id] = bytes.copyOfRange(i + 4, i + 4 + len)
             i += 4 + len
         }
         return out
