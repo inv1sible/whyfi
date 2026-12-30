@@ -1906,7 +1906,7 @@ private fun DeviceCard(
                         cardIcon("⚡",
                             if (kickSpinning) "Kick running — tap to stop" else "Kick",
                             attacksReady && kickable(row), kickSpinning,
-                            { onAttack(row, CardAttack.KICK) })
+                            onClick = { onAttack(row, CardAttack.KICK) })
                         cardIcon("🔑",
                             when {
                                 keyState == LuckyShotUi.KeyState.COMPLETE && luckyRunning -> "Lucky shot running"
@@ -1923,7 +1923,7 @@ private fun DeviceCard(
                         if (device.isAp) cardIcon("🪄",
                             if (wpsSpinning) "Pixie-Dust running — tap to stop" else "Pixie-Dust",
                             attacksReady && pixieEligible(row), wpsSpinning,
-                            { onAttack(row, CardAttack.PIXIE) })
+                            onClick = { onAttack(row, CardAttack.PIXIE) })
                     }
                 }
             }
