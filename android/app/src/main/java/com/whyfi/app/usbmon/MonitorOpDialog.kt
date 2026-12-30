@@ -64,15 +64,19 @@ object MonitorOpDialog {
                 },
             )
         }
-        Kind.PIXIE -> Content(
-            "🪄 Pixie-Dust",
-            listOf(
-                "This access point advertises WPS and is not setup-locked.",
-                "The Pixie-Dust attack sends it a WPS exchange and tries to recover the WPS PIN offline.",
-                "It transmits on the air (authorized engagements only) and takes up to about a minute per try.",
-                "Not yet implemented — it ships in the next round. The 🪄 marks where it will apply.",
-            ),
-            null,
-        )
+        Kind.PIXIE -> {
+            val lines = mutableListOf(
+                "Active operation: this transmits on the air (authorized engagements only).",
+                "Associates to this WPS access point and recovers its 8-digit PIN offline — with the PIN, the full exchange yields its Wi-Fi password.",
+                "Runs three short exchanges (up to ~2 minutes); tap 🪄 again to reopen this dialog and stop it.",
+            )
+            if (running) lines += "Running now — phase: ${result ?: "associating"}."
+            else if (result != null && result != "done") lines += "Last result: $result"
+            Content("🪄 Pixie-Dust", lines, when {
+                running -> "Stop Pixie-Dust"
+                result == "done" -> null
+                else -> "Start Pixie-Dust"
+            })
+        }
     }
 }

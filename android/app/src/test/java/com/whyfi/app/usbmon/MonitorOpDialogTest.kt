@@ -62,13 +62,25 @@ class MonitorOpDialogTest {
     }
 
     @Test
-    fun `pixie explains itself and is marked not yet implemented`() {
+    fun `pixie start names the attack and its bounds`() {
         val c = MonitorOpDialog.content(MonitorOpDialog.Kind.PIXIE, running = false, result = null,
             target = bss, mode = MonitorKickMode.DEAUTH, intensity = MonitorKickIntensity.CONTINUOUS)
         assertEquals("🪄 Pixie-Dust", c.title)
         assertTrue(c.lines.any { it.contains("WPS") })
-        assertTrue(c.lines.any { it.contains("Not yet implemented") })
-        assertNull(c.button)
+        assertTrue(c.lines.any { it.contains("PIN") })
+        assertTrue(c.lines.any { it.contains("active operation") || it.contains("Active operation") })
+        assertTrue(c.lines.any { it.contains("stop") })
+        assertEquals("Start Pixie-Dust", c.button)
+    }
+
+    @Test
+    fun `pixie running shows stop and done loses the button`() {
+        val c = MonitorOpDialog.content(MonitorOpDialog.Kind.PIXIE, running = true, result = null,
+            target = bss, mode = MonitorKickMode.DEAUTH, intensity = MonitorKickIntensity.CONTINUOUS)
+        assertEquals("Stop Pixie-Dust", c.button)
+        val r = MonitorOpDialog.content(MonitorOpDialog.Kind.PIXIE, running = false, result = "done",
+            target = bss, mode = MonitorKickMode.DEAUTH, intensity = MonitorKickIntensity.CONTINUOUS)
+        assertNull(r.button)
     }
 
     @org.junit.Test

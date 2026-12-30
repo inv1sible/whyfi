@@ -1354,6 +1354,24 @@ private fun MonitorWorkspace(
                         target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow).lines.forEach {
                             Text(it, style = MaterialTheme.typography.bodyMedium)
                         }
+                    if (dialogKind == MonitorOpDialog.Kind.PIXIE && state.wps?.phase == "done") {
+                        val w = state.wps
+                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        w?.pin?.let { pin -> Text("PIN: $pin", style = MaterialTheme.typography.bodyMedium) }
+                        w?.psk?.let { psk -> Text("Wi-Fi password: $psk", style = MaterialTheme.typography.bodyMedium) }
+                        if (w?.error != null) Text(w.error ?: "", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (w?.pin != null || w?.psk != null) androidx.compose.foundation.layout.Row {
+                            if (w?.pin != null) TextButton({
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(w.pin))
+                                Toast.makeText(context, "PIN copied", Toast.LENGTH_SHORT).show()
+                            }) { Text("Copy PIN") }
+                            if (w?.psk != null) TextButton({
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(w.psk))
+                                Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
+                            }) { Text("Copy password") }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1383,7 +1401,17 @@ private fun MonitorWorkspace(
                                     if (hunt.showing) hunt.stop()
                                     withContext(Dispatchers.IO) { service?.harvestStart(dialogTarget) }
                                 }
-                            MonitorOpDialog.Kind.PIXIE -> {}
+                            MonitorOpDialog.Kind.PIXIE ->
+                                if (running) withContext(Dispatchers.IO) { service?.wpsStop() }
+                                else {
+                                    val ap = displayDevices.firstOrNull { it.first.mac == dialogTarget.ap }?.first
+                                    val code = withContext(Dispatchers.IO) {
+                                        service?.wpsStart(dialogTarget.ap, ap?.ssid.orEmpty(), ap?.announcedChannel ?: 0)
+                                    } ?: -1
+                                    if (code != 0) Toast.makeText(context,
+                                        "Pixie-Dust needs a running capture with the adapter",
+                                        Toast.LENGTH_SHORT).show()
+                                }
                         }
                     }
                     opDialogKind = null
