@@ -584,7 +584,7 @@ object MonitorMission {
             // layout untouched. timelineEvents is already hidden-AP-scrubbed
             // (eventsWithoutHidden), so a hidden network's PSK never lands
             // on paper (same gate as the timeline, review 2026-12-23).
-            if (timelineEvents.any { it.event == "luckyshot" }) {
+            if (timelineEvents.any { it.event == "luckyshot" || it.event == "wps_result" }) {
                 doc.heading("7", "Lucky shots")
                 doc.paragraph("Password attempts against handshakes captured on this mission.", muted = true)
                 doc.table(MonitorReportContent.luckyShotsTable(timelineEvents, clock, includePsks))

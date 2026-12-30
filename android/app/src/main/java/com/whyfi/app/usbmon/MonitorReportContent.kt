@@ -214,14 +214,21 @@ internal object MonitorReportContent {
                 // wps_result: pin then psk, space-bounded; luckyshot: the
                 // end-anchored psk (spaces round-trip — the earlier test).
                 val isWps = e.event == "wps_result"
-                val pin = Regex("pin=(\\d+)").find(e.details)?.groupValues?.get(1)
-                val psk = if (isWps) Regex("psk=(\\S+)").find(e.details)?.groupValues?.get(1)
-                else Regex("psk=(.+)$").find(e.details)?.groupValues?.get(1)
+                // Producer order is fixed (ap, ssid, [pin, psk] | result,
+                // reason) — pin/psk come from the tail AFTER the SSID span so
+                // a spoofed SSID containing " pin=" cannot forge them, and
+                // the anchors differ per event kind (review: luckyshot PSKs
+                // round-trip spaces, wps PSKs are space-bounded).
+                val afterSsid = e.details.replace(Regex("ssid=.*?(?= (?:pin|psk|result|reason)=|$)"), "")
+                val pin = Regex(" pin=(\\d+)(?= |$)").find(afterSsid)?.groupValues?.get(1)
+                val psk = if (isWps) Regex(" psk=(\\S+)$").find(afterSsid)?.groupValues?.get(1)
+                else Regex(" psk=(.+)$").find(afterSsid)?.groupValues?.get(1)
                 val outcome = when {
                     isWps -> when {
                         psk != null && includePsks -> "🪄 PIN ${pin ?: "?"} · password: $psk"
-                        psk != null -> "🪄 PIN ${pin ?: "?"} · password found"
-                        pin != null -> "🪄 PIN $pin"
+                        psk != null -> "🪄 PIN found · password found"
+                        pin != null && includePsks -> "🪄 PIN $pin"
+                        pin != null -> "🪄 PIN found"
                         else -> "🪄 ${e.details.substringAfter("reason=", "no result")}"
                     }
                     psk != null && includePsks -> "🔑 found: $psk"

@@ -182,6 +182,18 @@ class MonitorMissionBfiTests(TestCase):
         self.assertEqual(shots[0]["psk"], "the-wpa-psk")
         self.assertIsNone(shots[1]["pin"])
 
+    def test_luckyshot_psk_with_spaces_still_parses(self):
+        log = (
+            b'{"at_ms":1,"event":"luckyshot","details":"ap\\u003daa:bb:cc:dd:ee:ff ssid\\u003dHome result\\u003dfound psk\\u003dcorrect horse battery staple"}\n'
+        )
+        data = {
+            "id": str(self.mission_id),
+            "log": SimpleUploadedFile("mission.jsonl", log, content_type="application/x-ndjson"),
+        }
+        response = self.phone.post("/api/v1/monitor-missions/upload/", data, format="multipart")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["lucky_shots"][0]["psk"], "correct horse battery staple")
+
     def test_lucky_shot_passwords_are_parsed_and_returned(self):
         # Gson HTML-safe escaping: '=' inside string values is \u003d — the
         # parser must decode the JSON line, not regex the raw bytes.

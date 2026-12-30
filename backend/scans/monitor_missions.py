@@ -51,8 +51,7 @@ _LUCKYSHOT_AP = re.compile(r"ap=(\S+)")
 _LUCKYSHOT_CLIENT = re.compile(r"client=(\S+)")
 _LUCKYSHOT_SSID = re.compile(r"ssid=(.*?)(?= (?:pin|psk|result|reason)=|$)")
 _LUCKYSHOT_RESULT = re.compile(r"result=(\S+)")
-_LUCKYSHOT_PSK = re.compile(r" psk=(\S+)$")
-_LUCKYSHOT_PIN = re.compile(r" pin=(\d+)")
+_SSID_SPAN = re.compile(r"ssid=.*?(?= (?:pin|psk|result|reason)=|$)")
 
 
 def parse_lucky_shots(log_field):
@@ -75,17 +74,27 @@ def parse_lucky_shots(log_field):
                     m = pattern.search(details)
                     return m.group(1) if m else None
 
+                # Producer order is fixed (ap, ssid, [pin, psk] | result,
+                # reason): pin/psk come from the tail AFTER the SSID span, and
+                # the psk anchor is event-aware (luckyshot psks round-trip
+                # spaces, wps psks are space-bounded — review).
+                after_ssid = _SSID_SPAN.sub("", details)
+                is_wps = row.get("event") == "wps_result"
+                psk = (
+                    re.search(r" psk=(\S+)$", after_ssid) if is_wps
+                    else re.search(r" psk=(.+)$", after_ssid)
+                )
                 shot = {
                     "at_ms": row.get("at_ms"),
                     "ap": grab(_LUCKYSHOT_AP),
                     "client": grab(_LUCKYSHOT_CLIENT),
                     "ssid": grab(_LUCKYSHOT_SSID).strip() if grab(_LUCKYSHOT_SSID) else None,
                     "result": grab(_LUCKYSHOT_RESULT),
-                    "psk": grab(_LUCKYSHOT_PSK),
+                    "psk": psk.group(1) if psk else None,
                 }
-                # 🪄 Pixie dust (wps_result): the PIN rides along.
-                if row.get("event") == "wps_result":
-                    shot["pin"] = _LUCKYSHOT_PIN.search(details).group(1) if _LUCKYSHOT_PIN.search(details) else None
+                if is_wps:
+                    m = re.search(r" pin=(\d+)(?= |$)", after_ssid)
+                    shot["pin"] = m.group(1) if m else None
                 shots.append(shot)
     except OSError:
         return shots
