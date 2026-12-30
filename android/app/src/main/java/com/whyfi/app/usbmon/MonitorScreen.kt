@@ -605,6 +605,8 @@ private fun MonitorWorkspace(
     var luckyShotResult by remember { mutableStateOf<String?>(null) }
     var luckyShotRunning by remember { mutableStateOf(false) }
     var harvestShown by rememberSaveable { mutableStateOf("") }
+    // The Net ops ⓘ legend (user, 2026-12-30: "these infos are crucial").
+    var showIconLegend by rememberSaveable { mutableStateOf(false) }
     // 🧭 gives way to ⚡ (user 2026-12-22): a kick and a hunt each want the
     // radio's channel, never both. While a continuous kick runs, starting a
     // hunt is refused with a toast — the kick's own start path stops a
@@ -1233,6 +1235,9 @@ private fun MonitorWorkspace(
                                 recordPcap = !recordPcap
                                 settingsRepository.monitorRecordPcap = recordPcap
                             }, enabled = !state.running) { Text(if (recordPcap) "PCAP on" else "PCAP off") }
+                            if (selected == MonitorTab.NET_OPS) {
+                                TextButton({ showIconLegend = true }) { Text("ⓘ") }
+                            }
                             Spacer(Modifier.weight(1f))
                             if (selected == MonitorTab.NEARBY) {
                                 TextButton({ showChannels = !showChannels }) {
@@ -1265,6 +1270,47 @@ private fun MonitorWorkspace(
             title = { Text("🔑 Lucky shot") },
             text = { Text(luckyShotResult.orEmpty()) },
             confirmButton = { TextButton({ luckyShotResult = null }) { Text("Close") } })
+
+        // The Net ops icon legend, in the update dialog's style (user likes
+        // that design): one block per leading icon, in render order.
+        if (showIconLegend) AlertDialog(
+            onDismissRequest = { showIconLegend = false },
+            title = { Text("Net ops icons") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MonitorIconLegend.entries.forEach { e ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                if (e == MonitorIconLegend.MAP) "🗺" else e.glyph,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Column {
+                                Text(e.title, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    e.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "Tap: ${e.tap}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "Dimmed rows are ⊘-ignored threats — still visible, no longer counted.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = { TextButton({ showIconLegend = false }) { Text("OK") } },
+        )
 
         if (pendingReset) AlertDialog(onDismissRequest = { pendingReset = false; closingFromMissions = false },
             title = { Text(if (closingFromMissions) "Close this mission?" else "Start a fresh mission?") },
