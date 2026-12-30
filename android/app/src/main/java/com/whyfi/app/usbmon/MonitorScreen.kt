@@ -772,6 +772,9 @@ private fun MonitorWorkspace(
     var showIconLegend by rememberSaveable { mutableStateOf(false) }
     // Pixie result shown once (the harvest-toast pattern).
     var wpsResultShown by rememberSaveable { mutableStateOf("") }
+    // ⚠ The threat info dialog (user 2026-12-31).
+    var threatInfoMac by remember { mutableStateOf<String?>(null) }
+    var threatInfoText by remember { mutableStateOf("") }
     // 🧭 gives way to ⚡ (user 2026-12-22): a kick and a hunt each want the
     // radio's channel, never both. While a continuous kick runs, starting a
     // hunt is refused with a toast — the kick's own start path stops a
@@ -945,6 +948,18 @@ private fun MonitorWorkspace(
                     } else null,
                     kickable = { row -> !replaying && MonitorKick.target(row, kickAps) != null },
                     pixieEligible = { row -> LuckyShotUi.pixieDustEligible(row.first) },
+                    onChannelFocus = { ch ->
+                        // Focus the capture on one channel: the workspace
+                        // channel set becomes just it (the Channels control
+                        // and Start pick it up; a running capture applies it
+                        // at the next Start — toast says so).
+                        channels = setOf(ch)
+                        settingsRepository.monitorChannels = setOf(ch)
+                        Toast.makeText(context,
+                            if (state.running) "Focused on channel $ch — restart Start to apply"
+                            else "Focused on channel $ch — the next capture listens only there",
+                            Toast.LENGTH_LONG).show()
+                    },
                     onLocate = { mac ->
                         // 📍 on a card: the Mission map, focused on that device.
                         selectedLocationMac = mac
@@ -1429,6 +1444,21 @@ private fun MonitorWorkspace(
                 })
         }
 
+        if (threatInfoMac != null) AlertDialog(
+            onDismissRequest = { threatInfoMac = null },
+            title = { Text("⚠ Threat near us") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    threatInfoText.split("\n").forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    HorizontalDivider()
+                    val legend = MonitorIconLegend.THREAT
+                    Text(legend.title, style = MaterialTheme.typography.bodyLarge)
+                    Text(legend.description, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton({ threatInfoMac = null }) { Text("Close") } })
+
         // The Net ops icon legend, in the update dialog's style (user likes
         // that design): one block per leading icon, in render order.
         if (showIconLegend) AlertDialog(
@@ -1628,6 +1658,8 @@ private fun LazyListScope.nearbyItems(
     onAttack: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, CardAttack) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
+    /** 📶 Focus: capture only on the tapped device's channel. */
+    onChannelFocus: (Int) -> Unit = {},
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
     harvesting: Pair<String, String>? = null,
@@ -1667,7 +1699,7 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(row, newest, true, onFavorite,
                 if (row.first.isAp) byBssid[row.first.mac].orEmpty() else emptyList(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
         item(key = "div-favorites") { HorizontalDivider() }
@@ -1678,7 +1710,7 @@ private fun LazyListScope.nearbyItems(
         items(unassociated.distinctBy { it.first.mac }, key = { "una:" + it.first.mac }) {
             DeviceCard(it, newest, false, onFavorite, sort = sort, showActivity = true,
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
     }
@@ -1689,7 +1721,7 @@ private fun LazyListScope.nearbyItems(
         items(aps.distinctBy { it.first.mac }, key = { "ap:" + it.first.mac }) { ap ->
             DeviceCard(ap, newest, false, onFavorite, byBssid[ap.first.mac].orEmpty(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
     }
@@ -1736,6 +1768,8 @@ private fun DeviceCard(
     onAttack: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, CardAttack) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
+    /** 📶 Focus: capture only on the tapped device's channel. */
+    onChannelFocus: (Int) -> Unit = {},
     /** Greyed state for the attack affordances when nothing is captured. */
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
@@ -1793,6 +1827,16 @@ private fun DeviceCard(
                             onClick = { onHideAp(device) })
                         if (onLocate != null) cardIcon("📍", "Show on Track map", true,
                             onClick = { onLocate(device.mac) })
+                        // 📶 Focus: the capture listens ONLY on this device's
+                        // observed channel — the surest way to catch its
+                        // handshake (user 2026-12-31). Applies at the next
+                        // Start while a capture runs.
+                        val focusCh = if (device.isAp) device.announcedChannel
+                        else device.lastRssiChannel ?: device.channels.firstOrNull() ?: 0
+                        if (focusCh > 0) cardIcon("📶", "Focus: capture only on channel $focusCh", true,
+                            onClick = {
+                                onChannelFocus(focusCh)
+                            })
                         LocalHuntAction.current?.let { hunt ->
                             cardIcon("🧭", "Hunt this device", true, onClick = { hunt(device.mac) })
                         }
@@ -1856,7 +1900,7 @@ private fun DeviceCard(
                     Text("Associated stations (${stations.size})", style = MaterialTheme.typography.labelLarge)
                     stations.sortedWith(if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, LocalSeenSpans.current)).forEach {
                         DeviceCard(it, newest, it.first.mac in favorites, onFavorite, sort = sort,
-                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
                             kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning,
                             onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate)
                     }

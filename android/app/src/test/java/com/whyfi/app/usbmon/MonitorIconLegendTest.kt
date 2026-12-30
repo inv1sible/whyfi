@@ -10,7 +10,7 @@ class MonitorIconLegendTest {
     @Test
     fun `covers every icon in render order`() {
         assertEquals(
-            listOf("map", "⚡", "⚠", "👣", "🔑", "🪄"),
+            listOf("map", "⚡", "👣", "🔑", "🪄", "⚠"),
             MonitorIconLegend.entries.map { it.glyph },
         )
     }

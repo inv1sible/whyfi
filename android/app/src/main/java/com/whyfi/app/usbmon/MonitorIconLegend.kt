@@ -12,9 +12,6 @@ enum class MonitorIconLegend(val glyph: String, val title: String, val descripti
     KICK("⚡", "Kick",
         "Actively deauthenticates the device — a whole BSS from an AP row, or the client↔AP pair. While its kick runs the icon is a spinner. Live captures only.",
         "Starts/stops the kick — the icon spins while it runs."),
-    THREAT("⚠", "Threat near us",
-        "The sender crossed a passive warning threshold: deauth/disassociation flood, channel-switch activity, or part of a possible evil twin. An observation for review, not proof of attack. Ignored senders stay as dimmed rows.",
-        "Info mark."),
     COTRAVEL("👣", "Travelling with us",
         "Heard at two or more places while you moved — likely physically with you.",
         "Info mark."),
@@ -24,4 +21,7 @@ enum class MonitorIconLegend(val glyph: String, val title: String, val descripti
     PIXIE("🪄", "Pixie-Dust eligible",
         "The AP advertises WPS and is not setup-locked — the WPS attack path exists. The attack itself is coming; this marks where it applies.",
         "Starts/stops the Pixie-Dust attack — spins while running; the result shows PIN and password."),
+    THREAT("⚠", "Threat near us",
+        "The sender crossed a passive warning threshold: deauth/disassociation flood, channel-switch activity, or part of a possible evil twin. An observation for review, not proof of attack. Ignored senders stay as dimmed rows.",
+        "Opens the threat info dialog for this row."),
 }
