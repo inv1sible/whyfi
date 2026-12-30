@@ -255,6 +255,44 @@ std::map<uint64_t, Device> g_devices;  // guarded by g_sets_mu
 // carried. Group-key frames (no pairwise bit) never touch these.
 std::map<std::string, std::map<std::string, uint8_t>> g_eapol_pairs;
 std::map<std::string, std::map<std::string, std::string>> g_eapol_pmkids;
+
+// 🪄 WPS exchange plumbing (pixie dust, plan Task 5): when armed, frames
+// between our MAC and the target AP — association (auth/assoc subtypes)
+// and EAPOL-EAP data — are hex-dumped to a bounded buffer Kotlin drains
+// (wpsEvents()); wpsSend() injects our side via the kick TX path. The
+// channel hold mirrors the kick's (g_wps_channel), consumed by the same
+// hop loop. One active radio op: the service guarantees kick/harvest/wps
+// are mutually exclusive.
+std::mutex g_wps_mu;
+std::string g_wps_ap, g_wps_our;  // colon MACs, guarded by g_wps_mu
+std::atomic<int> g_wps_channel{0};
+std::deque<std::string> g_wps_buf;
+constexpr size_t WPS_BUF_MAX = 64;
+
+bool wpsArmed() {
+    std::lock_guard<std::mutex> l(g_wps_mu);
+    return !g_wps_ap.empty();
+}
+
+// A frame the exchange cares about: one of our two MACs on each side.
+bool wpsPair(const uint8_t *a, const uint8_t *b) {
+    std::lock_guard<std::mutex> l(g_wps_mu);
+    if (g_wps_ap.empty()) return false;
+    return (mac(a) == g_wps_ap && mac(b) == g_wps_our) || (mac(a) == g_wps_our && mac(b) == g_wps_ap);
+}
+
+void pushWps(const char *type, const uint8_t *d, size_t n) {
+    std::string hexd;
+    hexd.reserve(n * 2);
+    static const char *kHex = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        hexd += kHex[d[i] >> 4];
+        hexd += kHex[d[i] & 0xf];
+    }
+    std::lock_guard<std::mutex> l(g_wps_mu);
+    if (g_wps_buf.size() >= WPS_BUF_MAX) g_wps_buf.pop_front();
+    g_wps_buf.push_back(std::string(type) + '\t' + hexd);
+}
 long long g_start_ms = 0;
 
 long long nowMs() {
@@ -686,6 +724,16 @@ void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
         // Pairwise 4-way message tracking (handshake harvest): client = the
         // STA, AP = the other side; ToDS carries client->AP, FromDS the
         // reverse. WDS/4-address frames (ds == 3) skip: the pair is unclear.
+        // 🪄 WPS: cleartext EAPOL-EAP (type 0, not the EAPOL-Key of the
+        // handshake harvest) between the armed pair.
+        if (n >= 25 && (d[1] & 0x40) == 0 && (d[0] & 0x0c) == 0x08 && wpsPair(d + 4, d + 10)) {
+            const bool qos = (d[0] & 0x80) != 0;
+            const size_t hdr = 24 + ((d[1] & 0x03) == 0x03 ? 6 : 0) + (qos ? 2 : 0) +
+                (qos && (d[1] & 0x80) ? 4 : 0);
+            if (n >= hdr + 9 && d[hdr] == 0xaa && d[hdr + 1] == 0xaa && d[hdr + 2] == 0x03 &&
+                d[hdr + 6] == 0x88 && d[hdr + 7] == 0x8e && d[hdr + 8] == 0x02)
+                pushWps("eapol", d, n);
+        }
         const EapolView ev = eapolOfFrame(d, n);
         const int msg = ev.msg ? eapolKeyMsg(ev.keyInfo) : 0;
         if (msg > 0 && (fc1 & 0x3) != 0x3) {
@@ -743,6 +791,13 @@ void resetStats() {
     g_devices.clear();
     g_eapol_pairs.clear();
     g_eapol_pmkids.clear();
+    {
+        std::lock_guard<std::mutex> wl(g_wps_mu);
+        g_wps_ap.clear();
+        g_wps_our.clear();
+        g_wps_buf.clear();
+    }
+    g_wps_channel = 0;
     {
         std::lock_guard<std::mutex> tl(g_threat_mu);
         g_threat_buf.clear();
@@ -1014,6 +1069,20 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
         // above, and after it, so a hunt wins if both are ever set (the UI
         // layer prevents that; native is belt-and-braces).
         const int kickCh = g_kick_channel.load();
+        if (kickCh == 0) {
+            // 🪄 The WPS exchange's hold — the kick hold's exact semantics
+            // (FastRetune to the held channel, skip the hop), one radio op.
+            const int wpsCh = g_wps_channel.load();
+            if (wpsCh > 0) {
+                if (g_stats[CURRENT_CHANNEL] != wpsCh) {
+                    trace("wps: staying on channel " + std::to_string(wpsCh));
+                    radio->FastRetune(static_cast<uint8_t>(wpsCh), true);
+                    g_stats[CURRENT_CHANNEL] = wpsCh;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+        }
         if (kickCh > 0) {
             if (g_stats[CURRENT_CHANNEL] != kickCh) {
                 trace("kick: staying on channel " + std::to_string(kickCh));
@@ -1228,6 +1297,76 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_devices(JNIEnv *env, jobject) {
     env->DeleteLocalRef(charset);
     env->DeleteLocalRef(strClass);
     return result;
+}
+
+// 🪄 WPS exchange plumbing (pixie dust, plan Task 5). Arm: filter on the
+// (AP, our) pair + a channel hold (the kick's); frames between the pair —
+// association and EAPOL-EAP — drain to Kotlin via wpsEvents(); wpsSend()
+// injects our side through the kick TX path. Returns 0 armed, -1 no
+// capture / TX not armed / bad MACs / bad channel.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsArm(JNIEnv *env, jobject, jstring apStr,
+                                                 jstring ourStr, jint channel) {
+    if (!g_running.load() || !g_tx_armed.load()) return -1;
+    const std::string apS = jstr(env, apStr), ourS = jstr(env, ourStr);
+    uint8_t ap[6], our[6];
+    unsigned v[6];
+    if (std::sscanf(apS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return -1;
+    for (int i = 0; i < 6; i++) ap[i] = static_cast<uint8_t>(v[i]);
+    if (std::sscanf(ourS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return -1;
+    for (int i = 0; i < 6; i++) our[i] = static_cast<uint8_t>(v[i]);
+    if (channel != 0 && (channel < 1 || channel > 165)) return -1;
+    {
+        std::lock_guard<std::mutex> l(g_wps_mu);
+        g_wps_ap = mac(ap);
+        g_wps_our = mac(our);
+        g_wps_buf.clear();
+    }
+    g_wps_channel = channel;
+    return 0;
+}
+
+// 🪄 Disarm: clear the filter and the hold; the buffer is left for a final
+// wpsEvents() read.
+extern "C" JNIEXPORT void JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsDisarm(JNIEnv *, jobject) {
+    {
+        std::lock_guard<std::mutex> l(g_wps_mu);
+        g_wps_ap.clear();
+        g_wps_our.clear();
+    }
+    g_wps_channel = 0;
+}
+
+// 🪄 Inject one raw 802.11 frame of the exchange (Kotlin builds it —
+// association or EAPOL-EAP). Returns 1 sent, 0 no capture/TX, -1 radio
+// refused. The radiotap preamble follows the current channel's band, the
+// kick's rule.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsSend(JNIEnv *env, jobject, jbyteArray bytes) {
+    if (!g_running.load() || !g_tx_armed.load()) return 0;
+    const jsize n = env->GetArrayLength(bytes);
+    std::vector<uint8_t> body(static_cast<size_t>(n));
+    env->GetByteArrayRegion(bytes, 0, n, reinterpret_cast<jbyte *>(body.data()));
+    const int cur = static_cast<int>(g_stats[CURRENT_CHANNEL].load());
+    const std::vector<uint8_t> &rt = (cur >= 1 && cur <= 14) ? g_rt_24 : g_rt_5;
+    std::vector<uint8_t> pkt;
+    pkt.reserve(rt.size() + body.size());
+    pkt.insert(pkt.end(), rt.begin(), rt.end());
+    pkt.insert(pkt.end(), body.begin(), body.end());
+    return g_radio->send_packet(pkt.data(), pkt.size()) ? 1 : -1;
+}
+
+// 🪄 Frames since the last call: "type<TAB>hex" lines (auth/assoc/eapol).
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsEvents(JNIEnv *env, jobject) {
+    std::string out;
+    {
+        std::lock_guard<std::mutex> l(g_wps_mu);
+        for (const auto &line : g_wps_buf) { out += line; out += '\n'; }
+        g_wps_buf.clear();
+    }
+    return newStringUtf8Bytes(env, out);
 }
 
 // Threat events since the last call, one line per deauth/disassoc frame

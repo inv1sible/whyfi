@@ -60,6 +60,23 @@ object UsbMonitorNative {
      * the same moment, so this is the only surviving copy. */
     external fun kickReplaced(): Int
 
+    /** 🪄 Arm the WPS exchange: filter frames between [apMac] and [ourMac]
+     *  (association + EAPOL-EAP, drained by [wpsEvents]) and hold [channel]
+     *  (the kick hold's semantics). Returns 0 armed, -1 no capture / TX not
+     *  armed / bad arguments. */
+    external fun wpsArm(apMac: String, ourMac: String, channel: Int): Int
+
+    /** 🪄 Disarm: clear the filter and the channel hold. */
+    external fun wpsDisarm()
+
+    /** 🪄 Inject one raw 802.11 frame of the exchange. 1 sent, 0 no
+     *  capture/TX, -1 the radio refused. */
+    external fun wpsSend(frame: ByteArray): Int
+
+    /** 🪄 Frames since the last call: "type<TAB>hex" lines
+     *  (auth/assoc/eapol). */
+    external fun wpsEvents(): String
+
     /** Hunt: buffer every frame [mac] sends and stay on [channel] (0 = keep
      * hopping). An empty [mac] ends the hunt. Works before and during a run. */
     external fun setHunt(mac: String, channel: Int)
