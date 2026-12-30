@@ -85,14 +85,16 @@ internal fun LuckyShotSection(settingsRepository: SettingsRepository) {
             onDismissRequest = { showBuiltin = false },
             title = { Text("Built-in wordlist ($builtinCount)") },
             text = {
+                // Lazy (user: "password scrolling still doesn't work") — 4k
+                // eager Text composables froze the dialog; only the visible
+                // rows render now, so it scrolls.
                 val entries = remember { runCatching {
                     context.assets.open("luckyshot_wordlist.txt").bufferedReader().readLines()
                 }.getOrDefault(emptyList()) }
-                androidx.compose.foundation.layout.Column(
-                    Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())
-                        .heightIn(max = 420.dp)
+                androidx.compose.foundation.lazy.LazyColumn(
+                    Modifier.heightIn(max = 420.dp)
                 ) {
-                    entries.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    items(entries.size) { i -> Text(entries[i], style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = { TextButton({ showBuiltin = false }) { Text("Close") } },
