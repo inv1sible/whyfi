@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ fun AdapterSettings(
     ServerConnectionSection(settingsRepository)
 
     var monitorTestPassed by remember { mutableStateOf(settingsRepository.monitorTestPassed) }
+    var recordPcap by remember { mutableStateOf(settingsRepository.monitorRecordPcap) }
     var noisePatterns by remember { mutableStateOf(settingsRepository.monitorNoisePatterns) }
     var noiseMessage by remember { mutableStateOf<String?>(null) }
 
@@ -70,6 +72,14 @@ fun AdapterSettings(
     }
 
     val patternCount = noisePatterns.lines().count { it.isNotBlank() }
+    SettingsSection("PCAP recording", if (recordPcap) "On — every capture is recorded (200 MB cap)" else "Off — no PCAP, no lucky shot") {
+        Text("Captures record a PCAP by default — the lucky shot and Pixie-Dust need it, and the mission keeps the raw evidence. Turn it off to save storage; the change applies to the next capture.",
+            style = MaterialTheme.typography.bodySmall)
+        TextButton({
+            recordPcap = !recordPcap
+            settingsRepository.monitorRecordPcap = recordPcap
+        }) { Text(if (recordPcap) "PCAP on" else "PCAP off") }
+    }
     SettingsSection("Noise filter", if (patternCount == 0) "No patterns" else "$patternCount pattern${if (patternCount == 1) "" else "s"} for Live's Hide noise") {
         run {
             Text("Live's Hide noise button matches these case-insensitive patterns against device names, SSIDs, vendors, MACs and activity. One pattern per line. Favorites always remain visible. Raw captures and reports are unchanged.",

@@ -929,10 +929,9 @@ private fun MonitorWorkspace(
                     wps = if (replaying) null else state.wps,
                     luckyRunning = luckyShotRunning,
                     onAttack = if (!replaying) { row, kind ->
-                        // UX round 4: attacks run right on the card — favorite
-                        // first (without toggling an existing one off), then
-                        // start/stop; the icon spins here.
-                        if (row.first.mac !in favorites) toggleFavorite(row.first.mac)
+                        // UX round 5: attacks run right on the card — start/
+                        // stop; the icon spins here. No favorite-on-attack
+                        // (the ★ alone toggles it, user 2026-12-31).
                         when (kind) {
                             CardAttack.KICK -> startOrStopKick(row)
                             CardAttack.HARVEST -> startOrStopHarvest(row)
@@ -1311,12 +1310,6 @@ private fun MonitorWorkspace(
                             }
                             if (selected == MonitorTab.NEARBY) TextButton({ pendingReset = true },
                                 enabled = !state.running && !starting && !pendingStart && continuingMissionId == null) { Text("Reset") }
-                            // A text toggle, not a checkbox (user, 2026-12-22:
-                            // no check boxes anywhere).
-                            TextButton({
-                                recordPcap = !recordPcap
-                                settingsRepository.monitorRecordPcap = recordPcap
-                            }, enabled = !state.running) { Text(if (recordPcap) "PCAP on" else "PCAP off") }
                             // The device-list refresh control (user 2026-12-31:
                             // compact icon toggle — 📜 auto feed, ✋ manual +
                             // ⟳; no text label).
@@ -1336,7 +1329,7 @@ private fun MonitorWorkspace(
                                     recordAction("display_refresh", "")
                                 }, modifier = Modifier.size(40.dp).semantics {
                                     contentDescription = "Refresh displayed devices${if (newDevices > 0) ", $newDevices new" else ""}"
-                                }) { Text("⟳", style = MaterialTheme.typography.headlineSmall) }
+                                }) { Text("⟳", style = MaterialTheme.typography.titleMedium) }
                             }
                             Spacer(Modifier.weight(1f))
                             if (selected == MonitorTab.NET_OPS) {
@@ -1763,24 +1756,49 @@ private fun DeviceCard(
                         style = MaterialTheme.typography.bodySmall)
                     LocalSeenSpans.current[device.mac]?.let { span -> Text(seenLine(span), style = MaterialTheme.typography.bodySmall) }
                 }
-                // UX round 4 (user 2026-12-31): ALL card icons in a 2-column
-                // grid — attacks included, greyed when not applicable,
-                // spinning while they run. No expansion, no start dialog.
-                data class CardIcon(val glyph: String, val desc: String, val enabled: Boolean,
-                                     val spinning: Boolean = false, val onClick: () -> Unit)
+                // UX round 5 (user 2026-12-31): row 1 carries the passive
+                // actions (favorite, hide, locate, hunt); row 2 the attacks
+                // (⚡ 🔑 🪄) — greyed when not applicable, spinning while
+                // they run. No favorite-on-attack (the ★ alone toggles it).
                 val keyState = LuckyShotUi.keyState(device)
                 val kickSpinning = kicking != null &&
                     MonitorKickUi.rowIsActive(kicking.ap, kicking.client, device.mac)
                 val harvestSpinning = harvesting != null &&
                     (harvesting.second.isEmpty() || harvesting.second == device.mac || harvesting.first == device.mac)
                 val wpsSpinning = wps?.ap == device.mac && wps.phase != "done"
-                val icons = buildList {
-                    if (onLocate != null) add(CardIcon("📍", "Show on Track map", true, onClick = { onLocate(device.mac) }))
-                    LocalHuntAction.current?.let { hunt -> add(CardIcon("🧭", "Hunt this device", true, onClick = { hunt(device.mac) })) }
-                    if (onAttack != null) {
-                        add(CardIcon("⚡", if (kickSpinning) "Kick running — tap to stop" else "Kick", attacksReady && kickable(row), kickSpinning,
-                            { onAttack(row, CardAttack.KICK) }))
-                        add(CardIcon("🔑",
+
+                @Composable fun cardIcon(glyph: String, desc: String, enabled: Boolean,
+                             spinning: Boolean = false, onClick: () -> Unit) {
+                    val color = if (enabled) androidx.compose.ui.graphics.Color.Unspecified
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    IconButton(onClick, enabled = enabled,
+                        modifier = Modifier.size(36.dp).semantics { contentDescription = desc }) {
+                        if (spinning) androidx.compose.material3.CircularProgressIndicator(
+                            strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        else Text(glyph, style = MaterialTheme.typography.titleMedium, color = color)
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Row {
+                        cardIcon(if (favorite) "★" else "☆",
+                            if (favorite) "Remove favorite" else "Add favorite", true,
+                            onClick = { onFavorite(device.mac) })
+                        if (device.isAp && onHideAp != null) cardIcon(if (hidden) "↩" else "⊘",
+                            if (hidden) "Show AP in mission" else "Hide AP for mission", true,
+                            onClick = { onHideAp(device) })
+                        if (onLocate != null) cardIcon("📍", "Show on Track map", true,
+                            onClick = { onLocate(device.mac) })
+                        LocalHuntAction.current?.let { hunt ->
+                            cardIcon("🧭", "Hunt this device", true, onClick = { hunt(device.mac) })
+                        }
+                    }
+                    if (onAttack != null) Row {
+                        cardIcon("⚡",
+                            if (kickSpinning) "Kick running — tap to stop" else "Kick",
+                            attacksReady && kickable(row), kickSpinning,
+                            { onAttack(row, CardAttack.KICK) })
+                        cardIcon("🔑",
                             when {
                                 keyState == LuckyShotUi.KeyState.COMPLETE && luckyRunning -> "Lucky shot running"
                                 keyState == LuckyShotUi.KeyState.COMPLETE -> "Handshake captured — tap for the lucky shot"
@@ -1790,31 +1808,11 @@ private fun DeviceCard(
                             },
                             keyState != LuckyShotUi.KeyState.NONE,
                             harvestSpinning || (luckyRunning && keyState == LuckyShotUi.KeyState.COMPLETE),
-                            { onAttack(row, if (keyState == LuckyShotUi.KeyState.COMPLETE) CardAttack.LUCKY else CardAttack.HARVEST) }))
-                        if (device.isAp) add(CardIcon("🪄",
+                            { onAttack(row, if (keyState == LuckyShotUi.KeyState.COMPLETE) CardAttack.LUCKY else CardAttack.HARVEST) })
+                        if (device.isAp) cardIcon("🪄",
                             if (wpsSpinning) "Pixie-Dust running — tap to stop" else "Pixie-Dust",
                             attacksReady && pixieEligible(row), wpsSpinning,
-                            { onAttack(row, CardAttack.PIXIE) }))
-                    }
-                    if (device.isAp && onHideAp != null) add(CardIcon(if (hidden) "↩" else "⊘",
-                        if (hidden) "Show AP in mission" else "Hide AP for mission", true, onClick = { onHideAp(device) }))
-                    add(CardIcon(if (favorite) "★" else "☆",
-                        if (favorite) "Remove favorite" else "Add favorite", true, onClick = { onFavorite(device.mac) }))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    icons.chunked(2).forEach { pair ->
-                        Row {
-                            pair.forEach { icon ->
-                                val color = if (icon.enabled) androidx.compose.ui.graphics.Color.Unspecified
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                                IconButton(icon.onClick, enabled = icon.enabled,
-                                    modifier = Modifier.size(36.dp).semantics { contentDescription = icon.desc }) {
-                                    if (icon.spinning) androidx.compose.material3.CircularProgressIndicator(
-                                        strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                    else Text(icon.glyph, style = MaterialTheme.typography.titleMedium, color = color)
-                                }
-                            }
-                        }
+                            { onAttack(row, CardAttack.PIXIE) })
                     }
                 }
             }
