@@ -180,7 +180,7 @@ internal fun MissionView(
                                     ?.isActiveNetworkMetered ?: true
                                 if (metered && mission.pcap?.isFile == true)
                                     MonitorUploadWorker.enqueue(context, id, hasPcap = true) // PCAP follows on Wi‑Fi
-                                MonitorMissionUploader.upload(mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(),
+                                MonitorMissionUploader.upload(context, mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(),
                                     includePcap = !metered)
                             }.getOrElse { "Upload preparation failed: ${it.message}" })
                             busy = null

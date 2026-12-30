@@ -29,7 +29,7 @@ class MonitorUploadWorker(context: Context, params: WorkerParameters) : Coroutin
         val mission = MonitorMission.listIn(directory.parentFile ?: return Result.failure())
             .firstOrNull { it.directory.name == id } ?: return Result.success() // deleted meanwhile
         if (!includePcap && MonitorMission.isUploaded(directory)) return Result.success()
-        val message = MonitorMissionUploader.upload(mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(), includePcap)
+        val message = MonitorMissionUploader.upload(applicationContext, mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(), includePcap)
         return when {
             message.startsWith("Uploaded") -> Result.success()
             message.contains("HTTP 4") && !message.contains("HTTP 408") && !message.contains("HTTP 429") -> Result.failure()

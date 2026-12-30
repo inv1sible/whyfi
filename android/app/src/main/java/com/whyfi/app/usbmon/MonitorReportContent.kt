@@ -192,8 +192,14 @@ internal object MonitorReportContent {
 
     /** 🔑 Lucky shots tried on this mission's captured handshakes: one row
      *  per attempt (found PSK or no luck). Feed it events ALREADY routed
-     *  through [eventsWithoutHidden] — a hidden AP's PSK must never appear. */
-    fun luckyShotsTable(events: List<MonitorMission.ReplayEvent>, time: (Long) -> String = { "" }): ReportTable {
+     *  through [eventsWithoutHidden] — a hidden AP's PSK must never appear.
+     *  [includePsks] false = the upload variant of the report: outcomes say
+     *  "found" without the password (found PSKs stay on the phone). */
+    fun luckyShotsTable(
+        events: List<MonitorMission.ReplayEvent>,
+        time: (Long) -> String = { "" },
+        includePsks: Boolean = true,
+    ): ReportTable {
         val shots = events.filter { it.event == "luckyshot" }.sortedBy { it.atMs }
         return ReportTable(
             columns = listOf(
@@ -207,7 +213,8 @@ internal object MonitorReportContent {
                 // end so a PSK containing spaces round-trips (review 2026-12-30).
                 val psk = Regex("psk=(.+)$").find(e.details)?.groupValues?.get(1)
                 val outcome = when {
-                    psk != null -> "🔑 found: $psk"
+                    psk != null && includePsks -> "🔑 found: $psk"
+                    psk != null -> "🔑 found"
                     e.details.contains("result=error") -> "error"
                     else -> "no luck"
                 }
@@ -216,6 +223,10 @@ internal object MonitorReportContent {
             empty = "No lucky shot was tried on this mission.",
         )
     }
+
+    /** Timeline details for the upload variant of the report: a found PSK
+     *  (the luckyshot event's last field) is cut. */
+    fun timelineDetailsWithoutPsks(details: String): String = details.substringBefore(" psk=")
 
     /** Numbered markers for the overview map, matching positionsTable's # column. */
     fun markers(targets: List<String>, estimates: Map<String, MonitorEstimate?>, names: Map<String, String>): List<MapMarker> =

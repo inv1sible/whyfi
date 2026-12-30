@@ -201,14 +201,36 @@ class MonitorReportContentTest {
     @Test
     fun uploadedLogScrubsFoundPsks() {
         // Found PSKs stay on the phone (spec non-goal): the upload copy of
-        // the log drops them, the local log and PDF keep them.
-        val text = """
-            {"at_ms":1,"event":"luckyshot","details":"ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"}
-            {"at_ms":2,"event":"luckyshot","details":"ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=noluck"}
-            {"at_ms":3,"event":"kick_start","details":"ap=aa:bb:cc:dd:ee:ff client=all"}
-        """.trimIndent()
+        // the log drops them, the local log and PDF keep them. Built with
+        // Gson exactly like MonitorMission.append writes it — Gson's default
+        // HTML-safe mode escapes '=' as \u003d inside string values, which
+        // the first scrub missed (review round 3).
+        fun line(event: String, details: String) =
+            com.google.gson.Gson().toJson(mapOf("at_ms" to 1L, "event" to event, "details" to details))
+        val text = listOf(
+            line("luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"),
+            line("luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=noluck"),
+            line("kick_start", "ap=aa:bb:cc:dd:ee:ff client=all"),
+        ).joinToString("\n") + "\n"
         val scrubbed = MonitorMission.scrubUploadedLog(text)
-        assertTrue(scrubbed.contains("result=found"))
+        // Gson escaped EVERY '=' in the details — including result's.
+        assertTrue(scrubbed.contains("""result\u003dfound"""))
         assertFalse(scrubbed.contains("hahnislecker"))
+        // Every line is still one intact JSON object (the closing quote survived).
+        assertTrue(scrubbed.lines().filter { it.isNotEmpty() }.all { it.endsWith("}") })
+    }
+
+    @Test
+    fun uploadReportOmitsPsksWhenAsked() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events, includePsks = false)
+        assertTrue(table.rows[0].any { it == "\uD83D\uDD11 found" })
+        assertFalse(table.rows[0].any { it.contains("hahnislecker") })
+        // And the timeline's details lose the psk for the upload variant too.
+        val details = MonitorReportContent.timelineDetailsWithoutPsks(events[0].details)
+        assertFalse(details.contains("hahnislecker"))
+        assertTrue(details.contains("result=found"))
     }
 }

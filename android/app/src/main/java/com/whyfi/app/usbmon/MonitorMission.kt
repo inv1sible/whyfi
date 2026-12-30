@@ -125,18 +125,40 @@ object MonitorMission {
     /** A consistent copy of a log that may still be written to (no half line). */
     /** The UPLOAD copy of a mission log (the only [copyLog] caller): drops
      *  found PSKs — they stay on the phone (spec non-goal: local only for
-     *  now); the local log, and the report generated from it, keep them. */
+     *  now); the local log, and the report generated from it, keep them.
+     *  Streams line by line (a 200 MB log must not sit in memory) and
+     *  returns the SOURCE log's byte length, so the uploaded marker keeps its
+     *  old meaning (review round 3). Gson's HTML-safe mode writes '=' as
+     *  \\u003d inside string values — both spellings are scrubbed. */
     fun copyLog(log: File, dest: File): Long = synchronized(logLock) {
-        dest.writeText(scrubUploadedLog(log.readText()))
-        dest.length()
+        log.bufferedReader().use { r ->
+            dest.bufferedWriter().use { w ->
+                r.forEachLine { line ->
+                    w.write(scrubUploadedLogLine(line))
+                    w.newLine()
+                }
+            }
+        }
+        log.length()
     }
 
-    internal fun scrubUploadedLog(text: String): String =
-        text.lineSequence().joinToString("\n") { line ->
-            if (line.contains(""""event":"luckyshot""""))
-                Regex(""" psk=[^"]*""").replace(line, "")
-            else line
+    internal fun scrubUploadedLog(text: String): String {
+        val out = StringBuilder()
+        var first = true
+        text.lineSequence().forEach { line ->
+            if (!first) out.append('\n')
+            first = false
+            out.append(scrubUploadedLogLine(line))
         }
+        return out.toString()
+    }
+
+    /** One log line; a found PSK (both Gson's \\u003d and a plain =) is cut
+     *  from luckyshot events' details, up to the closing JSON quote. */
+    internal fun scrubUploadedLogLine(line: String): String =
+        if (line.contains(""""event":"luckyshot""""))
+            Regex(""" psk(\\u003d|\\u003D|=)[^"]*""").replace(line, "")
+        else line
 
     /** Deletes only one UUID-named local mission; an active capture is never removable. */
     fun delete(context: Context, mission: Stored, activeLogPath: String?): Boolean =
@@ -335,14 +357,35 @@ object MonitorMission {
         val nameFile = File(mission.directory, "mission-name.txt")
         if (!force && mission.report.isFile && mission.report.lastModified() >= maxOf(mission.log.lastModified(), nameFile.lastModified()))
             return mission.report
+        buildReport(context, mission, mission.report, includePsks = true)
+        return mission.report
+    }
+
+    /** The report variant for UPLOAD (review round 3: found PSKs stay on the
+     *  phone — the uploaded PDF says "found" without the password). The
+     *  local report keeps it. Returns the local report untouched when the
+     *  mission's log carries no luckyshot PSK. */
+    fun uploadReport(context: Context, mission: Stored): File? {
+        val report = mission.report.takeIf { it.isFile } ?: return null
+        val hasPsk = mission.log.useLines { lines ->
+            lines.any { it.contains(""""event":"luckyshot"""") && it.contains("psk=") }
+        }
+        if (!hasPsk) return report
+        val temp = File.createTempFile("report-upload", ".pdf")
+        return runCatching {
+            buildReport(context, mission, temp, includePsks = false)
+            temp
+        }.getOrNull() ?: report
+    }
+
+    private fun buildReport(context: Context, mission: Stored, target: File, includePsks: Boolean) {
         val summary = runCatching {
             Gson().fromJson(File(mission.directory, "capture-summary.json").readText(), CaptureSummary::class.java)
         }.getOrNull() ?: CaptureSummary()
         val state = MonitorUiState(status = summary.status, device = summary.device, frames = summary.frames,
             eapolKeyFrames = summary.eapol, channelFrames = summary.channels, pcapTruncated = summary.pcapTruncated)
-        writeReport(context, Files(mission.directory, mission.pcap, mission.report, mission.log), state,
-            MonitorEvidence.read(mission.log))
-        return mission.report
+        writeReport(context, Files(mission.directory, mission.pcap, target, mission.log), state,
+            MonitorEvidence.read(mission.log), includePsks)
     }
 
     fun readLabels(log: File): Map<String, String> = log.useLines { lines ->
@@ -428,7 +471,8 @@ object MonitorMission {
      * per-device details, evidence files, the event timeline and method notes.
      * Table contents come from MonitorReportContent; drawing from report/ReportPdf.
      */
-    private fun writeReport(context: Context, files: Files, state: MonitorUiState, evidence: MonitorEvidence) {
+    private fun writeReport(context: Context, files: Files, state: MonitorUiState, evidence: MonitorEvidence,
+                           includePsks: Boolean = true) {
         val geoSamples = evidence.samples
         val deviceSamples = evidence.radioSamples
         val receiverFixes = evidence.receiverFixes
@@ -454,6 +498,14 @@ object MonitorMission {
         // Section 3's observations and every name label share the same gate.
         val deviceSamplesByMac = deviceSamples.filterNot { it.mac in hidden }.groupBy { it.mac }
         val timelineEvents = MonitorReportContent.eventsWithoutHidden(evidence.events, hidden, hiddenSsidLabels)
+            // Upload variant: the timeline's luckyshot details lose the PSK
+            // too (it rides the details column like the kick reasons do).
+            .let { evs ->
+                if (includePsks) evs
+                else evs.map { e ->
+                    if (e.event == "luckyshot") e.copy(details = MonitorReportContent.timelineDetailsWithoutPsks(e.details)) else e
+                }
+            }
         val estimates = targetMacs.associateWith { MonitorLocalization.estimate(samplesByMac[it].orEmpty()) }
         val currentGuesses = state.devices.associate { it.first.mac to it.second }
         val vendors = runCatching { context.assets.open("oui.tsv").use { OuiTable.read(it) } }.getOrNull()
@@ -572,7 +624,7 @@ object MonitorMission {
             if (timelineEvents.any { it.event == "luckyshot" }) {
                 doc.heading("7", "Lucky shots")
                 doc.paragraph("Password attempts against handshakes captured on this mission.", muted = true)
-                doc.table(MonitorReportContent.luckyShotsTable(timelineEvents, clock))
+                doc.table(MonitorReportContent.luckyShotsTable(timelineEvents, clock, includePsks))
             }
             doc.heading("A", "Appendix A · Device details")
             doc.paragraph("Associations, probed network names, security and WPS fields, and why each device type was guessed.", muted = true)

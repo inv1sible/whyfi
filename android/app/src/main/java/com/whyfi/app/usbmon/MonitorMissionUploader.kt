@@ -42,12 +42,13 @@ object MonitorMissionUploader {
         com.google.gson.JsonParser.parseString(text).asJsonObject.get("detail").asString.trim().take(200).takeIf { it.isNotEmpty() }
     }.getOrNull()
 
-    suspend fun upload(mission: MonitorMission.Stored, backendUrl: String, token: String, includePcap: Boolean = true): String =
+    suspend fun upload(context: android.content.Context, mission: MonitorMission.Stored, backendUrl: String, token: String, includePcap: Boolean = true): String =
         withContext(Dispatchers.IO) {
             if (!mission.log.isFile) return@withContext "No mission log to upload."
             if (backendUrl.isBlank() || token.isBlank()) return@withContext "Configure backend URL and sensor token in Settings."
             val base = backendUrl.trimEnd('/') + "/api/v1/"
             val logCopy = java.io.File.createTempFile("mission-upload", ".jsonl")
+            var reportForUpload: java.io.File? = null
             try {
                 val logBytes = MonitorMission.copyLog(mission.log, logCopy) // scrubbed on copy
                 val client = OkHttpClient.Builder()
@@ -59,10 +60,14 @@ object MonitorMissionUploader {
                     .build().create(MonitorUploadApi::class.java)
                 fun part(name: String, file: java.io.File, fileName: String, mediaType: String) =
                     MultipartBody.Part.createFormData(name, fileName, RequestBody.create(MediaType.parse(mediaType), file))
+                // Upload variant of the report: found PSKs stay on the phone
+                // (review round 3) — a PSK-carrying mission uploads a PDF
+                // regenerated without the passwords.
+                reportForUpload = MonitorMission.uploadReport(context, mission)
                 val response = api.upload(
                     "Token $token",
                     RequestBody.create(MediaType.parse("text/plain"), mission.directory.name),
-                    mission.report.takeIf { it.isFile }?.let { part("report", it, "report.pdf", "application/pdf") },
+                    reportForUpload?.let { part("report", it, "report.pdf", "application/pdf") },
                     part("log", logCopy, "mission.jsonl", "application/x-ndjson"),
                     mission.pcap?.takeIf { includePcap && it.isFile }?.let { part("pcap", it, "capture.pcap", "application/vnd.tcpdump.pcap") },
                 )
@@ -74,6 +79,7 @@ object MonitorMissionUploader {
                 "Upload failed: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 logCopy.delete()
+                if (reportForUpload != null && reportForUpload != mission.report) reportForUpload.delete()
             }
         }
 }
