@@ -39,6 +39,7 @@ import com.whyfi.app.usbmon.AdapterStatus
 import com.whyfi.app.usbmon.MonitorMission
 import com.whyfi.app.usbmon.MonitorGeoSample
 import com.whyfi.app.usbmon.MonitorKick
+import com.whyfi.app.usbmon.MonitorHarvest
 import com.whyfi.app.usbmon.MonitorKickIntensity
 import com.whyfi.app.usbmon.MonitorKickMode
 import com.whyfi.app.usbmon.MonitorReceiverFix
@@ -119,6 +120,9 @@ data class MonitorUiState(
     val evilTwins: List<MonitorEvilTwin.Twin> = emptyList(),
     /** ⚡ The running continuous kick, or null when none is (KickState). */
     val kick: KickState? = null,
+    /** 🔑 The running (or just-finished, sticky result) harvest —
+     *  MonitorHarvest.HarvestState, or null when none is. */
+    val harvest: com.whyfi.app.usbmon.MonitorHarvest.HarvestState? = null,
 )
 
 /** Counts each new radio reading from a pinned transmitter exactly once. */
@@ -1289,6 +1293,74 @@ class ScanForegroundService : Service() {
         return frames
     }
 
+    // 🔑 Harvest (handshake harvest): kick the target pair and watch the
+    // native per-pair mask until the 4-way is crackable — or give up.
+    private var harvestJob: kotlinx.coroutines.Job? = null
+
+    /** 🔑 Starts a harvest: a continuous deauth kick (the same machinery as
+     *  ⚡) plus a watcher that stops it the moment the pair's handshake is
+     *  crackable. A broadcast target (empty client) watches every client of
+     *  the AP. A second start replaces the running harvest, like a kick.
+     *  Returns the kickStart code (≥ 0 = live). Authorized engagements
+     *  only — DISCLAIMER.md. */
+    fun harvestStart(target: MonitorKick.Target,
+                    timeoutMs: Long = MonitorHarvest.DEFAULT_TIMEOUT_MS): Int = synchronized(kickLock) {
+        harvestJob?.cancel()
+        val code = kickStart(target, MonitorKickMode.DEAUTH, MonitorKickIntensity.CONTINUOUS)
+        if (code >= 0) {
+            logMonitorEvent(HARVEST_START_EVENT,
+                "ap=${target.ap} client=${if (target.broadcast) "all" else target.client} timeout=${timeoutMs}")
+            val state = MonitorHarvest.HarvestState(target.ap, target.client, android.os.SystemClock.elapsedRealtime())
+            _monitorState.update { it.copy(harvest = state) }
+            harvestJob = serviceScope.launch {
+                while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    kotlinx.coroutines.delay(500)
+                    // The capture ended under us: kickStop's capture-end
+                    // path already closed the bookkeeping.
+                    if (!_monitorState.value.running) break
+                    val mask = harvestMask(target)
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - state.startedAtElapsedMs
+                    when (MonitorHarvest.decide(target, mask, elapsed, timeoutMs)) {
+                        MonitorHarvest.HarvestDecision.COMPLETE -> finishHarvest(state, "complete")
+                        MonitorHarvest.HarvestDecision.TIMEOUT -> finishHarvest(state, "timeout")
+                        MonitorHarvest.HarvestDecision.WAIT -> {}
+                    }
+                }
+            }
+        }
+        return code
+    }
+
+    /** 🔑 Explicit stop (user or a replacing action). */
+    fun harvestStop() = synchronized(kickLock) {
+        harvestJob?.cancel()
+        harvestJob = null
+        val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+        logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=user")
+        _monitorState.update { it.copy(kick = null, harvest = null) }
+        frames
+    }
+
+    private fun finishHarvest(state: MonitorHarvest.HarvestState, reason: String) {
+        harvestJob = null
+        val frames = runCatching { UsbMonitorNative.kickStop() }.getOrDefault(0)
+        logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=harvest")
+        logMonitorEvent(HARVEST_STOP_EVENT, "reason=$reason")
+        _monitorState.update { it.copy(kick = null, harvest = state.copy(result = reason)) }
+    }
+
+    /** The pair's mask: the target client's, or any client's for a BSS-wide
+     *  harvest (a whole-BSS kick may bounce several clients into re-handshakes). */
+    private fun harvestMask(target: MonitorKick.Target): Int? {
+        val devices = _monitorState.value.devices
+        return if (target.broadcast) {
+            devices.asSequence().mapNotNull { it.first.handshakes[target.ap] }
+                .reduceOrNull { a, b -> a or b }
+        } else {
+            devices.firstOrNull { it.first.mac == target.client }?.first?.handshakes?.get(target.ap)
+        }
+    }
+
     /** The recording passes go into while a scan runs (see RecordingStore). */
     @Volatile private var recordingId: String? = null
 
@@ -1598,6 +1670,12 @@ class ScanForegroundService : Service() {
 
         /** Mission log line for a continuous kick ending (user stop or the capture's end). */
         const val KICK_STOP_EVENT = "kick_stop"
+
+        /** Mission log line for a 🔑 harvest going live (kick + handshake watch). */
+        const val HARVEST_START_EVENT = "harvest_start"
+
+        /** Mission log line for a 🔑 harvest ending (complete or timeout). */
+        const val HARVEST_STOP_EVENT = "harvest_stop"
 
         /** Slice length for [interruptibleDelay] — the worst-case latency
          * between a remote stop arriving and the loop noticing. */
