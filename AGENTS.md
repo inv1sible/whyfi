@@ -229,6 +229,30 @@ credentials, or publish secrets.
   container is recreated even though the database itself already has the
   change. See MEMORY.md — this has already happened once.
 
+## Net ops UX conventions (maintainer-agreed 2026-12-30/31)
+
+- **All icons, always** — every row/card shows the full icon set
+  (map, ⚡, 👣, 🔑, 🪄, ⚠), greyed when not applicable; conditional
+  rendering (icons appearing/disappearing) reads as inconsistency. ⚠ is
+  always the LAST/rightmost icon and opens the row's info dialog.
+- **Live cards: two rows** — row 1 passive (favorite, hide, locate,
+  📶 channel focus, hunt), row 2 attacks (⚡ 🔑 🪄).
+- **No start dialogs** — tap starts, the icon spins, tap again stops.
+  The first active op of a session shows the authorized-engagements
+  toast once. Results (lucky shot, Pixie-Dust PIN/PSK) still open
+  dialogs with copy buttons.
+- **No favorite-on-attack** — the ★ alone toggles favorites.
+- **Favorites pin to the top** in Net ops, also under column-header sorts.
+- **The key workflow**: dimmed 🔑 = partial handshake (tap = harvest:
+  kick + catch, spinner while running), solid 🔑 = crackable (tap =
+  lucky shot). AP rows aggregate their clients' evidence (the native
+  export carries pairs on the client row only) — per-client masks with
+  a boolean crackable decision, never an OR-union.
+- **PCAP recording lives in the adapter Settings** (on by default), not
+  the bottom bar. The Updates control is the compact 📜/✋ toggle.
+- **Hidden APs are hidden everywhere** (Live AND Net ops), except in
+  the hidden-APs restore view.
+
 ## USB Monitor and assessment direction
 
 The Android USB Monitor feature currently receives frames only. It is

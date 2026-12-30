@@ -956,10 +956,9 @@ private fun MonitorWorkspace(
                     } else null,
                     kickable = { row -> !replaying && MonitorKick.target(row, kickAps) != null },
                     pixieEligible = { row -> LuckyShotUi.pixieDustEligible(row.first) },
-                    apMasks = buildMap {
+                    apMasks = buildMap<String, MutableList<Int>> {
                         for ((d, _) in displayDevices) for ((ap, mask) in d.handshakes) {
-                            val cur = (this[ap] ?: 0) or mask
-                            put(ap, cur)
+                            getOrPut(ap) { mutableListOf<Int>() }.add(mask)
                         }
                     },
                     onChannelFocus = { ch ->
@@ -1145,9 +1144,10 @@ private fun MonitorWorkspace(
                 modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             // Net ops: one unified device list. The multi-select filter menu
             // and the single search line sit below the table.
-            val apMasksForEvidence = buildMap {
-                for ((d, _) in displayDevices) for ((ap, mask) in d.handshakes) {
-                    put(ap, ((this[ap] ?: 0) or mask))
+            val apMasksForEvidence = buildMap<String, MutableList<Int>> {
+                val source = if (replaying) replayDevices else displayDevices
+                for ((d, _) in source) for ((ap, mask) in d.handshakes) {
+                    getOrPut(ap) { mutableListOf<Int>() }.add(mask)
                 }
             }
             val netOpsRows = MonitorNetOpsFilter.keep(
@@ -1695,7 +1695,7 @@ private fun LazyListScope.nearbyItems(
     /** 📶 Focus: capture only on the tapped device's channel. */
     onChannelFocus: (Int) -> Unit = {},
     /** Precomputed per-AP aggregated client-evidence masks (the AP 🔑). */
-    apMasks: Map<String, Int> = emptyMap(),
+    apMasks: Map<String, List<Int>> = emptyMap(),
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
     harvesting: Pair<String, String>? = null,
@@ -1736,7 +1736,7 @@ private fun LazyListScope.nearbyItems(
                 if (row.first.isAp) byBssid[row.first.mac].orEmpty() else emptyList(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
                 onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
-                    apMask = if (row.first.isAp) apMasks[row.first.mac] ?: 0 else 0,
+                    apMask = if (row.first.isAp) apMasks[row.first.mac] ?: emptyList() else emptyList(),
                     attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
@@ -1749,7 +1749,7 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(it, newest, false, onFavorite, sort = sort, showActivity = true,
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
                 onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
-                    apMask = if (it.first.isAp) apMasks[it.first.mac] ?: 0 else 0,
+                    apMask = if (it.first.isAp) apMasks[it.first.mac] ?: emptyList() else emptyList(),
                     attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
@@ -1762,7 +1762,7 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(ap, newest, false, onFavorite, byBssid[ap.first.mac].orEmpty(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
                 onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
-                    apMask = if (ap.first.isAp) apMasks[ap.first.mac] ?: 0 else 0,
+                    apMask = if (ap.first.isAp) apMasks[ap.first.mac] ?: emptyList() else emptyList(),
                     attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
@@ -1812,9 +1812,9 @@ private fun DeviceCard(
     pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     /** 📶 Focus: capture only on the tapped device's channel. */
     onChannelFocus: (Int) -> Unit = {},
-    /** An AP row's aggregated client-evidence mask (its own row carries
-     *  none — the native export is client-side). */
-    apMask: Int = 0,
+    /** An AP row's per-client evidence masks (its own row carries none —
+     *  the native export is client-side). */
+    apMask: List<Int> = emptyList(),
     /** Greyed state for the attack affordances when nothing is captured. */
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
@@ -1843,7 +1843,7 @@ private fun DeviceCard(
                 // actions (favorite, hide, locate, hunt); row 2 the attacks
                 // (⚡ 🔑 🪄) — greyed when not applicable, spinning while
                 // they run. No favorite-on-attack (the ★ alone toggles it).
-                val keyState = if (device.isAp) LuckyShotUi.apKeyState(device, apMask)
+                val keyState = if (device.isAp) LuckyShotUi.apKeyState(apMask)
                 else LuckyShotUi.keyState(device)
                 val kickSpinning = kicking != null &&
                     MonitorKickUi.rowIsActive(kicking.ap, kicking.client, device.mac)
@@ -2106,9 +2106,10 @@ private fun NetOpsTable(
     wpsRunning: com.whyfi.app.scan.WpsState? = null,
     /** ⚠ tap: the threat info dialog for this row. */
     onThreatInfo: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
-    /** Per-AP aggregated client-evidence masks from the UNFILTERED device
-     *  set (review: filters/search must never decide the evidence). */
-    apMasks: Map<String, Int> = emptyMap(),
+    /** Per-AP PER-CLIENT evidence masks from the pre-filter device set
+     *  (review: filters/search must never decide the evidence, and no
+     *  OR-collapsed union may synthesize a crackable pair). */
+    apMasks: Map<String, List<Int>> = emptyMap(),
     /** 🪄 tap: the Pixie-Dust info dialog (attack comes next round). */
     onPixie: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** The running harvest's (ap, client): its rows' 🔑 spins (null = none). */
@@ -2180,7 +2181,12 @@ private fun NetOpsTable(
                                 glyph = "⚡", alpha = if (kickEnabled && kickTarget != null) 1f else 0.4f,
                                 onClick = { onKick(row) }, spinner = spinning))
                         }
-                        if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
+                        // ALL icons on every live row, greyed when not
+                        // applicable — a consistent order across rows (user
+                        // 2026-12-31); 👣 dims without a co-travel trail.
+                        add(LeadingIcon(
+                            if (device.mac in coTravelNotes) "Travelling with us" else "No co-travel evidence",
+                            glyph = "👣", alpha = if (device.mac in coTravelNotes) 1f else 0.4f))
                         // 🔑 Handshake evidence: on a CLIENT its own pairs;
                         // on an AP the union of its clients' evidence (the
                         // native export carries pairs client-side — the bench
@@ -2188,9 +2194,9 @@ private fun NetOpsTable(
                         // crackable pair captured (tap = lucky shot — works
                         // live AND in replay), dimmed = partial (tap =
                         // harvest; on an AP that is the BSS-wide variant).
-                        val keyState = if (device.isAp) LuckyShotUi.apKeyState(device, apMasks[device.mac] ?: 0)
+                        val keyState = if (device.isAp) LuckyShotUi.apKeyState(apMasks[device.mac] ?: emptyList())
                         else LuckyShotUi.keyState(device)
-                        if (keyState != LuckyShotUi.KeyState.NONE) {
+                        run {
                             val complete = keyState == LuckyShotUi.KeyState.COMPLETE
                             // While this pair's harvest runs, the 🔑 spins
                             // (the ⚡ pattern, UX round 2).
@@ -2204,22 +2210,24 @@ private fun NetOpsTable(
                                 onClick = if (complete) ({ onLuckyShot(row) }) else ({ onHarvest(row) }),
                             ))
                         }
-                        // 🪄 WPS advertised and not locked: the Pixie-Dust
-                        // attack path exists (phase 2 — the mark only).
-                        // 🪄 on every AP row in the live view (user 2026-12-31:
-                        // attack icons always visible), greyed when the AP is
-                        // locked or no capture runs.
-                        // ⚠ LAST (user 2026-12-31) and clickable: the info
-                        // dialog with this row's threat notes.
-                        if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠",
-                            onClick = { onThreatInfo(row) }))
+                        // 🪄 on EVERY live row (user 2026-12-31: all icons,
+                        // consistent order) — greyed unless this is a
+                        // WPS-eligible AP with a capture running.
                         if (!replaying) add(LeadingIcon(
                             if (wpsRunning?.ap == device.mac) "Pixie-Dust running — tap to stop"
-                            else if (LuckyShotUi.pixieDustEligible(device)) "WPS advertised, not locked — Pixie-Dust attack"
-                            else "WPS — not advertised or setup-locked",
-                            glyph = "🪄", alpha = if (kickEnabled && LuckyShotUi.pixieDustEligible(device)) 1f else 0.4f,
+                            else if (device.isAp && LuckyShotUi.pixieDustEligible(device)) "WPS advertised, not locked — Pixie-Dust attack"
+                            else if (device.isAp) "WPS — not advertised or setup-locked"
+                            else "Pixie-Dust applies to access points",
+                            glyph = "🪄", alpha = if (device.isAp && kickEnabled && LuckyShotUi.pixieDustEligible(device)) 1f else 0.4f,
                             spinner = wpsRunning?.ap == device.mac,
                             onClick = { onPixie(row) }))
+                        // ⚠ LAST (user 2026-12-31: threats to the right) and
+                        // clickable: the info dialog with this row's notes.
+                        // Always shown, greyed without a threat mark.
+                        add(LeadingIcon(
+                            if (threatMark) "Threat near us" else "No threat mark",
+                            glyph = "⚠", alpha = if (threatMark) 1f else 0.4f,
+                            onClick = { onThreatInfo(row) }))
                     },
                     cells = listOf(
                         SniffedDevices.displayName(device, guess),

@@ -22,22 +22,16 @@ object LuckyShotUi {
      *  union so UF-HME's card/row carries the 🔑 its clients captured —
      *  the bench report). Tapping the AP's solid key runs the lucky shot
      *  (it filters by the AP's MAC); dimmed starts a BSS-wide harvest. */
-    fun apKeyState(ap: SniffedDevices.Device, devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>): KeyState {
-        // Per-client masks, then boolean aggregation (review): a UNION of
-        // two partial captures must not synthesize "complete" — one client's
-        // M1 plus another's M2 is not a crackable pair.
-        var anyEvidence = false
-        for ((d, _) in devices) {
-            val mask = d.handshakes[ap.mac] ?: continue
-            if (crackable(mask)) return KeyState.COMPLETE
-            anyEvidence = true
-        }
-        return if (anyEvidence) KeyState.PARTIAL else KeyState.NONE
-    }
+    fun apKeyState(ap: SniffedDevices.Device, devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>): KeyState =
+        apKeyState(devices.mapNotNull { (d, _) -> d.handshakes[ap.mac] })
 
-    fun apKeyState(ap: SniffedDevices.Device, mask: Int): KeyState = when {
-        crackable(mask) -> KeyState.COMPLETE
-        mask != 0 -> KeyState.PARTIAL
+    /** Per-CLIENT masks, boolean aggregation (review): a UNION of two
+     *  partial captures must not synthesize "complete" — one client's M1
+     *  plus another's M2 is not a crackable pair. COMPLETE only when a
+     *  single mask is crackable. */
+    fun apKeyState(masks: List<Int>): KeyState = when {
+        masks.any { crackable(it) } -> KeyState.COMPLETE
+        masks.any { it != 0 } -> KeyState.PARTIAL
         else -> KeyState.NONE
     }
 
