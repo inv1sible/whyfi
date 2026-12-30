@@ -1462,6 +1462,14 @@ class ScanForegroundService : Service() {
         // Associate (auth, then assoc) with retransmit.
         var authOk = false
         var assocOk = false
+        var phaseLogged = ""
+        fun logPhase(phase: String) {
+            if (phase != phaseLogged) {
+                phaseLogged = phase
+                logMonitorEvent(WPS_PHASE_EVENT, phase)
+            }
+        }
+        logPhase("auth sent")
         var pending: ByteArray? = com.whyfi.app.usbmon.WpsFrames.authReq(ourB, apB)
         var lastSend = 0L
         var step: com.whyfi.app.usbmon.WpsEnrollee.Step = com.whyfi.app.usbmon.WpsEnrollee.Step.Send(emptyList())
@@ -1486,6 +1494,7 @@ class ScanForegroundService : Service() {
                     if (st != null) {
                         if (st != 0) return com.whyfi.app.usbmon.WpsEnrollee.Step.Failed("Auth refused ($st)")
                         authOk = true
+                        logPhase("auth ok")
                         pending = com.whyfi.app.usbmon.WpsFrames.assocReq(ourB, apB, ssid,
                             ByteArray(16) { it.toByte() })
                         lastSend = 0
@@ -1496,12 +1505,14 @@ class ScanForegroundService : Service() {
                     if (st != null) {
                         if (st != 0) return com.whyfi.app.usbmon.WpsEnrollee.Step.Failed("Assoc refused ($st)")
                         assocOk = true
+                        logPhase("assoc ok")
                         pending = null
                         step = enrollee.start()
                     }
                 }
                 "eapol" -> if (assocOk) {
                     val payload = com.whyfi.app.usbmon.WpsFrames.eapolPayload(frame) ?: continue
+                    logPhase("eapol rx ${payload.size}B")
                     step = enrollee.onFrame(payload)
                 }
             }
@@ -1518,6 +1529,7 @@ class ScanForegroundService : Service() {
                 else -> {}
             }
         }
+        logPhase("timeout (last: $phaseLogged)")
         return com.whyfi.app.usbmon.WpsEnrollee.Step.Failed("Timeout")
     }
 
@@ -1886,6 +1898,10 @@ class ScanForegroundService : Service() {
 
         /** Mission log line for a 🪄 WPS try ending (pin/psk or reason). */
         const val WPS_RESULT_EVENT = "wps_result"
+
+        /** Mission log line for a 🪄 WPS exchange phase (bench diagnostics:
+         *  where a real AP stalls — auth/assoc/eapol progress). */
+        const val WPS_PHASE_EVENT = "wps_phase"
 
         /** Slice length for [interruptibleDelay] — the worst-case latency
          * between a remote stop arriving and the loop noticing. */
