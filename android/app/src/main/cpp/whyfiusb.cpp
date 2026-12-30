@@ -39,6 +39,7 @@
 #include "RadiotapBuilder.h"
 #include "TxMode.h"
 #include "KickFrames.h"
+#include "EapolKey.h"
 #include "sta/Dot11.h"
 
 namespace {
@@ -246,6 +247,14 @@ struct Device {
 };
 
 std::map<uint64_t, Device> g_devices;  // guarded by g_sets_mu
+
+// WPA 4-way handshake evidence (whyfi "handshake harvest",
+// docs/superpowers/specs/2026-12-30-handshake-harvest-design.md):
+// per client MAC the AP MACs with a mask of the 4-way messages seen
+// (bit 0 = M1 .. bit 3 = M4, EapolKey.h numbering) and any PMKID an M1
+// carried. Group-key frames (no pairwise bit) never touch these.
+std::map<std::string, std::map<std::string, uint8_t>> g_eapol_pairs;
+std::map<std::string, std::map<std::string, std::string>> g_eapol_pmkids;
 long long g_start_ms = 0;
 
 long long nowMs() {
@@ -674,6 +683,25 @@ void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
     } else if (type == 2) {
         g_stats[DATA]++;
         if (isEapolKey(d, n)) g_stats[EAPOL_KEY_FRAMES]++;
+        // Pairwise 4-way message tracking (handshake harvest): client = the
+        // STA, AP = the other side; ToDS carries client->AP, FromDS the
+        // reverse. WDS/4-address frames (ds == 3) skip: the pair is unclear.
+        const EapolView ev = eapolOfFrame(d, n);
+        const int msg = ev.msg ? eapolKeyMsg(ev.keyInfo) : 0;
+        if (msg > 0 && (fc1 & 0x3) != 0x3) {
+            const uint8_t *cl = (fc1 & 0x3) == 0x1 ? addr2 : addr1;
+            const uint8_t *ap = (fc1 & 0x3) == 0x1 ? addr1 : addr2;
+            const std::string clS = mac(cl), apS = mac(ap);
+            g_eapol_pairs[clS][apS] |= static_cast<uint8_t>(1 << (msg - 1));
+            if (msg == 1) {
+                uint8_t pm[16];
+                if (eapolPmkidFromM1(ev.msg, ev.len, pm)) {
+                    char hex[33];
+                    for (int i = 0; i < 16; i++) std::snprintf(hex + i * 2, 3, "%02x", pm[i]);
+                    g_eapol_pmkids[clS][apS] = hex;
+                }
+            }
+        }
         const int ds = fc1 & 0x3;
         const long long len = static_cast<long long>(n);
         if (ds == 0x1 && isUnicast(addr2)) {  // ToDS: client addr2 -> AP addr1
@@ -713,6 +741,8 @@ void resetStats() {
     g_clients.clear();
     g_bfi_links.clear();
     g_devices.clear();
+    g_eapol_pairs.clear();
+    g_eapol_pmkids.clear();
     {
         std::lock_guard<std::mutex> tl(g_threat_mu);
         g_threat_buf.clear();
@@ -1162,7 +1192,27 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_devices(JNIEnv *env, jobject) {
                    dv.wpsModelNumber + '\t' + dv.wpsSerial + '\t' + dv.wpsConfigMethods + '\t' +
                    dv.wpsState + '\t' + dv.wpsLocked + '\t' + dv.security + '\t' + dv.akms + '\t' +
                    dv.pairwiseCiphers + '\t' + dv.groupCipher + '\t' + dv.pmf + '\t' +
-                   std::to_string(dv.annCh) + '\n';
+                   std::to_string(dv.annCh) + '\t';
+            // Handshake-harvest columns (client rows): "ap:mask" pairs and
+            // "ap:pmkidhex" pairs — empty when this MAC exchanged no
+            // pairwise EAPOL-Key frames. SniffedDevices.parse keeps the
+            // column order; group-key frames never appear here.
+            {
+                std::string pairs, pmkids;
+                const auto pit = g_eapol_pairs.find(keyMac(k));
+                if (pit != g_eapol_pairs.end())
+                    for (const auto &[ap, mask] : pit->second) {
+                        if (!pairs.empty()) pairs += ',';
+                        pairs += ap + ':' + std::to_string(mask);
+                    }
+                const auto mit = g_eapol_pmkids.find(keyMac(k));
+                if (mit != g_eapol_pmkids.end())
+                    for (const auto &[ap, pmkid] : mit->second) {
+                        if (!pmkids.empty()) pmkids += ',';
+                        pmkids += ap + ':' + pmkid;
+                    }
+                out += pairs + '\t' + pmkids + '\n';
+            }
         }
     }
     // NewStringUTF wants modified UTF-8; clean() already reduced names to
