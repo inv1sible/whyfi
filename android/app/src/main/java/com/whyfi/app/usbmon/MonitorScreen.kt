@@ -1354,8 +1354,8 @@ private fun MonitorWorkspace(
                         target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow).lines.forEach {
                             Text(it, style = MaterialTheme.typography.bodyMedium)
                         }
-                    if (dialogKind == MonitorOpDialog.Kind.PIXIE && state.wps?.phase == "done") {
-                        val w = state.wps
+                    if (dialogKind == MonitorOpDialog.Kind.PIXIE) {
+                        val w = state.wps?.takeIf { it.ap == dialogTarget.ap && it.phase == "done" }
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                         w?.pin?.let { pin -> Text("PIN: $pin", style = MaterialTheme.typography.bodyMedium) }
                         w?.psk?.let { psk -> Text("Wi-Fi password: $psk", style = MaterialTheme.typography.bodyMedium) }
@@ -1405,12 +1405,18 @@ private fun MonitorWorkspace(
                                 if (running) withContext(Dispatchers.IO) { service?.wpsStop() }
                                 else {
                                     val ap = displayDevices.firstOrNull { it.first.mac == dialogTarget.ap }?.first
-                                    val code = withContext(Dispatchers.IO) {
-                                        service?.wpsStart(dialogTarget.ap, ap?.ssid.orEmpty(), ap?.announcedChannel ?: 0)
-                                    } ?: -1
-                                    if (code != 0) Toast.makeText(context,
-                                        "Pixie-Dust needs a running capture with the adapter",
-                                        Toast.LENGTH_SHORT).show()
+                                    if (ap == null || ap.ssid.isBlank() || ap.announcedChannel <= 0) {
+                                        Toast.makeText(context,
+                                            "Pixie-Dust needs the AP's SSID and channel — wait until it is heard",
+                                            Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val code = withContext(Dispatchers.IO) {
+                                            service?.wpsStart(dialogTarget.ap, ap.ssid, ap.announcedChannel)
+                                        } ?: -1
+                                        if (code != 0) Toast.makeText(context,
+                                            "Pixie-Dust needs a running capture with the adapter",
+                                            Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                         }
                     }
@@ -1944,14 +1950,20 @@ internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): Lis
 )
 
 /** The dialog's op result, but only when it belongs to the dialog's own
- *  target — a sticky result from ANOTHER pair must not leak in (review). */
-internal fun opResult(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): String? =
-    if (kind != MonitorOpDialog.Kind.HARVEST) null
-    else state.harvest?.takeIf { it.ap == target.ap && it.client == target.client }?.result
+ *  target — a sticky result from ANOTHER AP/pair must not leak in (review). */
+internal fun opResult(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): String? = when (kind) {
+    MonitorOpDialog.Kind.HARVEST ->
+        state.harvest?.takeIf { it.ap == target.ap && it.client == target.client }?.result
+    MonitorOpDialog.Kind.PIXIE ->
+        state.wps?.takeIf { it.ap == target.ap }?.let { w ->
+            if (w.phase == "done") "done" else w.error ?: w.phase
+        }
+    else -> null
+}
 
-/** Is the dialog's op the currently running one? (kick state or the
- *  harvest watcher; PIXIE never runs yet.) */
-private fun opRunning(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): Boolean {
+/** Is the dialog's op the currently running one? (kick state, the harvest
+ *  watcher, or this AP's WPS exchange.) */
+internal fun opRunning(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): Boolean {
     if (kind == MonitorOpDialog.Kind.KICK) {
         val k = state.kick ?: return false
         return k.ap == target.ap && k.client == target.client
@@ -1959,6 +1971,10 @@ private fun opRunning(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, st
     if (kind == MonitorOpDialog.Kind.HARVEST) {
         val h = state.harvest ?: return false
         return h.result == null && h.ap == target.ap && h.client == target.client
+    }
+    if (kind == MonitorOpDialog.Kind.PIXIE) {
+        val w = state.wps ?: return false
+        return w.ap == target.ap && w.phase != "done"
     }
     return false
 }
