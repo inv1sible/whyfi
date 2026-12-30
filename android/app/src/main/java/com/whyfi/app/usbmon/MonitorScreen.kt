@@ -956,6 +956,12 @@ private fun MonitorWorkspace(
                     } else null,
                     kickable = { row -> !replaying && MonitorKick.target(row, kickAps) != null },
                     pixieEligible = { row -> LuckyShotUi.pixieDustEligible(row.first) },
+                    apMasks = buildMap {
+                        for ((d, _) in displayDevices) for ((ap, mask) in d.handshakes) {
+                            val cur = (this[ap] ?: 0) or mask
+                            put(ap, cur)
+                        }
+                    },
                     onChannelFocus = { ch ->
                         // Focus the capture on one channel: the workspace
                         // channel set becomes just it (the Channels control
@@ -1682,6 +1688,8 @@ private fun LazyListScope.nearbyItems(
     pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     /** 📶 Focus: capture only on the tapped device's channel. */
     onChannelFocus: (Int) -> Unit = {},
+    /** Precomputed per-AP aggregated client-evidence masks (the AP 🔑). */
+    apMasks: Map<String, Int> = emptyMap(),
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
     harvesting: Pair<String, String>? = null,
@@ -1721,7 +1729,9 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(row, newest, true, onFavorite,
                 if (row.first.isAp) byBssid[row.first.mac].orEmpty() else emptyList(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                    apMask = if (row.first.isAp) apMasks[row.first.mac] ?: 0 else 0,
+                    attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
         item(key = "div-favorites") { HorizontalDivider() }
@@ -1732,7 +1742,9 @@ private fun LazyListScope.nearbyItems(
         items(unassociated.distinctBy { it.first.mac }, key = { "una:" + it.first.mac }) {
             DeviceCard(it, newest, false, onFavorite, sort = sort, showActivity = true,
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                    apMask = if (it.first.isAp) apMasks[it.first.mac] ?: 0 else 0,
+                    attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
     }
@@ -1743,7 +1755,9 @@ private fun LazyListScope.nearbyItems(
         items(aps.distinctBy { it.first.mac }, key = { "ap:" + it.first.mac }) { ap ->
             DeviceCard(ap, newest, false, onFavorite, byBssid[ap.first.mac].orEmpty(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                    apMask = if (ap.first.isAp) apMasks[ap.first.mac] ?: 0 else 0,
+                    attacksReady = attacksReady,
                     kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
     }
@@ -1792,6 +1806,9 @@ private fun DeviceCard(
     pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     /** 📶 Focus: capture only on the tapped device's channel. */
     onChannelFocus: (Int) -> Unit = {},
+    /** An AP row's aggregated client-evidence mask (its own row carries
+     *  none — the native export is client-side). */
+    apMask: Int = 0,
     /** Greyed state for the attack affordances when nothing is captured. */
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
@@ -1820,7 +1837,8 @@ private fun DeviceCard(
                 // actions (favorite, hide, locate, hunt); row 2 the attacks
                 // (⚡ 🔑 🪄) — greyed when not applicable, spinning while
                 // they run. No favorite-on-attack (the ★ alone toggles it).
-                val keyState = LuckyShotUi.keyState(device)
+                val keyState = if (device.isAp) LuckyShotUi.apKeyState(device, apMask)
+                else LuckyShotUi.keyState(device)
                 val kickSpinning = kicking != null &&
                     MonitorKickUi.rowIsActive(kicking.ap, kicking.client, device.mac)
                 val harvestSpinning = harvesting != null &&
@@ -1922,7 +1940,8 @@ private fun DeviceCard(
                     Text("Associated stations (${stations.size})", style = MaterialTheme.typography.labelLarge)
                     stations.sortedWith(if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, LocalSeenSpans.current)).forEach {
                         DeviceCard(it, newest, it.first.mac in favorites, onFavorite, sort = sort,
-                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus, attacksReady = attacksReady,
+                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                            attacksReady = attacksReady,
                             kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning,
                             onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate)
                     }
@@ -2097,6 +2116,7 @@ private fun NetOpsTable(
     val newest = referenceMs ?: rows.filter { deviceStatus[it.first.mac] != "Recorded" }.maxOfOrNull { it.first.lastMs } ?: 0
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DataTable(
+            isPinned = { it.key in favorites },
             columns = listOf(
                 TableColumn("Device", 150.dp),
                 TableColumn("MAC", 150.dp),
@@ -2152,12 +2172,15 @@ private fun NetOpsTable(
                                 onClick = { onKick(row) }, spinner = spinning))
                         }
                         if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
-                        // 🔑 Handshake evidence on this client: solid = a
+                        // 🔑 Handshake evidence: on a CLIENT its own pairs;
+                        // on an AP the union of its clients' evidence (the
+                        // native export carries pairs client-side — the bench
+                        // "no key on the UF-HME row" report). Solid = a
                         // crackable pair captured (tap = lucky shot — works
-                        // live AND in replay, which reads the replayed
-                        // mission's PCAP), dimmed = partial (tap = harvest
-                        // via kick, live only — in replay it toasts).
-                        val keyState = LuckyShotUi.keyState(device)
+                        // live AND in replay), dimmed = partial (tap =
+                        // harvest; on an AP that is the BSS-wide variant).
+                        val keyState = if (device.isAp) LuckyShotUi.apKeyState(device, devices)
+                        else LuckyShotUi.keyState(device)
                         if (keyState != LuckyShotUi.KeyState.NONE) {
                             val complete = keyState == LuckyShotUi.KeyState.COMPLETE
                             // While this pair's harvest runs, the 🔑 spins

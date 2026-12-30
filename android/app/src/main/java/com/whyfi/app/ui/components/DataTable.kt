@@ -143,6 +143,9 @@ fun DataTable(
     rows: List<DataTableRow>,
     modifier: Modifier = Modifier,
     showBadgeColumn: Boolean = true,
+    /** Rows this predicate reports stay at the top even under a header
+     *  column sort (Net ops favorites, user 2026-12-31). */
+    isPinned: (DataTableRow) -> Boolean = { false },
     /** Off for short lists (cellular) where a search box only takes room. */
     showSearch: Boolean = true,
 ) {
@@ -174,7 +177,9 @@ fun DataTable(
         .let { filtered ->
             val active = sort ?: return@let filtered
             val compared = filtered.sortedWith { a, b ->
-                naturalCompare(
+                val pin = (if (isPinned(b)) 1 else 0) - (if (isPinned(a)) 1 else 0)
+                if (pin != 0) pin
+                else naturalCompare(
                     a.cells.getOrElse(active.columnIndex) { "" },
                     b.cells.getOrElse(active.columnIndex) { "" },
                 )

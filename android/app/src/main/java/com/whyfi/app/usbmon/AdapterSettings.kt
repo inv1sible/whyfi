@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
@@ -29,6 +30,49 @@ import com.whyfi.app.ui.ServerConnectionSection
 import com.whyfi.app.ui.CrashLogSection
 import com.whyfi.app.ui.ScanLogSection
 import com.whyfi.app.update.AppUpdateSettings
+
+/** 🔑 Lucky-shot wordlist management (handshake harvest). The built-in list
+ *  ships in assets/luckyshot_wordlist.txt; these words are tried after it
+ *  and after the SSID-derived mutations. */
+@Composable
+internal fun LuckyShotSection(settingsRepository: SettingsRepository) {
+    val context = LocalContext.current
+    var userWords by remember { mutableStateOf(settingsRepository.luckyShotUserWords) }
+    var saved by remember { mutableStateOf<String?>(null) }
+    val builtinCount = remember {
+        runCatching {
+            context.assets.open("luckyshot_wordlist.txt").bufferedReader().readLines()
+                .count { it.isNotBlank() }
+        }.getOrDefault(0)
+    }
+    SettingsSection(
+        "🔑 Lucky shot",
+        "Password guesses for captured handshakes · built-in $builtinCount + yours",
+    ) {
+        Text(
+            "When Net ops shows a 🔑 on a device, its Wi-Fi handshake was captured and can be " +
+                "cracked offline (a lucky shot, wifite-style). The phone tries the built-in " +
+                "wordlist, then the words below, then guesses derived from the network's name. " +
+                "One word per line; nothing is sent to the server.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = userWords,
+            onValueChange = { userWords = it },
+            label = { Text("Your words (one per line)") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+        )
+        Button(onClick = {
+            settingsRepository.luckyShotUserWords = userWords
+            saved = "Saved."
+        }) {
+            Text("Save words")
+        }
+        saved?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
 
 /** Settings that only concern the external USB adapter, shown in the
  * adapter workspace's Settings tab, folded like the phone's (SettingsSection). */

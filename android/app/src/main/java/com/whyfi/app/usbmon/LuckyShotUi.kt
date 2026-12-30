@@ -17,6 +17,26 @@ object LuckyShotUi {
         else -> KeyState.NONE
     }
 
+    /** An AP's key state, aggregated from its clients' evidence (the
+     *  native export carries pairs on the CLIENT row; the AP row shows the
+     *  union so UF-HME's card/row carries the 🔑 its clients captured —
+     *  the bench report). Tapping the AP's solid key runs the lucky shot
+     *  (it filters by the AP's MAC); dimmed starts a BSS-wide harvest. */
+    fun apKeyState(ap: SniffedDevices.Device, devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>): KeyState {
+        var mask = 0
+        for ((d, _) in devices) {
+            d.handshakes[ap.mac]?.let { mask = mask or it }
+        }
+        return apKeyState(ap, mask)
+    }
+
+    fun apKeyState(ap: SniffedDevices.Device, mask: Int): KeyState = when {
+        (mask and (SniffedDevices.HS_M1 or SniffedDevices.HS_M2)) == (SniffedDevices.HS_M1 or SniffedDevices.HS_M2) ||
+            (mask and (SniffedDevices.HS_M2 or SniffedDevices.HS_M3)) == (SniffedDevices.HS_M2 or SniffedDevices.HS_M3) -> KeyState.COMPLETE
+        mask != 0 -> KeyState.PARTIAL
+        else -> KeyState.NONE
+    }
+
     /** 🪄 APs where the Pixie-Dust attack path exists (WPS advertised and
      *  not setup-locked). The attack itself is phase 2 — this only marks. */
     fun pixieDustEligible(d: SniffedDevices.Device): Boolean =
