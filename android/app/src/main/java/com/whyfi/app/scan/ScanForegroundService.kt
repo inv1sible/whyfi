@@ -1240,14 +1240,14 @@ class ScanForegroundService : Service() {
         // A newer kick owns the stop bookkeeping: cancel a pending one-shot's
         // delayed stop so it can never kill this kick instead of its own.
         oneshotStopJob?.cancel()
-        // …and a running 🔑 harvest watcher: it would otherwise race this
-        // kick's state (review 2026-12-30). harvestStart re-arms its own
-        // watcher after this returns.
-        harvestJob?.cancel()
-        harvestJob = null
         val code = runCatching { UsbMonitorNative.kickStart(target.ap, target.client, mode.native, intensity.native) }
             .getOrDefault(-1)
         if (code >= 0) {
+            // The new kick owns the radio: end any running 🔑 harvest watcher
+            // (it would race this kick's state — review 2026-12-30). Only on
+            // success: a failed replacement must leave the old harvest armed.
+            harvestJob?.cancel()
+            harvestJob = null
             // A replaced kick's stop precedes the new start in the timeline —
             // the old loop's frames survive only in this one-shot read.
             val replaced = runCatching { UsbMonitorNative.kickReplaced() }.getOrDefault(0)
