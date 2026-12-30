@@ -224,8 +224,14 @@ internal object MonitorReportContent {
                     return if (i >= 0) e.details.substring(i + key.length) else null
                 }
                 val pin = afterLast(" pin=")?.let { Regex("^\\d+(?= |$)").find(it)?.value }
-                val psk = if (isWps) afterLast(" psk=")?.substringBefore(' ')
-                else afterLast("result=found psk=")
+                // The producer's order is pin then psk: a wps psk is real
+                // only when it sits AFTER the last pin (review round 3 — an
+                // SSID's ' psk=' cannot follow the producer's pin).
+                val psk = if (isWps) {
+                    val pinI = e.details.lastIndexOf(" pin=")
+                    val pskI = e.details.lastIndexOf(" psk=")
+                    if (pinI >= 0 && pskI > pinI) e.details.substring(pskI + 5).substringBefore(' ') else null
+                } else afterLast("result=found psk=")
                 val outcome = when {
                     isWps -> when {
                         psk != null && includePsks -> "🪄 PIN ${pin ?: "?"} · password: $psk"

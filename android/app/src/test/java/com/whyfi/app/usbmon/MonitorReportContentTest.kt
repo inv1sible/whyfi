@@ -199,6 +199,17 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun wpsPskAbsentWhenOnlyTheSsidHasOne() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Evil psk=spoofed pin=12345670 reason=timeout"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        assertTrue(table.rows[0][3].contains("12345670"))
+        assertTrue(!table.rows[0][3].contains("spoofed"))
+        assertTrue(!table.rows[0][3].contains("password"))
+    }
+
+    @Test
     fun ssidCannotForgeEvenWithFullKeySequence() {
         val events = listOf(
             MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Evil pin=11111111 psk=spoofed pin=12345670 psk=real-psk"),

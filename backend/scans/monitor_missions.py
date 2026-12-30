@@ -84,10 +84,18 @@ def parse_lucky_shots(log_field):
                     i = details.rfind(key)
                     return details[i + len(key):] if i >= 0 else None
 
-                raw_psk = after_last("result=found psk=") if not is_wps else after_last(" psk=")
-                if is_wps and raw_psk is not None:
-                    m = re.match(r"\S+", raw_psk)
-                    raw_psk = m.group(0) if m else None
+                if is_wps:
+                    # The producer's order is pin then psk: a psk is real only
+                    # when it sits AFTER the last pin (review round 3 — an
+                    # SSID's ' psk=' cannot follow the producer's pin).
+                    pin_i = details.rfind(" pin=")
+                    psk_i = details.rfind(" psk=")
+                    raw_psk = None
+                    if pin_i >= 0 and psk_i > pin_i:
+                        m = re.match(r"\S+", details[psk_i + 5:])
+                        raw_psk = m.group(0) if m else None
+                else:
+                    raw_psk = after_last("result=found psk=")
                 shot = {
                     "at_ms": row.get("at_ms"),
                     "ap": grab(_LUCKYSHOT_AP),
