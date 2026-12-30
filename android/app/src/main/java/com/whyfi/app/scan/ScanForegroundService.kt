@@ -1388,10 +1388,16 @@ class ScanForegroundService : Service() {
     // refuses kickStart while armed (the review discipline).
     private var wpsJob: kotlinx.coroutines.Job? = null
     private var wpsOurMac: String = ""
+    /** Session generation (review): a replaced or stopped run's coroutine
+     *  must neither disarm the NEW session's native arm nor overwrite the
+     *  newer sticky result. */
+    private val wpsGen = java.util.concurrent.atomic.AtomicLong(0)
 
     fun wpsStart(ap: String, ssid: String, channel: Int): Int = synchronized(kickLock) {
         if (!_monitorState.value.running) return@synchronized -1
         harvestStop()
+        wpsJob?.cancel()  // its finally checks the generation; it disarms nothing
+        val gen = wpsGen.incrementAndGet()
         val arm = runCatching { UsbMonitorNative.wpsArm(ap, wpsOurMac(), channel) }.getOrDefault(-1)
         if (arm != 0) return@synchronized -1
         logMonitorEvent(WPS_START_EVENT, "ap=$ap ssid=$ssid channel=$channel our=${wpsOurMac()}")
@@ -1399,15 +1405,16 @@ class ScanForegroundService : Service() {
         val ourMac = wpsOurMac()
         wpsJob = serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                runWps(ap, ssid, ourMac)
+                runWps(ap, ssid, ourMac, gen)
             } finally {
-                runCatching { UsbMonitorNative.wpsDisarm() }
+                if (wpsGen.get() == gen) runCatching { UsbMonitorNative.wpsDisarm() }
             }
         }
         return@synchronized 0
     }
 
     fun wpsStop() = synchronized(kickLock) {
+        wpsGen.incrementAndGet()  // stale runs disarm/overwrite nothing
         wpsJob?.cancel()
         wpsJob = null
         runCatching { UsbMonitorNative.wpsDisarm() }
@@ -1447,7 +1454,7 @@ class ScanForegroundService : Service() {
 
     /** One EAP exchange: associate, then pump the enrollee to its
      *  conclusion. Retransmits the pending frame every 2 s; 30 s budget. */
-    private suspend fun wpsExchange(enrollee: com.whyfi.app.usbmon.WpsEnrollee, ap: String, our: String): com.whyfi.app.usbmon.WpsEnrollee.Step {
+    private suspend fun wpsExchange(enrollee: com.whyfi.app.usbmon.WpsEnrollee, ap: String, our: String, ssid: String): com.whyfi.app.usbmon.WpsEnrollee.Step {
         val apB = macBytes(ap)
         val ourB = macBytes(our)
         fun send(f: ByteArray) = wpsSend(f)
@@ -1479,7 +1486,7 @@ class ScanForegroundService : Service() {
                     if (st != null) {
                         if (st != 0) return com.whyfi.app.usbmon.WpsEnrollee.Step.Failed("Auth refused ($st)")
                         authOk = true
-                        pending = com.whyfi.app.usbmon.WpsFrames.assocReq(ourB, apB, _monitorState.value.wps?.ssid.orEmpty(),
+                        pending = com.whyfi.app.usbmon.WpsFrames.assocReq(ourB, apB, ssid,
                             ByteArray(16) { it.toByte() })
                         lastSend = 0
                     }
@@ -1514,27 +1521,28 @@ class ScanForegroundService : Service() {
         return com.whyfi.app.usbmon.WpsEnrollee.Step.Failed("Timeout")
     }
 
-    private suspend fun runWps(ap: String, ssid: String, our: String) {
+    private suspend fun runWps(ap: String, ssid: String, our: String, gen: Long) {
         fun setPhase(phase: String, pin: String? = null, psk: String? = null) {
             _monitorState.update { it.copy(wps = WpsState(ap, ssid, phase, pin, psk)) }
         }
         setPhase("probe")
-        val probe = wpsExchange(com.whyfi.app.usbmon.WpsEnrollee(macBytes(our), macBytes(ap), ssid), ap, our)
+        val probe = wpsExchange(com.whyfi.app.usbmon.WpsEnrollee(macBytes(our), macBytes(ap), ssid), ap, our, ssid)
         val material = (probe as? com.whyfi.app.usbmon.WpsEnrollee.Step.ProbeDone)?.material
-            ?: return finishWps(ap, ssid, (probe as? com.whyfi.app.usbmon.WpsEnrollee.Step.Failed)?.reason ?: "probe failed")
+            ?: return finishWps(ap, ssid, (probe as? com.whyfi.app.usbmon.WpsEnrollee.Step.Failed)?.reason ?: "probe failed", gen = gen)
         val first = com.whyfi.app.usbmon.WpsPixie.recoverHalf(material, material.rHash1, material.rSNonce1)
-            ?: return finishWps(ap, ssid, "first PIN half not recoverable")
+            ?: return finishWps(ap, ssid, "first PIN half not recoverable", gen = gen)
         setPhase("second half")
-        val half = wpsExchange(com.whyfi.app.usbmon.WpsEnrollee(macBytes(our), macBytes(ap), ssid, knownFirstHalf = first), ap, our)
+        val half = wpsExchange(com.whyfi.app.usbmon.WpsEnrollee(macBytes(our), macBytes(ap), ssid, knownFirstHalf = first), ap, our, ssid)
         val pin = (half as? com.whyfi.app.usbmon.WpsEnrollee.Step.PinDone)?.pin
-            ?: return finishWps(ap, ssid, (half as? com.whyfi.app.usbmon.WpsEnrollee.Step.Failed)?.reason ?: "second half failed")
+            ?: return finishWps(ap, ssid, (half as? com.whyfi.app.usbmon.WpsEnrollee.Step.Failed)?.reason ?: "second half failed", gen = gen)
         setPhase("full run", pin = pin)
-        val done = wpsExchange(com.whyfi.app.usbmon.WpsEnrollee(macBytes(our), macBytes(ap), ssid, knownPin = pin), ap, our)
+        val done = wpsExchange(com.whyfi.app.usbmon.WpsEnrollee(macBytes(our), macBytes(ap), ssid, knownPin = pin), ap, our, ssid)
         val psk = (done as? com.whyfi.app.usbmon.WpsEnrollee.Step.Finished)?.psk
-        finishWps(ap, ssid, null, pin, psk)
+        finishWps(ap, ssid, (done as? com.whyfi.app.usbmon.WpsEnrollee.Step.Failed)?.reason, pin, psk, gen = gen)
     }
 
-    private fun finishWps(ap: String, ssid: String, error: String?, pin: String? = null, psk: String? = null) {
+    private fun finishWps(ap: String, ssid: String, error: String?, pin: String? = null, psk: String? = null, gen: Long? = null) {
+        if (gen != null && wpsGen.get() != gen) return  // a newer run owns the state
         logMonitorEvent(WPS_RESULT_EVENT,
             "ap=$ap ssid=$ssid" + (pin?.let { " pin=$it" } ?: "") + (psk?.let { " psk=$it" } ?: "") +
                 (error?.let { " reason=$it" } ?: ""))
