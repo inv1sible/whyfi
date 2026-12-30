@@ -1,0 +1,159 @@
+package com.whyfi.app.usbmon
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import java.io.ByteArrayOutputStream
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import org.junit.Test
+
+/** LuckyShot core: EAPOL extraction from a classic PCAP + offline PSK crack.
+ *  The synthetic 4-way mirrors the host-validated algorithm
+ *  (PBKDF2-HMAC-SHA1 x4096 -> PRF-512 -> KCK -> HMAC-SHA1 over the MIC-zeroed
+ *  M2). Layout offsets are pinned again against real frames in Task 4. */
+class LuckyShotTest {
+
+    private val ssid = "TestNet"
+    private val psk = "correct horse battery staple"
+    private val ap = byteArrayOf(0x02, 0, 0, 0, 0, 1)
+    private val client = byteArrayOf(0x06, 0, 0, 0, 0, 2)
+    private val anonce = ByteArray(32) { it.toByte() }
+    private val snonce = ByteArray(32) { (it + 32).toByte() }
+
+    // ---- synthetic 4-way builder (test utility) ----
+
+    private fun hmacSha1(key: ByteArray, data: ByteArray): ByteArray =
+        Mac.getInstance("HmacSHA1").apply { init(SecretKeySpec(key, "HmacSHA1")) }
+            .doFinal(data)
+
+    private fun cmpB(a: ByteArray, b: ByteArray): Int {
+        for (i in 0 until minOf(a.size, b.size)) {
+            val x = a[i].toInt() and 0xff
+            val y = b[i].toInt() and 0xff
+            if (x != y) return x - y
+        }
+        return a.size - b.size
+    }
+
+    private fun minB(a: ByteArray, b: ByteArray) = if (cmpB(a, b) < 0) a else b
+    private fun maxB(a: ByteArray, b: ByteArray) = if (cmpB(a, b) < 0) b else a
+
+    private fun kck(): ByteArray {
+        // PBKDF2 is not needed to BUILD the frames: derive PMK via PBKDF2
+        // so the whole chain is the real one.
+        val pmk = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1")
+            .generateSecret(javax.crypto.spec.PBEKeySpec(psk.toCharArray(), ssid.toByteArray(), 4096, 256))
+            .encoded
+        val a = minB(ap, client)
+        val c = maxB(ap, client)
+        val n1 = minB(anonce, snonce)
+        val n2 = maxB(anonce, snonce)
+        var r = ByteArray(0)
+        var i = 0
+        while (r.size < 64) {
+            r += hmacSha1(pmk, byteArrayOf(i.toByte()) + "Pairwise key expansion".toByteArray() + a + c + n1 + n2)
+            i++
+        }
+        return r.copyOf(16)
+    }
+
+    private fun eapolKey(keyInfo: Int, nonce: ByteArray, mic: ByteArray): ByteArray {
+        val body = ByteArray(95)
+        body[0] = 2                                   // descriptor
+        body[1] = ((keyInfo shr 8) and 0xff).toByte() // key info (big-endian)
+        body[2] = (keyInfo and 0xff).toByte()
+        body[3] = 0                                   // key length
+        // replay counter [3..10] stays zero; the body starts after the 4-byte
+        // EAPOL header, so msg offset X sits at body[X - 4].
+        nonce.copyInto(body, 17 - 4)                 // nonce  msg[17..48]
+        // IV 49..64, RSC 65..72, reserved 73..80 stay zero
+        mic.copyInto(body, 81 - 4)                   // MIC    msg[81..96]
+        body[93] = 0                                  // key data length
+        body[94] = 0
+        return byteArrayOf(2, 3) + byteArrayOf(((95 shr 8) and 0xff).toByte(), (95 and 0xff).toByte()) + body
+    }
+
+    private fun qosDataFrame(toDs: Boolean, src: ByteArray, dst: ByteArray, payload: ByteArray): ByteArray {
+        val fc0 = 0x88.toByte()
+        val fc1 = (if (toDs) 0x01 else 0x02).toByte()
+        val hdr = ByteArray(26)
+        hdr[0] = fc0; hdr[1] = fc1
+        dst.copyInto(hdr, 4)
+        src.copyInto(hdr, 10)
+        dst.copyInto(hdr, 16) // addr3 mirrors the AP
+        return hdr + byteArrayOf(
+            0xaa.toByte(), 0xaa.toByte(), 0x03, 0, 0, 0, 0x88.toByte(), 0x8e.toByte(),
+        ) + payload
+    }
+
+    private fun pcap(vararg frames: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        val h = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        h.putInt(0xa1b2c3d4.toInt()); h.putShort(2); h.putShort(4); h.putInt(0)
+        h.putInt(0); h.putInt(65535); h.putInt(105)
+        out.write(h.array())
+        for (f in frames) {
+            val rec = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            rec.putInt(1); rec.putInt(0); rec.putInt(f.size + 4); rec.putInt(f.size + 4)
+            out.write(rec.array())
+            out.write(f)
+            out.write(byteArrayOf(0, 0, 0, 0)) // FCS
+        }
+        return out.toByteArray()
+    }
+
+    private fun synthetic4Way(): Pair<ByteArray, ByteArray> {
+        val m1 = qosDataFrame(toDs = false, src = ap, dst = client, payload = eapolKey(0x008a, anonce, ByteArray(16)))
+        val m2Body = eapolKey(0x010a, snonce, ByteArray(16))
+        val mic = hmacSha1(kck(), m2Body).copyOf(16)
+        val m2BodyMic = eapolKey(0x010a, snonce, mic)
+        return m1 to qosDataFrame(toDs = true, src = client, dst = ap, payload = m2BodyMic)
+    }
+
+    @Test
+    fun `extracts the pair and cracks the known psk`() {
+        val (m1, m2) = synthetic4Way()
+        val hs = LuckyShot.extractHandshakes(pcap(m1, m2))
+        assertEquals(1, hs.size)
+        assertEquals("06:00:00:00:00:02", hs[0].client)
+        assertEquals("02:00:00:00:00:01", hs[0].ap)
+        assertArrayEquals(anonce, hs[0].anonce)
+        assertArrayEquals(snonce, hs[0].snonce)
+        assertEquals(psk, LuckyShot.crack(hs[0], ssid, sequenceOf("wrong", "also wrong", psk)))
+    }
+
+    @Test
+    fun `wrong candidates yield null`() {
+        val (m1, m2) = synthetic4Way()
+        val hs = LuckyShot.extractHandshakes(pcap(m1, m2))
+        var tried = 0
+        val counted = sequenceOf("wrong", "nope").map { tried++; it }
+        assertNull(LuckyShot.crack(hs[0], ssid, counted))
+        assertEquals(2, tried)
+    }
+
+    @Test
+    fun `truncated pcap returns earlier pairs without throwing`() {
+        val p1 = synthetic4Way()
+        val secondClient = byteArrayOf(0x06, 0, 0, 0, 0, 0x42)
+        val m3 = qosDataFrame(toDs = false, src = ap, dst = secondClient, payload = eapolKey(0x008a, anonce, ByteArray(16)))
+        val full = pcap(p1.first, p1.second, m3)
+        // The last record is 16 + frame + 4 bytes; cut 10 into its frame body.
+        val cut = full.copyOf(full.size - 14)
+        val hs = LuckyShot.extractHandshakes(cut)
+        assertEquals(1, hs.size)
+        assertEquals("06:00:00:00:00:02", hs[0].client)
+    }
+
+    @Test
+    fun `m2 without m1 is still extracted via m2 and m3 fallback`() {
+        val (m1, m2) = synthetic4Way()
+        // An M3 is ack|mic|install (pairwise) — the real capture's M3 also
+        // sets secure/encdata, but the classifier only needs ack && mic.
+        val m3 = qosDataFrame(toDs = false, src = ap, dst = client, payload = eapolKey(0x01c8, anonce, ByteArray(16)))
+        val hs = LuckyShot.extractHandshakes(pcap(m2, m3))
+        assertEquals(1, hs.size)
+        assertEquals(psk, LuckyShot.crack(hs[0], ssid, sequenceOf(psk)))
+    }
+}
