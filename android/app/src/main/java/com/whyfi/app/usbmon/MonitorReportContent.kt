@@ -203,7 +203,9 @@ internal object MonitorReportContent {
             rows = shots.map { e ->
                 val ssid = Regex("ssid=(.*?) result=").find(e.details)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { "—" }
                 val client = e.details.substringAfter("client=", "").substringBefore(' ').ifBlank { "—" }
-                val psk = Regex("psk=(\\S+)").find(e.details)?.groupValues?.get(1)
+                // psk is the LAST field the producer writes: anchored to the
+                // end so a PSK containing spaces round-trips (review 2026-12-30).
+                val psk = Regex("psk=(.+)$").find(e.details)?.groupValues?.get(1)
                 val outcome = when {
                     psk != null -> "🔑 found: $psk"
                     e.details.contains("result=error") -> "error"

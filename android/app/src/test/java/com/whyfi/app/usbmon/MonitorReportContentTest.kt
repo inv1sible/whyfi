@@ -187,4 +187,13 @@ class MonitorReportContentTest {
         assertEquals(1, table.rows.size)
         assertTrue(table.rows.none { it.any { c -> c.contains("topsecret123") || c.contains("Agency") } })
     }
+
+    @Test
+    fun luckyShotsTableKeepsSpacesInPsk() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Home result=found psk=correct horse battery staple"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        assertTrue(table.rows[0].any { it.contains("correct horse battery staple") })
+    }
 }

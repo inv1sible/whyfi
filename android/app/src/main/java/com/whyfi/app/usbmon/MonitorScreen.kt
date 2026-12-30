@@ -1065,7 +1065,21 @@ private fun MonitorWorkspace(
                             found?.let { "🔑 PSK found: $it" }
                                 ?: "No luck — ${candidates.count()} candidates tried (extend the wordlist in Settings)"
                         }.getOrElse { "Lucky shot failed: ${it.message}" }
-                        shotDetail?.let { recordAction("luckyshot", it) }
+                        shotDetail?.let { detail ->
+                            // The event belongs to the mission whose PCAP was
+                            // cracked: the live capture, or the replayed
+                            // mission's own log — never the (possibly other)
+                            // active mission (review 2026-12-30).
+                            if (replaying) {
+                                activeReplay?.log?.parentFile?.name?.let { id ->
+                                    MonitorMission.resume(context, id, false)?.let {
+                                        MonitorMission.append(it, "luckyshot", detail)
+                                    }
+                                }
+                            } else {
+                                recordAction("luckyshot", detail)
+                            }
+                        }
                         luckyShotResult = outcome
                         luckyShotRunning = false
                     }
