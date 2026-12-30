@@ -52,7 +52,8 @@ class LuckyShotTest {
         var r = ByteArray(0)
         var i = 0
         while (r.size < 64) {
-            r += hmacSha1(pmk, byteArrayOf(i.toByte()) + "Pairwise key expansion".toByteArray() + a + c + n1 + n2)
+            // Same 802.11i order as production: label + NUL + seed + counter.
+            r += hmacSha1(pmk, "Pairwise key expansion".toByteArray() + byteArrayOf(0) + a + c + n1 + n2 + byteArrayOf(i.toByte()))
             i++
         }
         return r.copyOf(16)

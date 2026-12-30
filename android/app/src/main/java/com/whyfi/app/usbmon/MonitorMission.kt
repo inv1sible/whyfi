@@ -123,10 +123,20 @@ object MonitorMission {
     }
 
     /** A consistent copy of a log that may still be written to (no half line). */
+    /** The UPLOAD copy of a mission log (the only [copyLog] caller): drops
+     *  found PSKs — they stay on the phone (spec non-goal: local only for
+     *  now); the local log, and the report generated from it, keep them. */
     fun copyLog(log: File, dest: File): Long = synchronized(logLock) {
-        log.copyTo(dest, overwrite = true)
+        dest.writeText(scrubUploadedLog(log.readText()))
         dest.length()
     }
+
+    internal fun scrubUploadedLog(text: String): String =
+        text.lineSequence().joinToString("\n") { line ->
+            if (line.contains(""""event":"luckyshot""""))
+                Regex(""" psk=[^"]*""").replace(line, "")
+            else line
+        }
 
     /** Deletes only one UUID-named local mission; an active capture is never removable. */
     fun delete(context: Context, mission: Stored, activeLogPath: String?): Boolean =

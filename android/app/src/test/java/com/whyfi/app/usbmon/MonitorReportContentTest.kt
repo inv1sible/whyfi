@@ -2,6 +2,7 @@ package com.whyfi.app.usbmon
 
 import com.whyfi.app.report.CellKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -195,5 +196,19 @@ class MonitorReportContentTest {
         )
         val table = MonitorReportContent.luckyShotsTable(events)
         assertTrue(table.rows[0].any { it.contains("correct horse battery staple") })
+    }
+
+    @Test
+    fun uploadedLogScrubsFoundPsks() {
+        // Found PSKs stay on the phone (spec non-goal): the upload copy of
+        // the log drops them, the local log and PDF keep them.
+        val text = """
+            {"at_ms":1,"event":"luckyshot","details":"ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=found psk=hahnislecker"}
+            {"at_ms":2,"event":"luckyshot","details":"ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Cafe Hahn result=noluck"}
+            {"at_ms":3,"event":"kick_start","details":"ap=aa:bb:cc:dd:ee:ff client=all"}
+        """.trimIndent()
+        val scrubbed = MonitorMission.scrubUploadedLog(text)
+        assertTrue(scrubbed.contains("result=found"))
+        assertFalse(scrubbed.contains("hahnislecker"))
     }
 }

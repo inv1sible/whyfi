@@ -10,6 +10,19 @@ package com.whyfi.app.usbmon
  */
 object MonitorHarvest {
 
+    /** Harvest gives up after this long without a crackable pair. */
+    const val DEFAULT_TIMEOUT_MS = 30_000L
+
+    /** Live state for MonitorUiState.harvest: [result] null while the
+     *  kick-and-catch loop runs, "complete" or "timeout" once it ends
+     *  (sticky — the UI toasts each result once). */
+    data class HarvestState(
+        val ap: String,
+        val client: String,
+        val startedAtElapsedMs: Long,
+        val result: String? = null,
+    )
+
     enum class HarvestDecision { WAIT, COMPLETE, TIMEOUT }
 
     /** [mask] is the target pair's current native message mask, or null when

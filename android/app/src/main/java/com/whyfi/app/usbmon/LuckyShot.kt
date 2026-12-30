@@ -174,8 +174,11 @@ object LuckyShot {
             var ptk = ByteArray(0)
             var i = 0
             while (ptk.size < 64) {
-                ptk += hmacSha1(pmk, byteArrayOf(i.toByte()) +
-                    "Pairwise key expansion".toByteArray() + prfSeed)
+                // 802.11i PRF-512: label + NUL terminator + seed + counter
+                // (the devourer station core's prf_sha1 form — pinned against
+                // the real hostapd four-way by LuckyShotRealFramesTest).
+                ptk += hmacSha1(pmk, "Pairwise key expansion".toByteArray() +
+                    byteArrayOf(0) + prfSeed + byteArrayOf(i.toByte()))
                 i++
             }
             if (hmacSha1(ptk.copyOf(16), m2z).copyOf(MIC_LEN).contentEquals(h.mic)) return pw

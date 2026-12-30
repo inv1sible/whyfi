@@ -49,7 +49,7 @@ object MonitorMissionUploader {
             val base = backendUrl.trimEnd('/') + "/api/v1/"
             val logCopy = java.io.File.createTempFile("mission-upload", ".jsonl")
             try {
-                val logBytes = MonitorMission.copyLog(mission.log, logCopy)
+                val logBytes = MonitorMission.copyLog(mission.log, logCopy) // scrubbed on copy
                 val client = OkHttpClient.Builder()
                     .writeTimeout(15, TimeUnit.MINUTES)
                     .readTimeout(2, TimeUnit.MINUTES)

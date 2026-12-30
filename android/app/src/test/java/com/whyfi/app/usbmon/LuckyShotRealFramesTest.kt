@@ -68,4 +68,47 @@ class LuckyShotRealFramesTest {
         // skipped — SAE/unmatchable MICs land here too.
         assertTrue(h.m2.size > 99)
     }
+
+    @Test
+    fun `cracks the hostapd kernel vector with the real prf`() {
+        // The devourer-committed real 4-way (hwsim hostapd <-> wpa_supplicant,
+        // passphrase "eapolvectors123"): pins the PRF-512 argument order —
+        // label + NUL + seed + counter (final-review finding: LuckyShot's
+        // first PRF was counter-first and could never crack a real PSK).
+        val m1 = unhex(
+            "0203005f02008a0010000000000000000196eecc5b8c602e16e115765ba3bc0394" +
+            "11e686d76d271f540ad2a54a92083bf30000000000000000000000000000000000" +
+            "000000000000000000000000000000000000000000000000000000000000000000")
+        val m2 = unhex(
+            "0103007502010a000000000000000000019d3194745241b8ed255f678f3a871815" +
+            "0f8d154681841e9d6e8e50b16874a2230000000000000000000000000000000000" +
+            "000000000000000000000000000000972c4d3d9f4010500ceb3833e07209ca0016" +
+            "30140100000fac040100000fac040100000fac020000")
+        val ap = byteArrayOf(0x02, 0, 0, 0, 0, 0)
+        val client = byteArrayOf(0x02, 0, 0, 0, 0x01, 0)
+        fun frame(toDs: Boolean, src: ByteArray, dst: ByteArray, eapol: ByteArray): ByteArray {
+            val hdr = ByteArray(26)
+            hdr[0] = 0x88.toByte()
+            hdr[1] = (if (toDs) 0x01 else 0x02).toByte()
+            dst.copyInto(hdr, 4); src.copyInto(hdr, 10); dst.copyInto(hdr, 16)
+            return hdr + byteArrayOf(0xaa.toByte(), 0xaa.toByte(), 0x03, 0, 0, 0, 0x88.toByte(), 0x8e.toByte()) + eapol
+        }
+        val pcap = java.io.ByteArrayOutputStream().let { out ->
+            val h = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            h.putInt(0xa1b2c3d4.toInt()); h.putShort(2); h.putShort(4); h.putInt(0); h.putInt(0); h.putInt(65535); h.putInt(105)
+            out.write(h.array())
+            for (f in listOf(frame(false, ap, client, m1), frame(true, client, ap, m2))) {
+                val rec = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                rec.putInt(1); rec.putInt(0); rec.putInt(f.size + 4); rec.putInt(f.size + 4)
+                out.write(rec.array()); out.write(f); out.write(byteArrayOf(0, 0, 0, 0))
+            }
+            out.toByteArray()
+        }
+        val hs = LuckyShot.extractHandshakes(pcap)
+        assertEquals(1, hs.size)
+        assertEquals("eapolvectors123", LuckyShot.crack(hs[0], "eapolvec", sequenceOf("wrong", "eapolvectors123")))
+    }
+
+    private fun unhex(s: String): ByteArray =
+        ByteArray(s.length / 2) { i -> ((Character.digit(s[2 * i], 16) shl 4) or Character.digit(s[2 * i + 1], 16)).toByte() }
 }

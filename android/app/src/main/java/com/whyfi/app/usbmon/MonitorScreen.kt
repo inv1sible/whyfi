@@ -1795,9 +1795,11 @@ private fun NetOpsTable(
                         if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
                         if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
                         // 🔑 Handshake evidence on this client: solid = a
-                        // crackable pair captured (tap = lucky shot), dimmed =
-                        // partial (tap = harvest via kick). Never in replay.
-                        val keyState = if (replaying) LuckyShotUi.KeyState.NONE else LuckyShotUi.keyState(device)
+                        // crackable pair captured (tap = lucky shot — works
+                        // live AND in replay, which reads the replayed
+                        // mission's PCAP), dimmed = partial (tap = harvest
+                        // via kick, live only — in replay it toasts).
+                        val keyState = LuckyShotUi.keyState(device)
                         if (keyState != LuckyShotUi.KeyState.NONE) {
                             val complete = keyState == LuckyShotUi.KeyState.COMPLETE
                             add(LeadingIcon(
