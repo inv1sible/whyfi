@@ -12,13 +12,11 @@ class WpsTest {
 
     @Test
     fun `pin checksum filters the candidate space`() {
-        // WPS: the 8th digit makes the first seven a multiple of 10 (mod 10
-        // of the weighted sum). 12345670 is the classic example.
-        assertEquals(7, Wps.pinChecksum("1234567"))
+        // hostapd's rule: odd 1-based positions ×3. 12345670 is THE
+        // classic valid PIN (reaver's default example).
+        assertEquals(0, Wps.pinChecksum("1234567"))
         assertTrue(Wps.pinValid("12345670"))
         assertTrue(!Wps.pinValid("12345671"))
-        // Devolo/D-Link style all-zeros checksum quirk lives in the attack
-        // (WpsPixie), not here: this is the standard rule only.
     }
 
     @Test
