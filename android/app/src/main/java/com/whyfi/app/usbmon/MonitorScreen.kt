@@ -699,8 +699,10 @@ private fun MonitorWorkspace(
             Toast.makeText(context, "No PCAP for this capture — start the monitor with PCAP on", Toast.LENGTH_SHORT).show()
             return
         }
-            luckyShotRunning = true
-            scope.launch(Dispatchers.Default) {
+        luckyShotRunning = true
+        Toast.makeText(context, "🔑 Lucky shot running…", Toast.LENGTH_SHORT).show()
+        scope.launch(Dispatchers.Default) {
+            try {
         var shotDetail: String? = null
         // A new run starts clean: a failed run must not offer
         // the previous run's copy buttons (review).
@@ -764,6 +766,12 @@ private fun MonitorWorkspace(
         }
         luckyShotResult = outcome
         luckyShotRunning = false
+            } finally {
+                // A coroutine that dies mid-run must not wedge the guard —
+                // every later tap would silently do nothing (the bench
+                // "click does nothing" report).
+                luckyShotRunning = false
+            }
         }
     }
 
