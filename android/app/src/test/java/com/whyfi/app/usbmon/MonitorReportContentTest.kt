@@ -199,6 +199,20 @@ class MonitorReportContentTest {
     }
 
     @Test
+    fun ssidCannotForgePinOrPsk() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Evil pin=11111111 psk=fake pin=12345670 psk=real-psk"),
+            MonitorMission.ReplayEvent(40, "luckyshot", "ap=aa:bb:cc:dd:ee:ff client=fe:ab:1c:4e:cc:e1 ssid=Evil psk=fake result=found psk=real-psk"),
+        )
+        val table = MonitorReportContent.luckyShotsTable(events)
+        // The OUTCOME column carries only the real credentials; the SSID
+        // column may of course show the adversarial SSID verbatim.
+        assertTrue(table.rows[0][3].contains("12345670") && table.rows[0][3].contains("real-psk"))
+        assertTrue(table.rows[1][3].contains("real-psk"))
+        assertTrue(!table.rows[1][3].contains("fake"))
+    }
+
+    @Test
     fun wpsResultsListPinAndPsk() {
         val events = listOf(
             MonitorMission.ReplayEvent(30, "wps_result", "ap=aa:bb:cc:dd:ee:ff ssid=Magenta pin=12345670 psk=the-wpa-psk"),

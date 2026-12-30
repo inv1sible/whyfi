@@ -51,7 +51,6 @@ _LUCKYSHOT_AP = re.compile(r"ap=(\S+)")
 _LUCKYSHOT_CLIENT = re.compile(r"client=(\S+)")
 _LUCKYSHOT_SSID = re.compile(r"ssid=(.*?)(?= (?:pin|psk|result|reason)=|$)")
 _LUCKYSHOT_RESULT = re.compile(r"result=(\S+)")
-_SSID_SPAN = re.compile(r"ssid=.*?(?= (?:pin|psk|result|reason)=|$)")
 
 
 def parse_lucky_shots(log_field):
@@ -74,26 +73,32 @@ def parse_lucky_shots(log_field):
                     m = pattern.search(details)
                     return m.group(1) if m else None
 
-                # Producer order is fixed (ap, ssid, [pin, psk] | result,
-                # reason): pin/psk come from the tail AFTER the SSID span, and
-                # the psk anchor is event-aware (luckyshot psks round-trip
-                # spaces, wps psks are space-bounded — review).
-                after_ssid = _SSID_SPAN.sub("", details)
+                # Credential fields anchor on the LAST occurrence (review):
+                # the producer emits pin/psk after the SSID, so a spoofed
+                # SSID containing " pin="/" psk=" only ever produces an
+                # EARLIER match — the real fields are the last. The psk
+                # anchor stays event-aware (luckyshot psks round-trip spaces,
+                # wps psks are space-bounded).
                 is_wps = row.get("event") == "wps_result"
-                psk = (
-                    re.search(r" psk=(\S+)$", after_ssid) if is_wps
-                    else re.search(r" psk=(.+)$", after_ssid)
-                )
+
+                def last(pattern):
+                    ms = list(re.finditer(pattern, details))
+                    return ms[-1] if ms else None
+
+                # luckyshot's psk follows 'result=found' (the producer's
+                # order); an SSID's earlier 'result=found psk=' cannot win
+                # because the real one is later.
+                psk_m = last(r" psk=(\S+)$") if is_wps else last(r"result=found psk=(.+)$")
                 shot = {
                     "at_ms": row.get("at_ms"),
                     "ap": grab(_LUCKYSHOT_AP),
                     "client": grab(_LUCKYSHOT_CLIENT),
                     "ssid": grab(_LUCKYSHOT_SSID).strip() if grab(_LUCKYSHOT_SSID) else None,
                     "result": grab(_LUCKYSHOT_RESULT),
-                    "psk": psk.group(1) if psk else None,
+                    "psk": psk_m.group(1) if psk_m else None,
                 }
                 if is_wps:
-                    m = re.search(r" pin=(\d+)(?= |$)", after_ssid)
+                    m = last(r" pin=(\d+)(?= |$)")
                     shot["pin"] = m.group(1) if m else None
                 shots.append(shot)
     except OSError:

@@ -214,15 +214,16 @@ internal object MonitorReportContent {
                 // wps_result: pin then psk, space-bounded; luckyshot: the
                 // end-anchored psk (spaces round-trip — the earlier test).
                 val isWps = e.event == "wps_result"
-                // Producer order is fixed (ap, ssid, [pin, psk] | result,
-                // reason) — pin/psk come from the tail AFTER the SSID span so
-                // a spoofed SSID containing " pin=" cannot forge them, and
-                // the anchors differ per event kind (review: luckyshot PSKs
-                // round-trip spaces, wps PSKs are space-bounded).
-                val afterSsid = e.details.replace(Regex("ssid=.*?(?= (?:pin|psk|result|reason)=|$)"), "")
-                val pin = Regex(" pin=(\\d+)(?= |$)").find(afterSsid)?.groupValues?.get(1)
-                val psk = if (isWps) Regex(" psk=(\\S+)$").find(afterSsid)?.groupValues?.get(1)
-                else Regex(" psk=(.+)$").find(afterSsid)?.groupValues?.get(1)
+                // Credential fields anchor on the LAST occurrence (review):
+                // the producer emits pin/psk after the SSID, so a spoofed
+                // SSID containing " pin="/" psk=" only ever produces an
+                // EARLIER match — the real fields are the last. luckyshot's
+                // psk follows 'result=found' (its producer order).
+                fun lastMatch(pattern: String): String? =
+                    Regex(pattern).findAll(e.details).lastOrNull()?.groupValues?.get(1)
+                val pin = lastMatch(" pin=(\\d+)(?= |$)")
+                val psk = if (isWps) lastMatch(" psk=(\\S+)$")
+                else lastMatch("result=found psk=(.+)$")
                 val outcome = when {
                     isWps -> when {
                         psk != null && includePsks -> "🪄 PIN ${pin ?: "?"} · password: $psk"
