@@ -31,6 +31,25 @@ and positioned readings. Vendor/type labels are informational matches.
 5. Press **Stop** to save. **Start** continues the same mission; **Reset**
    closes it and clears favorites so the next capture starts a new mission.
 
+### Net ops quick how-to: kick, handshake, lucky shot
+
+1. **Kicking** — with a capture running, tap a device's ⚡. Continuous mode
+   deauthenticates until you tap again; the burger menu's Kick section
+   switches mode and intensity. Authorized engagements only.
+2. **Harvest a handshake** — a dimmed 🔑 on a client means whyfi heard
+   WPA key traffic but not a complete four-way handshake. Tap it: the
+   client is kicked and re-associates, and the capture catches the full
+   exchange. The 🔑 turns solid when the handshake is crackable.
+3. **Lucky shot** — tap the solid 🔑. The phone tries the handshake's
+   password offline: the built-in wordlist, your words from
+   **Settings → 🔑 Lucky shot**, and guesses derived from the network name.
+   A found password shows in a dialog and in the mission PDF's *Lucky
+   shots* section. With a server, found passwords also appear in the web
+   UI under **USB monitoring**. This works on replays too — the solid 🔑
+   of a saved mission cracks against its stored PCAP.
+4. **🪄** marks APs that advertise unlocked WPS — the Pixie-Dust attack
+   path (the attack itself is coming; the mark shows where it applies).
+
 A mission retains an event log and, if enabled, a PCAP capped at 200 MB.
 **Scan → Missions → Create PDF** generates its report on request.
 **Open/Export PDF**, **Export PCAP**, **Export full log** and **Replay** let

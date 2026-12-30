@@ -1,4 +1,6 @@
 """Manual transfer of completed USB monitor missions."""
+import json
+import re
 import uuid
 
 from rest_framework import status
@@ -36,7 +38,54 @@ def mission_data(mission):
         # USB AP readings stored as WiFi observations ("<phone>_USB").
         "imported_at": mission.imported_at,
         "import_summary": mission.import_summary,
+        # 🔑 Lucky-shot results parsed from the log at upload.
+        "lucky_shots": mission.lucky_shots,
     }
+
+
+# Luckyshot details are "ap=... client=... ssid=... result=... [psk=...]";
+# the phone writes them via Gson, whose HTML-safe mode escapes '=' as
+# \u003d INSIDE the serialized value — so decode each line as JSON first
+# and match the DECODED details, never the raw bytes.
+_LUCKYSHOT_AP = re.compile(r"ap=(\S+)")
+_LUCKYSHOT_CLIENT = re.compile(r"client=(\S+)")
+_LUCKYSHOT_SSID = re.compile(r"ssid=(.*?) result=")
+_LUCKYSHOT_RESULT = re.compile(r"result=(\S+)")
+_LUCKYSHOT_PSK = re.compile(r" psk=(.+)$")
+
+
+def parse_lucky_shots(log_field):
+    """Extract the lucky-shot attempts from a mission log (streamed)."""
+    shots = []
+    try:
+        with log_field.open("rb") as f:
+            for raw in f:
+                if b"luckyshot" not in raw:
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if row.get("event") != "luckyshot":
+                    continue
+                details = row.get("details", "")
+
+                def grab(pattern):
+                    m = pattern.search(details)
+                    return m.group(1) if m else None
+
+                shot = {
+                    "at_ms": row.get("at_ms"),
+                    "ap": grab(_LUCKYSHOT_AP),
+                    "client": grab(_LUCKYSHOT_CLIENT),
+                    "ssid": grab(_LUCKYSHOT_SSID).strip() if grab(_LUCKYSHOT_SSID) else None,
+                    "result": grab(_LUCKYSHOT_RESULT),
+                    "psk": grab(_LUCKYSHOT_PSK),
+                }
+                shots.append(shot)
+    except OSError:
+        return shots
+    return shots
 
 
 @api_view(["GET"])
@@ -117,6 +166,11 @@ def upload_monitor_mission(request):
     for name in replaced:
         if name not in current:
             storage.delete(name)
+    # 🔑 Lucky-shot results ride in the log (maintainer 2026-12-30):
+    # parse them out so the PWA can show found passwords per mission.
+    if log:
+        mission.lucky_shots = parse_lucky_shots(mission.log)
+        mission.save(update_fields=["lucky_shots"])
     import_safely(mission, force=existing is not None)
     mission.refresh_from_db()
     return Response(mission_data(mission), status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED)

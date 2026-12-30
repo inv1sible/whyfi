@@ -26,6 +26,10 @@ class MonitorMission(models.Model):
     # under the "<phone>_USB" sensor. Null = not imported (yet).
     imported_at = models.DateTimeField(null=True, blank=True)
     import_summary = models.JSONField(default=dict, blank=True)
+    # Lucky shots parsed from the log at upload (maintainer 2026-12-30:
+    # "upload passwords"): [{ssid, client, ap, result, psk}] — psk null
+    # unless the phone's offline crack found the password.
+    lucky_shots = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["-uploaded_at"]

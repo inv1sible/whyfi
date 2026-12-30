@@ -6,7 +6,8 @@
 assessments. whyfi turns an Android phone into a field survey tool for Wi-Fi,
 Bluetooth, cellular, GNSS and LAN.
 Add a supported USB Wi-Fi adapter to see access points, clients and probe
-activity, follow a signal with Hunt, and take home mission reports and PCAPs.
+activity, follow a signal with Hunt, kick clients, capture WPA handshakes and
+try their passwords on the phone — and take home mission reports and PCAPs.
 
 The app works on its own. An optional self-hosted server adds shared history,
 web maps, heatmaps, localization, mission uploads and app distribution.
@@ -54,6 +55,28 @@ Wi-Fi uses the USB adapter. Directional aiming needs suitable antennas.
 **Stop** saves a USB capture. **Scan → Missions** opens saved missions:
 create a PDF, export the log or recorded PCAP, and replay the measurements.
 **Start** continues the current mission; **Reset** closes it for a new one.
+
+## Net ops: kick, harvest, lucky shot
+
+The USB adapter can also transmit. With a capture running, **Net ops** is
+the filtered device inventory with active radio operations:
+
+- **⚡ Kick** — tap a device's ⚡ to disconnect it from its network with
+  spoofed deauthentication, continuously or as a single burst.
+- **🔑 Handshakes** — whyfi tracks the WPA four-way handshake for every
+  client↔AP pair it hears. A dimmed 🔑 means partial traffic; tap it to
+  **harvest**: the client is kicked and the capture catches the full
+  handshake. A solid 🔑 means a crackable handshake is in the PCAP.
+- **🔑 Lucky shot** — tap a solid 🔑 to try the handshake's password on the
+  phone, wifite2-style: a built-in wordlist plus your own words
+  (**Settings → 🔑 Lucky shot**) plus guesses derived from the network name.
+  Found passwords show in a dialog, in the mission PDF, and — with a
+  server — in the web UI's USB monitoring page.
+- **🪄 Pixie-Dust mark** — APs that advertise unlocked WPS carry 🪄, the
+  marker for the WPS Pixie-Dust attack path (the attack itself is on the
+  roadmap).
+
+Authorized engagements only. See [DISCLAIMER.md](DISCLAIMER.md).
 
 For USB, start with the ALFA AWUS036ACH / Type-C (RTL8812AU) or the tested
 TP-Link AX1800 identity `35bc:0108` (RTL8852B/8832BU). Buy by chipset and

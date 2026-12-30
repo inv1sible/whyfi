@@ -241,7 +241,11 @@ turned off in USB Settings); local files are always kept.
 On upload the backend also imports the mission's AP readings as ordinary
 WiFi observations under a "<phone>_USB" sensor (`scans/monitor_import.py`),
 so localization uses them; keep that path on the existing session/
-observation models rather than a USB-specific store.
+observation models rather than a USB-specific store. Lucky-shot results
+(found Wi-Fi passwords) also ride in the log and are parsed at upload
+(`MonitorMission.lucky_shots`, maintainer 2026-12-30) — keep the Gson
+escaping in mind: the phone writes '=' inside JSON string values as
+\u003d, so decode JSON lines, never regex raw log bytes.
 The maintainer has changed the project's direction toward authorized
 pentesting now that an external monitor-mode adapter works. The older blanket
 ban on active RF features is superseded; scope and design each new active

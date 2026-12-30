@@ -163,3 +163,32 @@ class MonitorMissionBfiTests(TestCase):
         # The web view only; a phone's token does not open it.
         self.assertIn(self.phone.get(url).status_code, (401, 403))
         self.assertEqual(self.operator.get(f"/api/v1/monitor-missions/{uuid.uuid4()}/bfi/").status_code, 404)
+
+    def test_lucky_shot_passwords_are_parsed_and_returned(self):
+        # Gson HTML-safe escaping: '=' inside string values is \u003d — the
+        # parser must decode the JSON line, not regex the raw bytes.
+        # The phone writes this with Gson (HTML-safe): every '=' inside the
+        # details value is \u003d. Decoding the JSON line yields the plain
+        # form — that is what the parser must rely on.
+        log = (
+            b'{"at_ms":1,"event":"luckyshot","details":"ap\u003daa:bb:cc:dd:ee:ff client\u003dfe:ab:1c:4e:cc:e1 ssid\u003dCafe Hahn Cube 2 result\u003dfound psk\u003dhahnislecker"}\n'
+            b'{"at_ms":2,"event":"luckyshot","details":"ap\u003d96:2a:6f:e6:91:1d client\u003d02:00:00:00:00:42 ssid\u003dUMR-ZEUS result\u003dnoluck"}\n'
+            b'{"at_ms":3,"event":"kick_start","details":"ap\u003daa:bb:cc:dd:ee:ff client\u003dall"}\n'
+        )
+        data = {
+            "id": str(self.mission_id),
+            "log": SimpleUploadedFile("mission.jsonl", log, content_type="application/x-ndjson"),
+        }
+        response = self.phone.post("/api/v1/monitor-missions/upload/", data, format="multipart")
+        self.assertEqual(response.status_code, 201)
+        shots = response.json()["lucky_shots"]
+        self.assertEqual(len(shots), 2)
+        self.assertEqual(shots[0]["ssid"], "Cafe Hahn Cube 2")
+        self.assertEqual(shots[0]["psk"], "hahnislecker")
+        self.assertEqual(shots[0]["result"], "found")
+        self.assertIsNone(shots[1]["psk"])
+        # And the operator's listing shows them too.
+        listing = self.operator.get("/api/v1/monitor-missions/")
+        row = next(m for m in listing.json() if m["id"] == str(self.mission_id))
+        self.assertEqual(row["lucky_shots"][0]["psk"], "hahnislecker")
+

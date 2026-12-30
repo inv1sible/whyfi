@@ -123,51 +123,22 @@ object MonitorMission {
     }
 
     /** A consistent copy of a log that may still be written to (no half line). */
-    /** The UPLOAD copy of a mission log (the only [copyLog] caller): drops
-     *  found PSKs — they stay on the phone (spec non-goal: local only for
-     *  now); the local log, and the report generated from it, keep them.
-     *  Streams line by line (a 200 MB log must not sit in memory) and
-     *  returns the SOURCE log's byte length, so the uploaded marker keeps its
-     *  old meaning (review round 3). Gson's HTML-safe mode writes '=' as
-     *  \\u003d inside string values — both spellings are scrubbed. */
+    /** The UPLOAD copy of a mission log (the only [copyLog] caller). Found
+     *  PSKs ride along (maintainer, 2026-12-30: "upload passwords" — the
+     *  backend stores them on the mission). Streams line by line (a 200 MB
+     *  log must not sit in memory) and returns the SOURCE log's byte length,
+     *  so the uploaded marker keeps its old meaning. */
     fun copyLog(log: File, dest: File): Long = synchronized(logLock) {
         log.bufferedReader().use { r ->
             dest.bufferedWriter().use { w ->
                 r.forEachLine { line ->
-                    w.write(scrubUploadedLogLine(line))
+                    w.write(line)
                     w.newLine()
                 }
             }
         }
         log.length()
     }
-
-    internal fun scrubUploadedLog(text: String): String {
-        val out = StringBuilder()
-        var first = true
-        text.lineSequence().forEach { line ->
-            if (!first) out.append('\n')
-            first = false
-            out.append(scrubUploadedLogLine(line))
-        }
-        return out.toString()
-    }
-
-    /** A luckyshot PSK field as Gson serializes it: ' psk' + the equals in
-     *  either spelling (\\u003d or =) + the value, consuming escape pairs so
-     *  a quote INSIDE the password cannot end the match early (review
-     *  round 4). One pattern is the scrubber and the gate — they cannot
-     *  desynchronize. */
-    internal val luckyshotPskField = Regex(""" psk(\\u003d|\\u003D|=)(\\.|[^"\\])*""")
-
-    /** One log line; a found PSK is cut from luckyshot events' details. */
-    internal fun scrubUploadedLogLine(line: String): String =
-        if (lineIsLuckyshotWithPsk(line)) luckyshotPskField.replace(line, "") else line
-
-    /** The upload-report gate: does this serialized log line carry a
-     *  luckyshot PSK (either escaping)? */
-    internal fun lineIsLuckyshotWithPsk(line: String): Boolean =
-        line.contains(""""event":"luckyshot"""") && luckyshotPskField.containsMatchIn(line)
 
     /** Deletes only one UUID-named local mission; an active capture is never removable. */
     fun delete(context: Context, mission: Stored, activeLogPath: String?): Boolean =
@@ -368,23 +339,6 @@ object MonitorMission {
             return mission.report
         buildReport(context, mission, mission.report, includePsks = true)
         return mission.report
-    }
-
-    /** The report variant for UPLOAD (review round 3: found PSKs stay on the
-     *  phone — the uploaded PDF says "found" without the password). The
-     *  local report keeps it. Returns the local report untouched when the
-     *  mission's log carries no luckyshot PSK. */
-    fun uploadReport(context: Context, mission: Stored): File? {
-        val report = mission.report.takeIf { it.isFile } ?: return null
-        val hasPsk = mission.log.useLines { lines -> lines.any(::lineIsLuckyshotWithPsk) }
-        if (!hasPsk) return report
-        val temp = File.createTempFile("report-upload", ".pdf")
-        // Fail closed (review round 4): if regeneration fails, no report is
-        // uploaded at all — never the PSK-carrying local one.
-        return runCatching {
-            buildReport(context, mission, temp, includePsks = false)
-            temp
-        }.onFailure { temp.delete() }.getOrNull()
     }
 
     private fun buildReport(context: Context, mission: Stored, target: File, includePsks: Boolean) {

@@ -21,6 +21,15 @@ function count(n: number | undefined, noun: string): string {
 
 /** One line of words for the free-text search, matching what the Import
  * column shows (the summary itself is an object, which the search skips). */
+/** 🔑 Found passwords from the phone's lucky shots (null when none ran). */
+function luckyShotText(mission: MonitorMission): string | null {
+  const shots = mission.lucky_shots ?? [];
+  if (shots.length === 0) return null;
+  const found = shots.filter((s) => s.psk);
+  if (found.length === 0) return `${shots.length} tried, no luck`;
+  return found.map((s) => `${s.ssid ?? s.ap ?? "network"}: ${s.psk}`).join(" · ");
+}
+
 function importText(mission: MonitorMission): string {
   const s = mission.import_summary ?? {};
   if (!mission.imported_at || !s.status) return "pending";
@@ -31,6 +40,7 @@ function importText(mission: MonitorMission): string {
 interface SearchableRow extends MonitorMission {
   uploaded_display: string;
   import_text: string;
+  lucky_text: string | null;
 }
 
 /** What the server kept from the capture and, since 2026-11-12, what the
@@ -104,6 +114,7 @@ export function MonitorMissionsPage() {
     ...m,
     uploaded_display: new Date(m.uploaded_at).toLocaleString(),
     import_text: importText(m),
+    lucky_text: luckyShotText(m),
   }));
   const filtered = filterBySearch<SearchableRow>(rows, query);
   const { sorted, sortKey, direction, requestSort } = useSortableData<SearchableRow>(filtered, "uploaded_at", "desc");
@@ -130,13 +141,14 @@ export function MonitorMissionsPage() {
               <SortableTh label="Uploaded" sortKey="uploaded_at" currentKey={sortKey} direction={direction} onSort={requestSort} />
               <SortableTh label="Sensor" sortKey="sensor" currentKey={sortKey} direction={direction} onSort={requestSort} />
               <th>Import</th>
+              <th>Lucky shots</th>
               <th>Files</th>
             </tr>
           </thead>
           <tbody>
             {sorted.length === 0 && (
               <tr>
-                <td colSpan={4} className="empty-state">No captures match your search.</td>
+                <td colSpan={5} className="empty-state">No captures match your search.</td>
               </tr>
             )}
             {sorted.map((mission) => (
@@ -147,6 +159,11 @@ export function MonitorMissionsPage() {
                 </td>
                 <td>{mission.sensor}</td>
                 <td><ImportCell mission={mission} /></td>
+                <td>{mission.lucky_text ? (
+                  <span className="mono" title={mission.lucky_text}>{mission.lucky_text}</span>
+                ) : (
+                  <span className="muted">—</span>
+                )}</td>
                 <td>
                   {mission.report_url ? (
                     <a href={mission.report_url} target="_blank" rel="noreferrer">PDF ({size(mission.report_bytes)})</a>

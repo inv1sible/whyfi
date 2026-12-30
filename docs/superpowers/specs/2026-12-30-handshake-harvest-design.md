@@ -49,7 +49,9 @@ handshake is complete.
   upload on Wi-Fi).
 - WPA3/SAE handshakes: not offline-crackable; no special handling, they
   simply won't MIC-verify.
-- Storing found PSKs on the server — local only for now.
+- ~~Storing found PSKs on the server — local only for now.~~ SUPERSEDED
+  (maintainer 2026-12-30, same day): found PSKs DO upload with the
+  mission log and land in `MonitorMission.lucky_shots` for the web UI.
 
 ## Constraints
 

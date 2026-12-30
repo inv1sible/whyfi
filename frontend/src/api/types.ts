@@ -36,6 +36,18 @@ export interface MonitorMission {
   pcap_bytes: number;
   imported_at: string | null;
   import_summary: MonitorImportSummary;
+  /** 🔑 Lucky-shot attempts parsed from the log at upload; psk is set when
+   *  the phone's offline crack found the password. */
+  lucky_shots: LuckyShot[];
+}
+
+export interface LuckyShot {
+  at_ms: number | null;
+  ap: string | null;
+  client: string | null;
+  ssid: string | null;
+  result: string | null;
+  psk: string | null;
 }
 
 /** One beamformee>beamformer link in a mission's PCAP (backend scans/bfi.py).
