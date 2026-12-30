@@ -952,8 +952,16 @@ private fun MonitorWorkspace(
                         // Focus the capture on one channel: the workspace
                         // channel set becomes just it (the Channels control
                         // and Start pick it up; a running capture applies it
-                        // at the next Start — toast says so).
+                        // at the next Start — toast says so). Validated
+                        // against the survey set so an attacker-claimed
+                        // channel can never be persisted (review).
+                        val ok = ch in UsbMonitorNative.DEFAULT_CHANNELS.toList()
+                        if (!ok) {
+                            Toast.makeText(context, "Channel $ch is not in the capture set — not focused", Toast.LENGTH_SHORT).show()
+                            return@nearbyItems
+                        }
                         channels = setOf(ch)
+                        allMode = false
                         settingsRepository.monitorChannels = setOf(ch)
                         Toast.makeText(context,
                             if (state.running) "Focused on channel $ch — restart Start to apply"
@@ -1176,6 +1184,12 @@ private fun MonitorWorkspace(
                 onHarvest = ::startOrStopHarvest,
                 onPixie = ::startOrStopPixie,
                 onLuckyShot = ::startLuckyShot,
+                onThreatInfo = { row ->
+                    threatInfoMac = row.first.mac
+                    val notes = listOfNotNull(threatNotes[row.first.mac], twinNotes[row.first.mac])
+                    threatInfoText = if (notes.isEmpty()) "No note recorded for this device."
+                    else notes.joinToString("\n")
+                },
                 wpsRunning = state.wps?.takeIf { it.phase != "done" },
             )
             // A menu cycle of the kick settings (mode or intensity): with no
@@ -2057,6 +2071,8 @@ private fun NetOpsTable(
     onLuckyShot: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** 🪄 The running WPS exchange (spins its AP's row; null = none). */
     wpsRunning: com.whyfi.app.scan.WpsState? = null,
+    /** ⚠ tap: the threat info dialog for this row. */
+    onThreatInfo: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** 🪄 tap: the Pixie-Dust info dialog (attack comes next round). */
     onPixie: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** The running harvest's (ap, client): its rows' 🔑 spins (null = none). */
@@ -2127,7 +2143,6 @@ private fun NetOpsTable(
                                 glyph = "⚡", alpha = if (kickEnabled && kickTarget != null) 1f else 0.4f,
                                 onClick = { onKick(row) }, spinner = spinning))
                         }
-                        if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠"))
                         if (device.mac in coTravelNotes) add(LeadingIcon("Travelling with us", glyph = "👣"))
                         // 🔑 Handshake evidence on this client: solid = a
                         // crackable pair captured (tap = lucky shot — works
@@ -2154,6 +2169,10 @@ private fun NetOpsTable(
                         // 🪄 on every AP row in the live view (user 2026-12-31:
                         // attack icons always visible), greyed when the AP is
                         // locked or no capture runs.
+                        // ⚠ LAST (user 2026-12-31) and clickable: the info
+                        // dialog with this row's threat notes.
+                        if (threatMark) add(LeadingIcon("Threat near us", glyph = "⚠",
+                            onClick = { onThreatInfo(row) }))
                         if (!replaying) add(LeadingIcon(
                             if (wpsRunning?.ap == device.mac) "Pixie-Dust running — tap to stop"
                             else if (LuckyShotUi.pixieDustEligible(device)) "WPS advertised, not locked — Pixie-Dust attack"
