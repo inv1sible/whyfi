@@ -601,6 +601,50 @@ private fun MonitorWorkspace(
     // picking another device ends it, so the survey hops again.
     val hunt = remember { com.whyfi.app.hunt.HuntSession(context.applicationContext) }
     DisposableEffect(hunt) { onDispose { hunt.stop() } }
+    // UX round 4 (user 2026-12-31): attacks start directly — no dialog. Tap
+    // starts, the icon spins, tap again stops. Shared by rows and cards.
+    fun startOrStopKick(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
+        val active = state.kick
+        if (MonitorKickUi.rowIsActive(active?.ap, active?.client, row.first.mac)) {
+            scope.launch {
+                val frames = withContext(Dispatchers.IO) { service?.kickStop() } ?: 0
+                Toast.makeText(context, MonitorKickUi.stopToast(frames), Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            val target = MonitorKick.target(row, kickAps) ?: return
+            if (hunt.showing) hunt.stop()
+            scope.launch {
+                val code = withContext(Dispatchers.IO) { service?.kickStart(target, kickModeNow, kickIntensityNow) } ?: -1
+                Toast.makeText(context, MonitorKickUi.startToast(target, kickModeNow, code), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun startOrStopHarvest(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
+        val target = MonitorKick.target(row, kickAps) ?: return
+        val active = state.harvest
+        if (active?.result == null && active?.ap == target.ap && active?.client == target.client) {
+            scope.launch { withContext(Dispatchers.IO) { service?.harvestStop() } }
+        } else {
+            if (hunt.showing) hunt.stop()
+            scope.launch { withContext(Dispatchers.IO) { service?.harvestStart(target) } }
+        }
+    }
+
+    fun startOrStopPixie(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
+        val mac = row.first.mac
+        val w = state.wps
+        if (w?.ap == mac && w.phase != "done") {
+            scope.launch { withContext(Dispatchers.IO) { service?.wpsStop() } }
+        } else if (row.first.ssid.isBlank() || row.first.announcedChannel <= 0) {
+            Toast.makeText(context, "Pixie-Dust needs the AP's SSID and channel — wait until it is heard",
+                Toast.LENGTH_SHORT).show()
+        } else scope.launch {
+            val code = withContext(Dispatchers.IO) { service?.wpsStart(mac, row.first.ssid, row.first.announcedChannel) } ?: -1
+            if (code != 0) Toast.makeText(context, "Pixie-Dust needs a running capture with the adapter",
+                Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // 🔑 Lucky shot: the last run's outcome for the result dialog (null
     // message = still running, string = done). Harvest results toast via the
@@ -612,14 +656,94 @@ private fun MonitorWorkspace(
     val foundPsks = remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var luckyShotPsk by remember { mutableStateOf<String?>(null) }
     var luckyShotHc by remember { mutableStateOf<String?>(null) }
+
+    fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
+        // 🔑 Complete-handshake tap: the lucky shot. Reads the live
+        // capture's PCAP (or the replayed mission's), filters to this
+        // device's pairs and tries the built-in + user + SSID wordlist.
+        if (luckyShotRunning) return
+            val device = row.first
+            val pcapPath = if (replaying) {
+        activeReplay?.log?.parentFile?.let { File(it, "capture.pcap") }
+            ?.takeIf { it.isFile }?.absolutePath
+            } else state.pcapPath
+            val pcap = pcapPath ?: run {
+            Toast.makeText(context, "No PCAP for this capture — start the monitor with PCAP on", Toast.LENGTH_SHORT).show()
+            return
+        }
+            luckyShotRunning = true
+            scope.launch(Dispatchers.Default) {
+        var shotDetail: String? = null
+        // A new run starts clean: a failed run must not offer
+        // the previous run's copy buttons (review).
+        luckyShotPsk = null
+        luckyShotHc = null
+        val outcome = runCatching {
+            val hs = LuckyShot.extractHandshakes(File(pcap).readBytes())
+                .filter { it.client == device.mac || it.ap == device.mac }
+            if (hs.isEmpty()) { luckyShotPsk = null; luckyShotHc = null; return@runCatching "No complete handshake in this capture yet." }
+            // The SSID of the AP the handshake belongs to (the
+            // phone's own device rows are the source; the
+            // cracker needs it as the PBKDF2 salt).
+            val apMac = if (device.isAp) device.mac else hs.first().ap
+            val ssid = displayDevices
+                .firstOrNull { it.first.mac == apMac }?.first?.ssid.orEmpty()
+            // The hashcat line for external cracking, and the
+            // session-remembered PSK: a row whose password is
+            // already known reveals instantly without re-cracking.
+            luckyShotHc = LuckyShot.hc22000(hs.first(), ssid)
+            // Keyed with the SSID (the PBKDF2 salt) and
+            // verified per use: a cached password only counts
+            // while it still MIC-verifies against THIS
+            // handshake (review).
+            val pskKey = "$ssid|$apMac|${if (device.isAp) hs.first().client else device.mac}"
+            val cachedRaw = foundPsks.value[pskKey]
+            val known = LuckyShot.verifiedPsk(hs.first(), ssid, cachedRaw)
+            if (cachedRaw != null && known == null)
+                foundPsks.value = foundPsks.value - pskKey
+            val builtin = context.assets.open("luckyshot_wordlist.txt")
+                .bufferedReader().readLines()
+            val candidates = LuckyShotWordlist.candidates(
+                builtin, settingsRepository.luckyShotUserWords, ssid)
+            var found: String? = known
+            if (found == null) for (h in hs) {
+                found = LuckyShot.crack(h, ssid, candidates)
+                if (found != null) break
+            }
+            if (found != null) foundPsks.value = foundPsks.value + (pskKey to found)
+            luckyShotPsk = found
+            // Mission log / PDF "Lucky shots" row (hidden-AP
+            // scrubbing happens at report time, like kick).
+            shotDetail = "ap=$apMac client=${device.mac} ssid=${MonitorMission.escapeField(ssid)} result=" +
+                (found?.let { "found psk=$it" } ?: "noluck")
+            found?.let { "🔑 PSK found: $it" }
+                ?: "No luck — ${candidates.count()} candidates tried (extend the wordlist in Settings)"
+        }.getOrElse { "Lucky shot failed: ${it.message}" }
+        shotDetail?.let { detail ->
+            // The event belongs to the mission whose PCAP was
+            // cracked: the live capture, or the replayed
+            // mission's own log — never the (possibly other)
+            // active mission (review 2026-12-30).
+            if (replaying) {
+                activeReplay?.log?.parentFile?.name?.let { id ->
+                    MonitorMission.resume(context, id, false)?.let {
+                MonitorMission.append(it, "luckyshot", detail)
+                    }
+                }
+            } else {
+                recordAction("luckyshot", detail)
+            }
+        }
+        luckyShotResult = outcome
+        luckyShotRunning = false
+        }
+    }
+
     var harvestShown by rememberSaveable { mutableStateOf("") }
     // The Net ops ⓘ legend (user, 2026-12-30: "these infos are crucial").
     var showIconLegend by rememberSaveable { mutableStateOf(false) }
-    // The op confirmation/info dialog (UX round 2): every active op starts
-    // from it; a second click on the running op reopens it as info.
-    var opDialogKind by remember { mutableStateOf<MonitorOpDialog.Kind?>(null) }
-    var opDialogTarget by remember { mutableStateOf<MonitorKick.Target?>(null) }
-    var opDialogFromScan by remember { mutableStateOf(false) }
+    // Pixie result shown once (the harvest-toast pattern).
+    var wpsResultShown by rememberSaveable { mutableStateOf("") }
     // 🧭 gives way to ⚡ (user 2026-12-22): a kick and a hunt each want the
     // radio's channel, never both. While a continuous kick runs, starting a
     // hunt is refused with a toast — the kick's own start path stops a
@@ -776,19 +900,24 @@ private fun MonitorWorkspace(
                     showApCards, { showApCards = !showApCards }, matchedMacs, matchesFirst, deviceStatus,
                     seen = seenSpans,
                     attacksReady = state.running,
-                    onActiveOp = if (!replaying) { row, kind ->
-                        // Favorite (without toggling an existing one off), jump
-                        // to Net ops, and open the op dialog (UX round 2).
+                    kicking = if (replaying) null else state.kick,
+                    harvesting = if (replaying) null else state.harvest?.takeIf { it.result == null }?.let { it.ap to it.client },
+                    wps = if (replaying) null else state.wps,
+                    luckyRunning = luckyShotRunning,
+                    onAttack = if (!replaying) { row, kind ->
+                        // UX round 4: attacks run right on the card — favorite
+                        // first (without toggling an existing one off), then
+                        // start/stop; the icon spins here.
                         if (row.first.mac !in favorites) toggleFavorite(row.first.mac)
-                        selectTab(MonitorTab.NET_OPS)
-                        val target = MonitorKick.target(row, kickAps)
-                        if (target != null) {
-                            opDialogKind = kind
-                            opDialogTarget = target
+                        when (kind) {
+                            CardAttack.KICK -> startOrStopKick(row)
+                            CardAttack.HARVEST -> startOrStopHarvest(row)
+                            CardAttack.PIXIE -> startOrStopPixie(row)
+                            CardAttack.LUCKY -> startLuckyShot(row)
                         }
                     } else null,
                     kickable = { row -> !replaying && MonitorKick.target(row, kickAps) != null },
-                    onJumpNetOps = { selectTab(MonitorTab.NET_OPS) },
+                    pixieEligible = { row -> LuckyShotUi.pixieDustEligible(row.first) },
                     onLocate = { mac ->
                         // 📍 on a card: the Mission map, focused on that device.
                         selectedLocationMac = mac
@@ -1001,105 +1130,12 @@ private fun MonitorWorkspace(
                     selectedName = MonitorTab.MAPPING.name
                     locationRecenter++
                 },
-                onKick = { row ->
-                    // UX round 2: the op starts from its dialog (a second click
-                    // on the running kick's row reopens it as info).
-                    val target = MonitorKick.target(row, kickAps) ?: return@NetOpsTable
-                    opDialogKind = MonitorOpDialog.Kind.KICK
-                    opDialogTarget = target
-                },
-                // 🔑 Partial-handshake tap: harvest — kick the pair and watch
-                // for a crackable 4-way. Same replace semantics as a kick.
-                onHarvest = { row ->
-                    val target = MonitorKick.target(row, kickAps) ?: return@NetOpsTable
-                    opDialogKind = MonitorOpDialog.Kind.HARVEST
-                    opDialogTarget = target
-                },
-                onPixie = {
-                    opDialogKind = MonitorOpDialog.Kind.PIXIE
-                    opDialogTarget = MonitorKick.Target(it.first.mac, "")
-                },
-                // 🔑 Complete-handshake tap: the lucky shot. Reads the live
-                // capture's PCAP (or the replayed mission's), filters to this
-                // device's pairs and tries the built-in + user + SSID wordlist.
-                onLuckyShot = { row ->
-                    if (luckyShotRunning) return@NetOpsTable
-                    val device = row.first
-                    val pcapPath = if (replaying) {
-                        activeReplay?.log?.parentFile?.let { File(it, "capture.pcap") }
-                            ?.takeIf { it.isFile }?.absolutePath
-                    } else state.pcapPath
-                    val pcap = pcapPath ?: run {
-                        Toast.makeText(context, "No PCAP for this capture — start the monitor with PCAP on", Toast.LENGTH_SHORT).show()
-                        return@NetOpsTable
-                    }
-                    luckyShotRunning = true
-                    scope.launch(Dispatchers.Default) {
-                        var shotDetail: String? = null
-                        // A new run starts clean: a failed run must not offer
-                        // the previous run's copy buttons (review).
-                        luckyShotPsk = null
-                        luckyShotHc = null
-                        val outcome = runCatching {
-                            val hs = LuckyShot.extractHandshakes(File(pcap).readBytes())
-                                .filter { it.client == device.mac || it.ap == device.mac }
-                            if (hs.isEmpty()) { luckyShotPsk = null; luckyShotHc = null; return@runCatching "No complete handshake in this capture yet." }
-                            // The SSID of the AP the handshake belongs to (the
-                            // phone's own device rows are the source; the
-                            // cracker needs it as the PBKDF2 salt).
-                            val apMac = if (device.isAp) device.mac else hs.first().ap
-                            val ssid = displayDevices
-                                .firstOrNull { it.first.mac == apMac }?.first?.ssid.orEmpty()
-                            // The hashcat line for external cracking, and the
-                            // session-remembered PSK: a row whose password is
-                            // already known reveals instantly without re-cracking.
-                            luckyShotHc = LuckyShot.hc22000(hs.first(), ssid)
-                            // Keyed with the SSID (the PBKDF2 salt) and
-                            // verified per use: a cached password only counts
-                            // while it still MIC-verifies against THIS
-                            // handshake (review).
-                            val pskKey = "$ssid|$apMac|${if (device.isAp) hs.first().client else device.mac}"
-                            val cachedRaw = foundPsks.value[pskKey]
-                            val known = LuckyShot.verifiedPsk(hs.first(), ssid, cachedRaw)
-                            if (cachedRaw != null && known == null)
-                                foundPsks.value = foundPsks.value - pskKey
-                            val builtin = context.assets.open("luckyshot_wordlist.txt")
-                                .bufferedReader().readLines()
-                            val candidates = LuckyShotWordlist.candidates(
-                                builtin, settingsRepository.luckyShotUserWords, ssid)
-                            var found: String? = known
-                            if (found == null) for (h in hs) {
-                                found = LuckyShot.crack(h, ssid, candidates)
-                                if (found != null) break
-                            }
-                            if (found != null) foundPsks.value = foundPsks.value + (pskKey to found)
-                            luckyShotPsk = found
-                            // Mission log / PDF "Lucky shots" row (hidden-AP
-                            // scrubbing happens at report time, like kick).
-                            shotDetail = "ap=$apMac client=${device.mac} ssid=${MonitorMission.escapeField(ssid)} result=" +
-                                (found?.let { "found psk=$it" } ?: "noluck")
-                            found?.let { "🔑 PSK found: $it" }
-                                ?: "No luck — ${candidates.count()} candidates tried (extend the wordlist in Settings)"
-                        }.getOrElse { "Lucky shot failed: ${it.message}" }
-                        shotDetail?.let { detail ->
-                            // The event belongs to the mission whose PCAP was
-                            // cracked: the live capture, or the replayed
-                            // mission's own log — never the (possibly other)
-                            // active mission (review 2026-12-30).
-                            if (replaying) {
-                                activeReplay?.log?.parentFile?.name?.let { id ->
-                                    MonitorMission.resume(context, id, false)?.let {
-                                        MonitorMission.append(it, "luckyshot", detail)
-                                    }
-                                }
-                            } else {
-                                recordAction("luckyshot", detail)
-                            }
-                        }
-                        luckyShotResult = outcome
-                        luckyShotRunning = false
-                    }
-                })
+                onKick = ::startOrStopKick,
+                onHarvest = ::startOrStopHarvest,
+                onPixie = ::startOrStopPixie,
+                onLuckyShot = ::startLuckyShot,
+                wpsRunning = state.wps?.takeIf { it.phase != "done" },
+            )
             // A menu cycle of the kick settings (mode or intensity): with no
             // kick running it only turns the state; with one running it
             // restarts it live in the new settings — kickStart replaces the
@@ -1336,94 +1372,41 @@ private fun MonitorWorkspace(
                 }
             })
 
-        // The op dialog (MonitorOpDialog builds the content; the button acts
-        // on the live service). Closed on any action or dismissal.
-        val dialogKind = opDialogKind
-        val dialogTarget = opDialogTarget
-        if (dialogKind != null && dialogTarget != null) AlertDialog(
-            onDismissRequest = { opDialogKind = null },
-            title = { Text(MonitorOpDialog.content(dialogKind,
-                running = opRunning(dialogKind, dialogTarget, state),
-                result = opResult(dialogKind, dialogTarget, state),
-                target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow).title) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MonitorOpDialog.content(dialogKind,
-                        running = opRunning(dialogKind, dialogTarget, state),
-                        result = opResult(dialogKind, dialogTarget, state),
-                        target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow).lines.forEach {
-                            Text(it, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    if (dialogKind == MonitorOpDialog.Kind.PIXIE) {
-                        val w = state.wps?.takeIf { it.ap == dialogTarget.ap && it.phase == "done" }
-                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        w?.pin?.let { pin -> Text("PIN: $pin", style = MaterialTheme.typography.bodyMedium) }
-                        w?.psk?.let { psk -> Text("Wi-Fi password: $psk", style = MaterialTheme.typography.bodyMedium) }
-                        if (w?.error != null) Text(w.error ?: "", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (w?.pin != null || w?.psk != null) androidx.compose.foundation.layout.Row {
-                            if (w?.pin != null) TextButton({
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(w.pin))
-                                Toast.makeText(context, "PIN copied", Toast.LENGTH_SHORT).show()
-                            }) { Text("Copy PIN") }
-                            if (w?.psk != null) TextButton({
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(w.psk))
-                                Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
-                            }) { Text("Copy password") }
-                        }
-                    }
+        // Pixie result (once per run): PIN + password with copy buttons.
+        val wpsDone = state.wps?.takeIf { it.phase == "done" }
+        if (wpsDone != null) {
+            LaunchedEffect(wpsDone.ap, wpsDone.pin, wpsDone.psk, wpsDone.error) {
+                val key = "${wpsDone.ap}|${wpsDone.pin}|${wpsDone.psk}|${wpsDone.error}"
+                if (wpsResultShown != key) {
+                    wpsResultShown = key
                 }
-            },
-            confirmButton = {
-                val c = MonitorOpDialog.content(dialogKind,
-                    running = opRunning(dialogKind, dialogTarget, state),
-                    result = opResult(dialogKind, dialogTarget, state),
-                    target = dialogTarget, mode = kickModeNow, intensity = kickIntensityNow)
-                if (c.button == null) TextButton({ opDialogKind = null }) { Text("OK") }
-                else TextButton({
-                    val running = opRunning(dialogKind, dialogTarget, state)
-                    scope.launch {
-                        when (dialogKind) {
-                            MonitorOpDialog.Kind.KICK ->
-                                if (running) {
-                                    val frames = withContext(Dispatchers.IO) { service?.kickStop() } ?: 0
-                                    Toast.makeText(context, MonitorKickUi.stopToast(frames), Toast.LENGTH_SHORT).show()
-                                } else {
-                                    // A showing hunt gives way to the kick
-                                    // (the pre-dialog behavior).
-                                    if (hunt.showing) hunt.stop()
-                                    val code = withContext(Dispatchers.IO) { service?.kickStart(dialogTarget, kickModeNow, kickIntensityNow) } ?: -1
-                                    Toast.makeText(context, MonitorKickUi.startToast(dialogTarget, kickModeNow, code), Toast.LENGTH_SHORT).show()
-                                }
-                            MonitorOpDialog.Kind.HARVEST ->
-                                if (running) withContext(Dispatchers.IO) { service?.harvestStop() }
-                                else {
-                                    if (hunt.showing) hunt.stop()
-                                    withContext(Dispatchers.IO) { service?.harvestStart(dialogTarget) }
-                                }
-                            MonitorOpDialog.Kind.PIXIE ->
-                                if (running) withContext(Dispatchers.IO) { service?.wpsStop() }
-                                else {
-                                    val ap = displayDevices.firstOrNull { it.first.mac == dialogTarget.ap }?.first
-                                    if (ap == null || ap.ssid.isBlank() || ap.announcedChannel <= 0) {
-                                        Toast.makeText(context,
-                                            "Pixie-Dust needs the AP's SSID and channel — wait until it is heard",
-                                            Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val code = withContext(Dispatchers.IO) {
-                                            service?.wpsStart(dialogTarget.ap, ap.ssid, ap.announcedChannel)
-                                        } ?: -1
-                                        if (code != 0) Toast.makeText(context,
-                                            "Pixie-Dust needs a running capture with the adapter",
-                                            Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                        }
+            }
+        }
+        if (wpsDone != null && wpsResultShown == "${wpsDone.ap}|${wpsDone.pin}|${wpsDone.psk}|${wpsDone.error}") {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            AlertDialog(onDismissRequest = { },
+                title = { Text("🪄 Pixie-Dust") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (wpsDone.error != null) "No luck: ${wpsDone.error}" else "The exchange finished.")
+                        wpsDone.pin?.let { Text("PIN: $it", style = MaterialTheme.typography.bodyMedium) }
+                        wpsDone.psk?.let { Text("Wi-Fi password: $it", style = MaterialTheme.typography.bodyMedium) }
                     }
-                    opDialogKind = null
-                }) { Text(c.button) }
-            },
-        )
+                },
+                confirmButton = {
+                    Row {
+                        if (wpsDone.pin != null) TextButton({
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(wpsDone.pin))
+                            Toast.makeText(context, "PIN copied", Toast.LENGTH_SHORT).show()
+                        }) { Text("Copy PIN") }
+                        if (wpsDone.psk != null) TextButton({
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(wpsDone.psk))
+                            Toast.makeText(context, "Password copied", Toast.LENGTH_SHORT).show()
+                        }) { Text("Copy password") }
+                        TextButton({ wpsResultShown = "" }) { Text("Close") }
+                    }
+                })
+        }
 
         // The Net ops icon legend, in the update dialog's style (user likes
         // that design): one block per leading icon, in render order.
@@ -1620,11 +1603,15 @@ private fun LazyListScope.nearbyItems(
     onLocate: ((String) -> Unit)? = null,
     // UX round 2: scan cards initiate active ops — ⚡ kick and 🔑 harvest
     // (favorite + jump to Net ops + the op dialog); a solid 🔑 jumps for the
-    // lucky shot. Null = none of the icons render (replay, no capture).
-    onActiveOp: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, MonitorOpDialog.Kind) -> Unit)? = null,
+    // attacks. Null = no attack icons render (replay).
+    onAttack: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, CardAttack) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
-    onJumpNetOps: () -> Unit = {},
+    pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     attacksReady: Boolean = false,
+    kicking: com.whyfi.app.scan.KickState? = null,
+    harvesting: Pair<String, String>? = null,
+    wps: com.whyfi.app.scan.WpsState? = null,
+    luckyRunning: Boolean = false,
 ) {
     val order = if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, seen)
     if (showHiddenAps) {
@@ -1659,7 +1646,8 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(row, newest, true, onFavorite,
                 if (row.first.isAp) byBssid[row.first.mac].orEmpty() else emptyList(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady)
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                    kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
         item(key = "div-favorites") { HorizontalDivider() }
     }
@@ -1669,7 +1657,8 @@ private fun LazyListScope.nearbyItems(
         items(unassociated.distinctBy { it.first.mac }, key = { "una:" + it.first.mac }) {
             DeviceCard(it, newest, false, onFavorite, sort = sort, showActivity = true,
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady)
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                    kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
     }
     item(key = "div-unassociated") { HorizontalDivider() }
@@ -1679,7 +1668,8 @@ private fun LazyListScope.nearbyItems(
         items(aps.distinctBy { it.first.mac }, key = { "ap:" + it.first.mac }) { ap ->
             DeviceCard(ap, newest, false, onFavorite, byBssid[ap.first.mac].orEmpty(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady)
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                    kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning)
         }
     }
 }
@@ -1703,6 +1693,9 @@ private fun kindIcon(kind: SniffedDevices.Kind): String = when (kind) {
     SniffedDevices.Kind.CLIENT -> "●"
 }
 
+/** The card-grid attacks (UX round 4): tap starts, icon spins, tap stops. */
+internal enum class CardAttack { KICK, HARVEST, LUCKY, PIXIE }
+
 @Composable
 private fun DeviceCard(
     row: Pair<SniffedDevices.Device, SniffedDevices.Guess>,
@@ -1719,14 +1712,17 @@ private fun DeviceCard(
     matches: Set<String> = emptySet(),
     matchesFirst: Boolean = false,
     onLocate: ((String) -> Unit)? = null,
-    onActiveOp: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, MonitorOpDialog.Kind) -> Unit)? = null,
+    onAttack: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, CardAttack) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
-    onJumpNetOps: () -> Unit = {},
+    pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     /** Greyed state for the attack affordances when nothing is captured. */
     attacksReady: Boolean = false,
+    kicking: com.whyfi.app.scan.KickState? = null,
+    harvesting: Pair<String, String>? = null,
+    wps: com.whyfi.app.scan.WpsState? = null,
+    luckyRunning: Boolean = false,
 ) {
     var expanded by rememberSaveable(row.first.mac) { mutableStateOf(false) }
-    var attackOpen by rememberSaveable(row.first.mac + "a") { mutableStateOf(false) }
     val (device, guess) = row
     Card(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1743,57 +1739,58 @@ private fun DeviceCard(
                         style = MaterialTheme.typography.bodySmall)
                     LocalSeenSpans.current[device.mac]?.let { span -> Text(seenLine(span), style = MaterialTheme.typography.bodySmall) }
                 }
-                if (onLocate != null) IconButton({ onLocate(device.mac) },
-                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Show on Track map" }) {
-                    Text("📍", style = MaterialTheme.typography.titleMedium)
-                }
-                LocalHuntAction.current?.let { hunt ->
-                    IconButton({ hunt(device.mac) },
-                        modifier = Modifier.size(40.dp).semantics { contentDescription = "Hunt this device" }) {
-                        Text("🧭", style = MaterialTheme.typography.titleMedium)
+                // UX round 4 (user 2026-12-31): ALL card icons in a 2-column
+                // grid — attacks included, greyed when not applicable,
+                // spinning while they run. No expansion, no start dialog.
+                data class CardIcon(val glyph: String, val desc: String, val enabled: Boolean,
+                                     val spinning: Boolean = false, val onClick: () -> Unit)
+                val keyState = LuckyShotUi.keyState(device)
+                val kickSpinning = kicking != null &&
+                    MonitorKickUi.rowIsActive(kicking.ap, kicking.client, device.mac)
+                val harvestSpinning = harvesting != null &&
+                    (harvesting.second.isEmpty() || harvesting.second == device.mac || harvesting.first == device.mac)
+                val wpsSpinning = wps?.ap == device.mac && wps.phase != "done"
+                val icons = buildList {
+                    if (onLocate != null) add(CardIcon("📍", "Show on Track map", true, onClick = { onLocate(device.mac) }))
+                    LocalHuntAction.current?.let { hunt -> add(CardIcon("🧭", "Hunt this device", true, onClick = { hunt(device.mac) })) }
+                    if (onAttack != null) {
+                        add(CardIcon("⚡", if (kickSpinning) "Kick running — tap to stop" else "Kick", attacksReady && kickable(row), kickSpinning,
+                            { onAttack(row, CardAttack.KICK) }))
+                        add(CardIcon("🔑",
+                            when {
+                                keyState == LuckyShotUi.KeyState.COMPLETE && luckyRunning -> "Lucky shot running"
+                                keyState == LuckyShotUi.KeyState.COMPLETE -> "Handshake captured — tap for the lucky shot"
+                                harvestSpinning -> "Harvest running — tap to stop"
+                                keyState == LuckyShotUi.KeyState.PARTIAL -> "Partial handshake — tap to harvest"
+                                else -> "No handshake heard yet"
+                            },
+                            keyState != LuckyShotUi.KeyState.NONE,
+                            harvestSpinning || (luckyRunning && keyState == LuckyShotUi.KeyState.COMPLETE),
+                            { onAttack(row, if (keyState == LuckyShotUi.KeyState.COMPLETE) CardAttack.LUCKY else CardAttack.HARVEST) }))
+                        if (device.isAp) add(CardIcon("🪄",
+                            if (wpsSpinning) "Pixie-Dust running — tap to stop" else "Pixie-Dust",
+                            attacksReady && pixieEligible(row), wpsSpinning,
+                            { onAttack(row, CardAttack.PIXIE) }))
                     }
+                    if (device.isAp && onHideAp != null) add(CardIcon(if (hidden) "↩" else "⊘",
+                        if (hidden) "Show AP in mission" else "Hide AP for mission", true, onClick = { onHideAp(device) }))
+                    add(CardIcon(if (favorite) "★" else "☆",
+                        if (favorite) "Remove favorite" else "Add favorite", true, onClick = { onFavorite(device.mac) }))
                 }
-                if (device.isAp && onHideAp != null) IconButton({ onHideAp(device) },
-                    modifier = Modifier.size(40.dp).semantics {
-                        contentDescription = if (hidden) "Show AP in mission" else "Hide AP for mission"
-                    }) { Text(if (hidden) "↩" else "⊘", style = MaterialTheme.typography.titleMedium) }
-                // UX round 3 (user 2026-12-31): the card's attack icons sit
-                // behind ONE ⚔ button — tap unfolds the compact attack row
-                // (⚡ kick / 🔑 handshake). Always visible, greyed when no
-                // capture runs.
-                if (onActiveOp != null) IconButton({ attackOpen = !attackOpen },
-                    modifier = Modifier.size(40.dp).semantics {
-                        contentDescription = if (attackOpen) "Hide attack options" else "Attack options (kick, handshake)"
-                    }) {
-                    Text("⚔", style = MaterialTheme.typography.titleMedium,
-                        color = if (attacksReady) androidx.compose.ui.graphics.Color.Unspecified
-                        else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton({ onFavorite(device.mac) }, modifier = Modifier.size(40.dp).semantics {
-                    contentDescription = if (favorite) "Remove favorite" else "Add favorite"
-                }) { Text(if (favorite) "★" else "☆", style = MaterialTheme.typography.titleMedium) }
-            }
-            if (attackOpen && onActiveOp != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ onActiveOp(row, MonitorOpDialog.Kind.KICK) },
-                        modifier = Modifier.size(36.dp).semantics { contentDescription = "Kick — op dialog" }) {
-                        Text("⚡", style = MaterialTheme.typography.titleMedium,
-                            color = if (attacksReady && kickable(row)) androidx.compose.ui.graphics.Color.Unspecified
-                            else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    val keyState = LuckyShotUi.keyState(device)
-                    if (keyState != LuckyShotUi.KeyState.NONE) IconButton({
-                        if (keyState == LuckyShotUi.KeyState.COMPLETE) onJumpNetOps()
-                        else onActiveOp(row, MonitorOpDialog.Kind.HARVEST)
-                    }, modifier = Modifier.size(36.dp).semantics {
-                        contentDescription = if (keyState == LuckyShotUi.KeyState.COMPLETE)
-                            "Handshake captured — jump to Net ops for the lucky shot" else "Harvest — op dialog"
-                    }) {
-                        Text("🔑", style = MaterialTheme.typography.titleMedium,
-                            color = if (keyState == LuckyShotUi.KeyState.COMPLETE)
-                                androidx.compose.ui.graphics.Color.Unspecified
-                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    icons.chunked(2).forEach { pair ->
+                        Row {
+                            pair.forEach { icon ->
+                                val color = if (icon.enabled) androidx.compose.ui.graphics.Color.Unspecified
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                IconButton(icon.onClick,
+                                    modifier = Modifier.size(36.dp).semantics { contentDescription = icon.desc }) {
+                                    if (icon.spinning) androidx.compose.material3.CircularProgressIndicator(
+                                        strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                    else Text(icon.glyph, style = MaterialTheme.typography.titleMedium, color = color)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1833,7 +1830,8 @@ private fun DeviceCard(
                     Text("Associated stations (${stations.size})", style = MaterialTheme.typography.labelLarge)
                     stations.sortedWith(if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, LocalSeenSpans.current)).forEach {
                         DeviceCard(it, newest, it.first.mac in favorites, onFavorite, sort = sort,
-                            onActiveOp = onActiveOp, kickable = kickable, onJumpNetOps = onJumpNetOps, attacksReady = attacksReady,
+                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, attacksReady = attacksReady,
+                            kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning,
                             onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate)
                     }
                 }
@@ -1949,36 +1947,6 @@ internal fun huntDetails(d: SniffedDevices.Device, g: SniffedDevices.Guess): Lis
     g.reasons.takeIf { it.isNotEmpty() }?.let { "why: ${it.joinToString("; ")}" },
 )
 
-/** The dialog's op result, but only when it belongs to the dialog's own
- *  target — a sticky result from ANOTHER AP/pair must not leak in (review). */
-internal fun opResult(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): String? = when (kind) {
-    MonitorOpDialog.Kind.HARVEST ->
-        state.harvest?.takeIf { it.ap == target.ap && it.client == target.client }?.result
-    MonitorOpDialog.Kind.PIXIE ->
-        state.wps?.takeIf { it.ap == target.ap }?.let { w ->
-            if (w.phase == "done") "done" else w.error ?: w.phase
-        }
-    else -> null
-}
-
-/** Is the dialog's op the currently running one? (kick state, the harvest
- *  watcher, or this AP's WPS exchange.) */
-internal fun opRunning(kind: MonitorOpDialog.Kind, target: MonitorKick.Target, state: MonitorUiState): Boolean {
-    if (kind == MonitorOpDialog.Kind.KICK) {
-        val k = state.kick ?: return false
-        return k.ap == target.ap && k.client == target.client
-    }
-    if (kind == MonitorOpDialog.Kind.HARVEST) {
-        val h = state.harvest ?: return false
-        return h.result == null && h.ap == target.ap && h.client == target.client
-    }
-    if (kind == MonitorOpDialog.Kind.PIXIE) {
-        val w = state.wps ?: return false
-        return w.ap == target.ap && w.phase != "done"
-    }
-    return false
-}
-
 @Composable
 private fun NetOpsTable(
     devices: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
@@ -2017,6 +1985,8 @@ private fun NetOpsTable(
     onHarvest: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** 🔑 Complete-handshake tap: run the lucky shot against the wordlist. */
     onLuckyShot: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
+    /** 🪄 The running WPS exchange (spins its AP's row; null = none). */
+    wpsRunning: com.whyfi.app.scan.WpsState? = null,
     /** 🪄 tap: the Pixie-Dust info dialog (attack comes next round). */
     onPixie: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Unit = {},
     /** The running harvest's (ap, client): its rows' 🔑 spins (null = none). */
@@ -2115,9 +2085,11 @@ private fun NetOpsTable(
                         // attack icons always visible), greyed when the AP is
                         // locked or no capture runs.
                         if (!replaying) add(LeadingIcon(
-                            if (LuckyShotUi.pixieDustEligible(device)) "WPS advertised, not locked — Pixie-Dust attack"
+                            if (wpsRunning?.ap == device.mac) "Pixie-Dust running — tap to stop"
+                            else if (LuckyShotUi.pixieDustEligible(device)) "WPS advertised, not locked — Pixie-Dust attack"
                             else "WPS — not advertised or setup-locked",
                             glyph = "🪄", alpha = if (kickEnabled && LuckyShotUi.pixieDustEligible(device)) 1f else 0.4f,
+                            spinner = wpsRunning?.ap == device.mac,
                             onClick = { onPixie(row) }))
                     },
                     cells = listOf(

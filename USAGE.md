@@ -40,11 +40,10 @@ and positioned readings. Vendor/type labels are informational matches.
    WPA key traffic but not a complete four-way handshake. Tap it: the
    client is kicked and re-associates, and the capture catches the full
    exchange. The 🔑 turns solid when the handshake is crackable.
-3. **Every op has its dialog** — tapping ⚡, a dimmed 🔑 or 🪄 opens it:
-   what the operation does, that it transmits (authorized engagements
-   only), how long it runs (one burst / continuously), and a Start/Stop
-   button. While an op runs its icon is a spinner; tapping the spinner
-   reopens the dialog with Stop and, once finished, the result.
+3. **Attacks start directly** (no confirmation): tap ⚡, a dimmed 🔑 or 🪄
+   and it runs — the icon spins while it does; tap it again to stop. All
+   attack icons stay visible and are greyed out when they cannot run (no
+   capture, no target, or the AP is not eligible).
 4. **Lucky shot** — tap the solid 🔑. The phone tries the handshake's
    password offline: the built-in wordlist, your words from
    **Settings → 🔑 Lucky shot**, and guesses derived from the network name.
@@ -56,12 +55,13 @@ and positioned readings. Vendor/type labels are informational matches.
    (when found; a row whose password is already known reveals it without
    re-running) and *Copy hash* (the handshake as a hashcat-22000 line —
    paste into hashcat or an online cracker).
-6. **From the Scan view too** — Live cards carry ⚡ and 🔑: tapping one
-   favorites the device, jumps to Net ops and opens the op dialog; a
-   solid 🔑 jumps for the lucky shot. In Net ops, favorites stay pinned
+6. **From the Scan view too** — Live cards show every icon in a compact
+   two-column grid (map, hunt, kick, handshake, Pixie-Dust on APs,
+   hide, favorite): tapping an attack favorites the device and starts it
+   right there, spinning on the card. In Net ops, favorites stay pinned
    at the top (the burger's Order menu also offers Latest and Strongest),
-   and the **Updates Auto/Manual** toggle at the bottom freezes or
-   live-follows the list in both views.
+   and the **Updates 📜/✋** toggle at the bottom freezes or live-follows
+   the list in both views.
 7. **🪄** marks APs that advertise unlocked WPS — its dialog explains the
    coming Pixie-Dust attack (the attack itself is next).
 
