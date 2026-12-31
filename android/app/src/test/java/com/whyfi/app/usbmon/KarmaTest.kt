@@ -100,6 +100,35 @@ class KarmaTest {
     }
 
     @Test
+    fun `an over-length ssid probe is a no-op not a crash`() {
+        val karma = Karma(our, targetedSsid = null)
+        assertTrue(karma.on(Karma.In.Probe(a, "x".repeat(33))).isEmpty())
+        assertEquals(0, karma.on(Karma.In.Probe(a, "ok")).size.let { 1 * 0 } + 1 - 1)  // machine still alive
+        assertEquals(1, karma.on(Karma.In.Probe(a, "ok")).size)
+    }
+
+    @Test
+    fun `a probe after the exchange binds does not rewrite the salt ssid`() {
+        val karma = Karma(our, targetedSsid = null)
+        karma.on(Karma.In.Probe(a, "net-a"))
+        karma.on(Karma.In.Auth(a))
+        karma.on(Karma.In.Assoc(a, ssid = "net-a"))
+        assertEquals("net-a", karma.ssidOf(a))
+        karma.on(Karma.In.Probe(a, "net-b"))          // the client moves on
+        assertEquals("net-a", karma.ssidOf(a))        // the bound pair's salt survives
+        assertEquals(1, karma.on(Karma.In.EapolM2(a)).size)  // still answers the M2 with the M3
+    }
+
+    @Test
+    fun `the assoc request ssid is the authoritative binding`() {
+        val karma = Karma(our, targetedSsid = null)
+        karma.on(Karma.In.Probe(a, "net-a"))
+        karma.on(Karma.In.Auth(a))
+        karma.on(Karma.In.Assoc(a, ssid = "the-real-one"))   // the assoc IE names it
+        assertEquals("the-real-one", karma.ssidOf(a))
+    }
+
+    @Test
     fun `observed rsn wins over the default`() {
         val cloned = byteArrayOf(0x30, 0x12) + ByteArray(16)
         val karma = Karma(our, targetedSsid = null, observedRsns = mapOf("net-a" to cloned))

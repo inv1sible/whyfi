@@ -28,7 +28,10 @@ class Karma(
          *  nothing to claim, no answer). */
         class Probe(val client: String, val ssid: String) : In()
         class Auth(val client: String) : In()
-        class Assoc(val client: String) : In()
+
+        /** The association request's SSID IE names the network the client
+         *  believes it is joining — the authoritative salt binding. */
+        class Assoc(val client: String, val ssid: String? = null) : In()
         class EapolM2(val client: String) : In()
     }
 
@@ -72,9 +75,15 @@ class Karma(
         return when (event) {
         is In.Probe -> {
             if (event.ssid.isBlank()) return emptyList()
+            // Over-length SSIDs from malformed probes must not crash the
+            // driver (security review): refuse, do not throw.
+            val ssidBytes = event.ssid.toByteArray()
+            if (ssidBytes.size > 32) return emptyList()
             if (targetedSsid != null && event.ssid != targetedSsid) return emptyList()
             val s = sessions[event.client] ?: newSession(event.client, event.ssid)
-            s.ssid = event.ssid
+            // Once the exchange has bound a salt (assoc), later probes for
+            // other SSIDs must not rewrite it (evidence integrity).
+            if (!s.assoced) s.ssid = event.ssid
             listOf(KarmaFrames.probeResp(ourMac, s.mac, event.ssid, rsnFor(event.ssid), ++s.seq))
         }
         is In.Auth -> {
@@ -94,6 +103,8 @@ class Karma(
             val s = sessions[event.client] ?: return emptyList()
             if (!s.authed) return emptyList()
             s.assoced = true
+            // The assoc request's own SSID IE is the authoritative salt.
+            if (event.ssid != null) s.ssid = event.ssid
             s.replay++
             listOf(
                 KarmaFrames.assocResp(ourMac, s.mac, aid, ++s.seq),
