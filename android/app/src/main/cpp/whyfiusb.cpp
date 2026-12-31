@@ -301,6 +301,11 @@ void pushWps(const char *type, const uint8_t *d, size_t n) {
 // (karmaEvents()); karmaSend() injects and records our side (Task 4). The
 // channel hold mirrors the kick/wps one, consumed by the same hop loop. The
 // wps arm refuses while karma is armed and vice versa (one radio op).
+// The arm gate (security review: the sibling-arm TOCTOU): wpsArm and
+// karmaArm check the other's armed state and set their own under this one
+// mutex, so two racing arms cannot both pass. The service already
+// serializes them under its kickLock — this is the native belt-and-braces.
+std::mutex g_arm_mu;
 std::mutex g_karma_mu;
 uint8_t g_karma_our_b[6] = {0, 0, 0, 0, 0, 0};
 std::atomic<bool> g_karma_armed{false};
@@ -566,6 +571,30 @@ bool isEapolKey(const uint8_t *d, size_t n) {
     return e[1] == 3 && declared >= 95 && n >= header + 8 + 4 + declared;
 }
 
+// 🧲/⚡ Pairwise 4-way pair-mask update (karma plan Task 4): shared by the
+// RX handler and karmaSend's recorded-TX path — our transmitted M1/M3 must
+// classify exactly as if received (TX does not loop back over the air; the
+// lykers kick bench: 456 sent, 0 attributable received).
+void noteEapol(const uint8_t *d, size_t n) {
+    const uint8_t fc1 = d[1];
+    const EapolView ev = eapolOfFrame(d, n);
+    const int msg = ev.msg ? eapolKeyMsg(ev.keyInfo) : 0;
+    if (msg > 0 && (fc1 & 0x3) != 0x3) {
+        const uint8_t *cl = (fc1 & 0x3) == 0x1 ? d + 10 : d + 4;
+        const uint8_t *ap = (fc1 & 0x3) == 0x1 ? d + 4 : d + 10;
+        const std::string clS = mac(cl), apS = mac(ap);
+        g_eapol_pairs[clS][apS] |= static_cast<uint8_t>(1 << (msg - 1));
+        if (msg == 1) {
+            uint8_t pm[16];
+            if (eapolPmkidFromM1(ev.msg, ev.len, pm)) {
+                char hex[33];
+                for (int i = 0; i < 16; i++) std::snprintf(hex + i * 2, 3, "%02x", pm[i]);
+                g_eapol_pmkids[clS][apS] = hex;
+            }
+        }
+    }
+}
+
 void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
     const auto &a = packet.RxAtrib;
     if (a.crc_err || a.icv_err) { g_stats[BAD_FCS_OR_SHORT]++; return; }
@@ -771,22 +800,7 @@ void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
                 d[hdr + 6] == 0x88 && d[hdr + 7] == 0x8e && d[hdr + 8] == 0x02)
                 pushWps("eapol", d, n);
         }
-        const EapolView ev = eapolOfFrame(d, n);
-        const int msg = ev.msg ? eapolKeyMsg(ev.keyInfo) : 0;
-        if (msg > 0 && (fc1 & 0x3) != 0x3) {
-            const uint8_t *cl = (fc1 & 0x3) == 0x1 ? addr2 : addr1;
-            const uint8_t *ap = (fc1 & 0x3) == 0x1 ? addr1 : addr2;
-            const std::string clS = mac(cl), apS = mac(ap);
-            g_eapol_pairs[clS][apS] |= static_cast<uint8_t>(1 << (msg - 1));
-            if (msg == 1) {
-                uint8_t pm[16];
-                if (eapolPmkidFromM1(ev.msg, ev.len, pm)) {
-                    char hex[33];
-                    for (int i = 0; i < 16; i++) std::snprintf(hex + i * 2, 3, "%02x", pm[i]);
-                    g_eapol_pmkids[clS][apS] = hex;
-                }
-            }
-        }
+        noteEapol(d, n);  // shared with karmaSend's recorded-TX path
         const int ds = fc1 & 0x3;
         const long long len = static_cast<long long>(n);
         if (ds == 0x1 && isUnicast(addr2)) {  // ToDS: client addr2 -> AP addr1
@@ -1363,10 +1377,11 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsArm(JNIEnv *env, jobject, jstring apStr,
                                                  jstring ourStr, jint channel) {
     if (!g_running.load() || !g_tx_armed.load()) return -1;
+    const std::string apS = jstr(env, apStr), ourS = jstr(env, ourStr);
+    std::lock_guard<std::mutex> arm(g_arm_mu);  // check + set are one step
     // One active radio op ever (review): a running kick owns the radio,
     // and a karma lure is the AP role — the enrollee waits.
     if (g_kick_channel.load() > 0 || g_kick_active.load() || karmaArmed()) return -1;
-    const std::string apS = jstr(env, apStr), ourS = jstr(env, ourStr);
     uint8_t ap[6], our[6];
     unsigned v[6];
     if (std::sscanf(apS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return -1;
@@ -1425,6 +1440,49 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsSend(JNIEnv *env, jobject, jbyteAr
     return g_radio->send_packet(pkt.data(), pkt.size()) ? 1 : -1;
 }
 
+// 🧲 Inject one raw 802.11 frame of the lure AND record it — TX does not
+// loop back over the air (the lykers kick bench: 456 sent, 0 attributable
+// received; a half-duplex radio cannot RX while it TXes), so without this
+// our M1 half of the pair would exist nowhere: not in the PCAP, not in the
+// 🔑 evidence. Returns 1 sent-and-recorded, 0 no capture/TX/channel gate
+// (the wpsSend hold rule — the Kotlin driver retries), -1 radio refused.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_karmaSend(JNIEnv *env, jobject, jbyteArray bytes) {
+    if (!bytes) return 0;
+    const jsize n = env->GetArrayLength(bytes);
+    std::lock_guard<std::mutex> kl(g_kick_mu);  // the kick lifetime handshake
+    if (!g_running.load() || !g_tx_armed.load() || !g_radio) return 0;
+    if (!g_karma_armed.load()) return 0;
+    const int hold = g_karma_channel.load();
+    const int cur = static_cast<int>(g_stats[CURRENT_CHANNEL].load());
+    if (hold != 0 && cur != hold) return 0;
+    std::vector<uint8_t> body(static_cast<size_t>(n));
+    env->GetByteArrayRegion(bytes, 0, n, reinterpret_cast<jbyte *>(body.data()));
+    const std::vector<uint8_t> &rt = (cur >= 1 && cur <= 14) ? g_rt_24 : g_rt_5;
+    std::vector<uint8_t> pkt;
+    pkt.reserve(rt.size() + body.size());
+    pkt.insert(pkt.end(), rt.begin(), rt.end());
+    pkt.insert(pkt.end(), body.begin(), body.end());
+    if (!g_radio->send_packet(pkt.data(), pkt.size())) return -1;
+    // Sent. Record exactly what the air would have shown us: the 802.11
+    // frame with an FCS (zero — nothing verifies it downstream; LuckyShot
+    // strips 4, the classifier never checks), into the PCAP and through the
+    // same EAPOL pair-mask update the RX path uses.
+    std::vector<uint8_t> recorded = body;
+    recorded.insert(recorded.end(), {0, 0, 0, 0});
+    {
+        Packet p;
+        p.Data = std::span<uint8_t>(recorded);
+        writePcap(p);
+    }
+    {
+        // Same order as the kick thread (kick_mu -> sets_mu): no inversion.
+        std::lock_guard<std::mutex> sl(g_sets_mu);
+        noteEapol(recorded.data(), recorded.size());
+    }
+    return 1;
+}
+
 // 🪄 Frames since the last call: "type<TAB>hex" lines (auth/assoc/eapol).
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsEvents(JNIEnv *env, jobject) {
@@ -1445,11 +1503,12 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_karmaArm(JNIEnv *env, jobject, jstring ourStr,
                                                     jint channel) {
     if (!g_running.load() || !g_tx_armed.load()) return -1;
+    const std::string ourS = jstr(env, ourStr);
+    std::lock_guard<std::mutex> arm(g_arm_mu);  // check + set are one step
     // One active radio op ever: a running kick owns the radio, and a WPS
     // exchange is the enrollee role — karma is the AP role.
     if (g_kick_channel.load() > 0 || g_kick_active.load()) return -1;
     if (wpsArmed()) return -1;
-    const std::string ourS = jstr(env, ourStr);
     unsigned v[6];
     if (std::sscanf(ourS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return -1;
     if (channel != 0 && (channel < 1 || channel > 165)) return -1;
@@ -1509,6 +1568,9 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kick(JNIEnv *env, jobject, jstring ap
                                                 jint count, jboolean disassoc) {
     const std::string apS = jstr(env, apStr), clS = jstr(env, clientStr);
     if (!g_running.load() || count <= 0) return -1;
+    // One active radio op: an armed WPS exchange or a karma lure owns the
+    // radio (security review: the same gate kickStart got).
+    if (wpsArmed() || karmaArmed()) return -1;
     uint8_t ap[6], client[6];
     unsigned v[6];
     // Six octets, six specifiers: the five-%x form always returned 5 != 6 and
@@ -1571,8 +1633,9 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_kickStart(JNIEnv *env, jobject, jstri
                                                      jint mode, jint intensity) {
     const std::string apS = jstr(env, apStr), clS = jstr(env, clientStr);
     if (!g_running.load() || !g_tx_armed.load()) return -1;
-    // One active radio op (review): an armed WPS exchange owns the radio.
-    if (wpsArmed()) return -1;
+    // One active radio op (review): an armed WPS exchange or a karma
+    // lure owns the radio (security review: the gate the other arms got).
+    if (wpsArmed() || karmaArmed()) return -1;
     uint8_t ap[6], client[6];
     unsigned v[6];
     // The six-specifier form, like setHunt: one %x per MAC octet, so the

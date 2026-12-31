@@ -87,6 +87,11 @@ object UsbMonitorNative {
     /** 🧲 Disarm: stop draining, release the hold. */
     external fun karmaDisarm()
 
+    /** 🧲 Inject one raw 802.11 frame of the lure AND record it into the
+     *  capture + 🔑 evidence (TX does not loop back over the air). 1 sent,
+     *  0 no capture/TX/hold-channel gate (retry), -1 radio refused. */
+    external fun karmaSend(frame: ByteArray): Int
+
     /** 🧲 Frames since the last call: "kind<TAB>hex" lines
      *  (probe|auth|assoc|eapol). */
     external fun karmaEvents(): String

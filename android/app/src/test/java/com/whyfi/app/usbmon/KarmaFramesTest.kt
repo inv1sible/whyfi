@@ -101,4 +101,46 @@ class KarmaFramesTest {
         assertArrayEquals(ByteArray(16), e.copyOfRange(81, 97))      // garbage MIC
         assertEquals("0000", hex(e.copyOfRange(97, 99)))
     }
+
+    /** The load-bearing pin (plan Task 4 Step 0): our recorded M1 (with the
+     *  4 zero FCS bytes karmaSend appends) plus the client's over-the-air
+     *  M2 must extract as a crackable pair through LuckyShot itself — TX
+     *  does not loop back over the air (the lykers kick bench), so the
+     *  recorded frame IS our half of the pair. */
+    @Test
+    fun `a recorded m1 plus an over-the-air m2 extracts as a pair`() {
+        val anonce = ByteArray(32) { (it * 3 and 0xff).toByte() }
+        val snonce = ByteArray(32) { (it * 5 + 1 and 0xff).toByte() }
+        val mic = ByteArray(16) { (it + 9).toByte() }
+        val m1 = KarmaFrames.m1(our, client, anonce, 1L, seq = 4) + ByteArray(4)  // + FCS
+        // The client's M2: a ToDS data frame carrying EAPOL-Key 0x010a.
+        val e = ByteArray(99)
+        e[0] = 2; e[1] = 3
+        e[2] = 0; e[3] = 95
+        e[4] = 2
+        e[5] = 0x01; e[6] = 0x0a
+        e[7] = 0; e[8] = 0x10
+        snonce.copyInto(e, 17)
+        mic.copyInto(e, 81)
+        val m2 = ByteArray(24) + byteArrayOf(0xaa.toByte(), 0xaa.toByte(), 0x03, 0, 0, 0, 0x88.toByte(), 0x8e.toByte()) + e + ByteArray(4)
+        m2[0] = 0x08; m2[1] = 0x01  // data, ToDS
+        client.copyInto(m2, 10); our.copyInto(m2, 4); our.copyInto(m2, 16)
+        // Classic-LE pcap, DLT 105, like whyfiusb writes.
+        val out = java.io.ByteArrayOutputStream()
+        val h = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        h.putInt(0xa1b2c3d4.toInt()); h.putShort(2); h.putShort(4); h.putInt(0); h.putInt(0); h.putInt(65535); h.putInt(105)
+        out.write(h.array())
+        for (f in listOf(m1, m2)) {
+            val rec = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            rec.putInt(1); rec.putInt(0); rec.putInt(f.size); rec.putInt(f.size)
+            out.write(rec.array()); out.write(f)
+        }
+        val hs = LuckyShot.extractHandshakes(out.toByteArray())
+        assertEquals(1, hs.size)
+        assertEquals("06:00:00:00:00:02", hs[0].client)
+        assertEquals("02:00:00:00:00:01", hs[0].ap)
+        assertArrayEquals(anonce, hs[0].anonce)
+        assertArrayEquals(snonce, hs[0].snonce)
+        assertArrayEquals(mic, hs[0].mic)
+    }
 }
