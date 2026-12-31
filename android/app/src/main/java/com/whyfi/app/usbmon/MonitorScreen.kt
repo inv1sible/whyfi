@@ -210,6 +210,8 @@ private fun MonitorWorkspace(
     val nearbySort = NearbySort.entries.firstOrNull { it.name == sortName } ?: NearbySort.RSSI
     var matchesFirst by rememberSaveable { mutableStateOf(false) }
     var netOpsSort by rememberSaveable { mutableStateOf(MonitorNetOpsFilter.Sort.NEWEST.name) }
+    // 🙈 Net ops shows hidden devices while on (burger chip, user 2026-12-31).
+    var netOpsShowHidden by rememberSaveable { mutableStateOf(false) }
     var recordedDevices by remember { mutableStateOf<List<SniffedDevices.Device>>(emptyList()) }
     var restoredMissionId by remember { mutableStateOf<String?>(null) }
     var vendorTable by remember { mutableStateOf<OuiTable?>(null) }
