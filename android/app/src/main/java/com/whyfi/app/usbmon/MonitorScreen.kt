@@ -750,8 +750,13 @@ private fun MonitorWorkspace(
                 foundPsks.value = foundPsks.value - pskKey
             val builtin = context.assets.open("luckyshot_wordlist.txt")
                 .bufferedReader().readLines()
-            val candidates = LuckyShotWordlist.candidates(
-                builtin, settingsRepository.luckyShotUserWords, ssid)
+            // The USER'S words first (user 2026-12-31: "start with that"),
+            // then the built-ins, then the SSID mutations.
+            val candidates = sequenceOf(
+                *settingsRepository.luckyShotUserWords.lines()
+                    .map { it.trim() }.filter { it.isNotEmpty() }.toList().toTypedArray()
+            ) + LuckyShotWordlist.candidates(
+                builtin, "", ssid)
             var found: String? = known
             if (found == null) for (h in hs) {
                 found = LuckyShot.crack(h, ssid, candidates)
@@ -764,7 +769,14 @@ private fun MonitorWorkspace(
             shotDetail = "ap=$apMac client=${device.mac} ssid=${MonitorMission.escapeField(ssid)} result=" +
                 (found?.let { "found psk=$it" } ?: "noluck")
             found?.let { "🔑 PSK found: $it" }
-                ?: "No luck — ${candidates.count()} candidates tried against SSID \"${ssid}\" (extend the wordlist in Settings; check the SSID matches the network's real name)"
+                ?: {
+                    // WPA3/SAE networks (the bench: UF-HME) cannot verify a
+                    // PSK this way — say so instead of a bare no-luck.
+                    val apDev = displayDevices.firstOrNull { it.first.mac == apMac }?.first
+                    val sae = apDev?.akms?.contains("SAE") == true || apDev?.security?.contains("SAE") == true
+                    if (sae) "No luck — this is a WPA3/SAE network (AKM ${apDev?.akms ?: "?"}): its handshake never verifies a WPA2-style password. Copy the hash for hashcat, or test on a WPA2-PSK network."
+                    else "No luck — ${candidates.count()} candidates tried against SSID \"${ssid}\" (extend the wordlist in Settings; check the SSID matches the network's real name)"
+                }()
         }.getOrElse { "Lucky shot failed: ${it.message}" }
         shotDetail?.let { detail ->
             // The event belongs to the mission whose PCAP was
@@ -983,6 +995,8 @@ private fun MonitorWorkspace(
                     onHideDevice = { mac ->
                         hiddenDevices = if (mac in hiddenDevices) hiddenDevices - mac else hiddenDevices + mac
                     },
+                    hiddenDevices = hiddenDevices,
+                    onUnhideDevice = { mac -> hiddenDevices = hiddenDevices - mac },
                     apMasks = buildMap<String, MutableList<Int>> {
                         for ((d, _) in displayDevices) for ((ap, mask) in d.handshakes) {
                             getOrPut(ap) { mutableListOf<Int>() }.add(mask)
@@ -1723,8 +1737,11 @@ private fun LazyListScope.nearbyItems(
     onChannelFocus: (Int) -> Unit = {},
     /** Precomputed per-AP aggregated client-evidence masks (the AP 🔑). */
     apMasks: Map<String, List<Int>> = emptyMap(),
-    /** 🙈 Hide this device from the Live view (per-mission). */
+    /** ⊘ Hide this device from the Live view (per-mission). */
     onHideDevice: ((String) -> Unit)? = null,
+    /** ⊘-hidden Live devices (render + restore list). */
+    hiddenDevices: Set<String> = emptySet(),
+    onUnhideDevice: (String) -> Unit = {},
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
     harvesting: Pair<String, String>? = null,
@@ -1734,13 +1751,23 @@ private fun LazyListScope.nearbyItems(
     val order = if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, seen)
     if (showHiddenAps) {
         val groups = MonitorApVisibility.groups(hiddenAps, devices.map { it.first })
-        item(key = "hidden-title") { Text("Hidden APs (${groups.size})", style = MaterialTheme.typography.titleMedium) }
-        if (groups.isEmpty()) item(key = "hidden-empty") { Text("No APs hidden. Tap ⊘ on an access point to hide it, here or in whyfi phone.") }
+        item(key = "hidden-title") { Text("Hidden devices (${groups.size} AP${if (groups.size == 1) "" else "s"}, ${hiddenDevices.size} other)", style = MaterialTheme.typography.titleMedium) }
+        if (groups.isEmpty() && hiddenDevices.isEmpty()) item(key = "hidden-empty") { Text("Nothing hidden. Tap ⊘ on a card to hide it.") }
         items(groups.distinctBy { it.key }, key = { "hidden:" + it.key }) { group ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(group.label + if (group.count > 0) " · ${group.count} APs" else "",
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 TextButton({ onRestoreHiddenKey(group.key) }) { Text("Show") }
+            }
+        }
+        // ⊘-hidden Live devices (user 2026-12-31: "where can I find hidden
+        // clients?") — one Show line each, first-seen order.
+        val hiddenNames = devices.filter { it.first.mac in hiddenDevices }
+        items(hiddenNames, key = { "hd:" + it.first.mac }) { row ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${row.first.mac} · ${SniffedDevices.displayName(row.first, row.second)}",
+                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton({ onUnhideDevice(row.first.mac) }) { Text("Show") }
             }
         }
         return
@@ -1847,8 +1874,11 @@ private fun DeviceCard(
     /** An AP row's per-client evidence masks (its own row carries none —
      *  the native export is client-side). */
     apMask: List<Int> = emptyList(),
-    /** 🙈 Hide this device from the Live view (per-mission). */
+    /** ⊘ Hide this device from the Live view (per-mission). */
     onHideDevice: ((String) -> Unit)? = null,
+    /** ⊘-hidden Live devices (render + restore list). */
+    hiddenDevices: Set<String> = emptySet(),
+    onUnhideDevice: (String) -> Unit = {},
     /** Greyed state for the attack affordances when nothing is captured. */
     attacksReady: Boolean = false,
     kicking: com.whyfi.app.scan.KickState? = null,
