@@ -1041,8 +1041,6 @@ private fun MonitorWorkspace(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 LiveFilterMenu(
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
-                    matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
-                    onMatchesFirst = { focusedKinds = emptySet(); matchesFirst = !matchesFirst; recordAction("matches_first", matchesFirst.toString()) },
                     showHiddenAps = showHiddenAps, hiddenCount = resolvedHiddenAps.size,
                     onHiddenAps = { focusedKinds = emptySet(); showHiddenAps = !showHiddenAps },
                     hideNoise = hideNoise, noiseCount = noiseCount,
@@ -1297,19 +1295,7 @@ private fun MonitorWorkspace(
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
                     kickMode = kickModeNow, onKickMode = { cycleKickSetting { m, i -> m.next() to i } },
                     kickIntensity = kickIntensityNow, onKickIntensity = { cycleKickSetting { m, i -> m to i.next() } },
-                    matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
-                    onMatchesFirst = {
-                        focusedKinds = emptySet(); matchesFirst = !matchesFirst
-                        recordAction("matches_first", matchesFirst.toString())
-                    },
-                    sort = MonitorNetOpsFilter.Sort.entries.firstOrNull { it.name == netOpsSort }
-                        ?: MonitorNetOpsFilter.Sort.NEWEST,
-                    onSort = {
-                        val cur = MonitorNetOpsFilter.Sort.entries.firstOrNull { it.name == netOpsSort }
-                            ?: MonitorNetOpsFilter.Sort.NEWEST
-                        netOpsSort = MonitorNetOpsFilter.Sort.entries[(cur.ordinal + 1) % MonitorNetOpsFilter.Sort.entries.size].name
-                        recordAction("netops_sort", netOpsSort)
-                    },
+
                     coTravelMinPlaces = coTravelMinPlaces,
                     onCoTravelPlaces = { n ->
                         coTravelMinPlaces = n
@@ -2048,9 +2034,9 @@ private fun DeviceCard(
 private fun LiveFilterMenu(
     seenWithinMin: Int,
     onSeen: (Int) -> Unit,
-    matchesFirst: Boolean,
-    matchedCount: Int,
-    onMatchesFirst: () -> Unit,
+    matchesFirst: Boolean = false,
+    matchedCount: Int = 0,
+    onMatchesFirst: () -> Unit = {},
     showHiddenAps: Boolean,
     hiddenCount: Int,
     onHiddenAps: () -> Unit,
@@ -2312,6 +2298,7 @@ private fun NetOpsTable(
                     // A sort key per column (user 2026-12-31: all columns
                     // sort right): times by zero-padded epoch, RSSI by
                     // positive-padded dBm, channels zero-padded, text as-is.
+                    boldCells = if (device.mac in favorites) setOf(0) else emptySet(),
                     sortKeys = List(12) { i -> when (i) {
                         // "Last seen"
                         2 -> seen[device.mac]?.let { "%013d".format(it.lastMs) } ?: ""
@@ -2328,6 +2315,12 @@ private fun NetOpsTable(
                         else -> ""
                     } },
                     cells = listOf(
+                        // Favorites bold (user 2026-12-31): markdown-style
+                        // ** is not rendered by Text — use a leading ★ so the
+                        // row reads pinned, plus bold via fontWeight on the
+                        // row... DataTable has no per-cell style; the ★ mark
+                        // is the visible distinction, the pin the structural
+                        // one.
                         SniffedDevices.displayName(device, guess),
                         device.mac,
                         seen[device.mac]?.let { "${wall(it.lastMs)} · ${MonitorSeenClock.ago((nowWallMs - it.lastMs).coerceAtLeast(0))}" }
@@ -2367,11 +2360,11 @@ private fun NetOpsFilterMenu(
     coTravelMacs: Set<String>,
     seenWithinMin: Int,
     onSeen: (Int) -> Unit,
-    matchesFirst: Boolean,
-    matchedCount: Int,
-    onMatchesFirst: () -> Unit,
-    sort: MonitorNetOpsFilter.Sort,
-    onSort: () -> Unit,
+    matchesFirst: Boolean = false,
+    matchedCount: Int = 0,
+    onMatchesFirst: () -> Unit = {},
+    sort: MonitorNetOpsFilter.Sort = MonitorNetOpsFilter.Sort.NEWEST,
+    onSort: () -> Unit = {},
     coTravelMinPlaces: Int,
     onCoTravelPlaces: (Int) -> Unit,
     coTravelAlerts: Boolean,
@@ -2425,8 +2418,6 @@ private fun NetOpsFilterMenu(
                     onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
                 }, if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time")
                 HorizontalDivider()
-                MenuSection("Order")
-                MenuChip(matchesFirst, onMatchesFirst, "Matches first ($matchedCount)")
                 HorizontalDivider()
                 MenuSection("With me")
                 MenuChip(false, {

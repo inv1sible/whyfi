@@ -74,6 +74,8 @@ data class DataTableRow(
      *  2026-12-31: "Last seen" mixes clock times, dates and '—' — string
      *  sort is wrong). Empty string sorts first ascending. */
     val sortKeys: List<String>? = null,
+    /** Cell indices rendered bold (favorites' name cell, user 2026-12-31). */
+    val boldCells: Set<Int> = emptySet(),
     val badge: TableBadge? = null,
     /** Rendered faded, for rows describing something no longer present. */
     val dimmed: Boolean = false,
@@ -308,6 +310,7 @@ fun DataTable(
                                 modifier = Modifier
                                     .width(columns.getOrNull(index)?.width ?: 100.dp)
                                     .padding(horizontal = 6.dp),
+                                fontWeight = if (index in row.boldCells) FontWeight.Bold else null,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (row.dimmed) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
