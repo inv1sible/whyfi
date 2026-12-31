@@ -20,7 +20,7 @@ class KarmaFramesTest {
         // Element 48, len 18: version 1, group CCMP, 1x pairwise CCMP,
         // 1x AKM PSK, capabilities 0 (no PMF bit — SAE clients stay away).
         assertEquals(
-            "30120100000fac040100000fac040100000fac020000",
+            "30140100000fac040100000fac040100000fac020000",
             hex(KarmaFrames.rsnPskIe()),
         )
     }
@@ -85,6 +85,11 @@ class KarmaFramesTest {
         assertArrayEquals(ByteArray(32), e.copyOfRange(49, 81))      // IV+RSC+KeyID
         assertArrayEquals(ByteArray(16), e.copyOfRange(81, 97))      // MIC empty
         assertEquals("0000", hex(e.copyOfRange(97, 99)))   // key data len 0
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `an ssid over 32 bytes is refused`() {
+        KarmaFrames.probeResp(our, client, "x".repeat(33), KarmaFrames.rsnPskIe(), seq = 1)
     }
 
     @Test
