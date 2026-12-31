@@ -2143,7 +2143,11 @@ private fun LiveFilterMenu(
                 // menu. Not the net ops. Because there it conflicts with
                 // column sorting." Net ops' column headers own its ordering.
                 MenuSection("Order")
-                MenuChip(matchesFirst, onMatchesFirst, "Matches first ($matchedCount)")
+                // "Matches" never said matches what (user 2026-12-31):
+                // these are the devices already recorded earlier in this
+                // mission — "Known first (N)" says it. The mission event
+                // key stays `matches_first` (log/PDF continuity).
+                MenuChip(matchesFirst, onMatchesFirst, "Known first ($matchedCount)")
                 MenuChip(sortName == NearbySort.LAST_SEEN.name, { onSort(NearbySort.LAST_SEEN.name) }, "↕ Latest first")
                 MenuChip(sortName == NearbySort.RSSI.name, { onSort(NearbySort.RSSI.name) }, "↕ Strongest first")
                 HorizontalDivider()
