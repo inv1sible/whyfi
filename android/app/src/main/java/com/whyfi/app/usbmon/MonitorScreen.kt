@@ -782,7 +782,20 @@ private fun MonitorWorkspace(
             // full wordlist × SAE-never-verify made runs take MINUTES — the
             // dialog arrived long after the user gave up). All pairs share
             // the SSID salt; one suffices.
-            if (found == null) found = LuckyShot.crack(hs.first(), ssid, candidates)
+            // Intermediate progress (user 2026-12-31): a silent ~80 s
+            // spinner reads as a hang — a toast every 1,000 candidates
+            // says it is working. `scope.launch` hops to Main (the crack
+            // runs on Default, no Looper — the app-closing bug).
+            val total = candidates.count()
+            var lastProgress = 0
+            if (found == null) found = LuckyShot.crack(hs.first(), ssid, candidates, onProgress = { tried ->
+                if (tried - lastProgress >= 1000) {
+                    lastProgress = tried
+                    scope.launch {
+                        Toast.makeText(context, "🔑 Lucky shot: $tried/$total candidates tried…", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
             if (found != null) foundPsks.value = foundPsks.value + (pskKey to found)
             luckyShotPsk = found
             // Mission log / PDF "Lucky shots" row (hidden-AP

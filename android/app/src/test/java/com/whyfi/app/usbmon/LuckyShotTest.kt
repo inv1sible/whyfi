@@ -126,6 +126,22 @@ class LuckyShotTest {
     }
 
     @Test
+    fun `onProgress reports the running count per candidate`() {
+        // The intermediate status toast (user 2026-12-31): the crack's
+        // progress hook must fire once per candidate with the running
+        // count, in order, so "1,000/4,389 tried" is truthful.
+        val (m1, m2) = synthetic4Way()
+        val h = LuckyShot.extractHandshakes(pcap(m1, m2)).single()
+        val seen = mutableListOf<Int>()
+        val found = LuckyShot.crack(h, ssid, sequenceOf("", psk, "after"), onProgress = { seen.add(it) })
+        assertEquals(psk, found)
+        // The empty candidate counts as tried (it is only skipped after the
+        // hook fires), and the crack STOPS at the hit — "after" is never
+        // reached, so progress never over-reports.
+        assertEquals(listOf(1, 2), seen)
+    }
+
+    @Test
     fun `wrong candidates yield null`() {
         val (m1, m2) = synthetic4Way()
         val hs = LuckyShot.extractHandshakes(pcap(m1, m2))
