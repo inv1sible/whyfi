@@ -404,11 +404,15 @@ private fun MonitorWorkspace(
     var hiddenDevices by rememberSaveable { mutableStateOf(setOf<String>()) }
     // Live AP rows for MonitorKick's inference (also used by Net ops below).
     val kickAps = if (replaying) emptyList() else displayDevices.filter { it.first.isAp }
-    val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices).filter { row ->
-        row.first.mac !in hiddenDevices
-    }.filter {
-        (focusedKinds.isEmpty() || it.second.kind in focusedKinds) || (showHiddenAps && MonitorApVisibility.isHidden(it.first, resolvedHiddenAps))
-    }
+    val nearbyDevices = (if (showHiddenAps) displayDevices else recentDevices)
+        // In the hidden view, the ⊘-hidden devices stay in the list —
+        // they render as their own Show rows there (review: filtering them
+        // everywhere made the restore list empty, since nearbyItems sees
+        // only the filtered `devices`).
+        .filter { row -> showHiddenAps || row.first.mac !in hiddenDevices }
+        .filter {
+            (focusedKinds.isEmpty() || it.second.kind in focusedKinds) || (showHiddenAps && MonitorApVisibility.isHidden(it.first, resolvedHiddenAps))
+        }
     val noiseCount = nearbyDevices.count { row ->
         row.first.mac !in favorites && !MonitorApVisibility.isHidden(row.first, resolvedHiddenAps) &&
             MonitorNoiseFilter.matches(row, noisePatterns)
