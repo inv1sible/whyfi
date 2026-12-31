@@ -31,6 +31,7 @@
 #include "IRadio.h"
 #include "jaguar1/RtlJaguarDevice.h"
 #include "RxPacket.h"
+#include "KarmaDrain.h"
 #include "MonitorRssi.h"
 #include "SelectedChannel.h"
 #include "UsbOpen.h"
@@ -292,6 +293,34 @@ void pushWps(const char *type, const uint8_t *d, size_t n) {
     std::lock_guard<std::mutex> l(g_wps_mu);
     if (g_wps_buf.size() >= WPS_BUF_MAX) g_wps_buf.pop_front();
     g_wps_buf.push_back(std::string(type) + '\t' + hexd);
+}
+
+// 🧲 Karma rogue-AP plumbing (plan Task 3): when armed, we are the
+// RESPONDER with a WILDCARD peer set — any client's directed probes, open
+// auths, (re)assoc requests and EAPOL-to-us drain to Kotlin
+// (karmaEvents()); karmaSend() injects and records our side (Task 4). The
+// channel hold mirrors the kick/wps one, consumed by the same hop loop. The
+// wps arm refuses while karma is armed and vice versa (one radio op).
+std::mutex g_karma_mu;
+uint8_t g_karma_our_b[6] = {0, 0, 0, 0, 0, 0};
+std::atomic<bool> g_karma_armed{false};
+std::atomic<int> g_karma_channel{0};
+std::deque<std::string> g_karma_buf;
+constexpr size_t KARMA_BUF_MAX = 128;
+
+bool karmaArmed() { return g_karma_armed.load(); }
+
+void pushKarma(const char *type, const uint8_t *d, size_t n) {
+    std::string hexd;
+    hexd.reserve(n * 2);
+    static const char *kHex = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        hexd += kHex[d[i] >> 4];
+        hexd += kHex[d[i] & 0xf];
+    }
+    std::lock_guard<std::mutex> l(g_karma_mu);
+    if (g_karma_buf.size() >= KARMA_BUF_MAX) g_karma_buf.pop_front();
+    g_karma_buf.push_back(std::string(type) + '\t' + hexd);
 }
 long long g_start_ms = 0;
 
@@ -558,6 +587,14 @@ void onFrame(const Packet &packet, MonitorRssi::Format signalFormat) {
     }
 
     const uint8_t fc0 = d[0], fc1 = d[1];
+
+    // 🧲 Karma drain (plan Task 3): the mgmt frames the wps path never
+    // pushed (its Kotlin driver waits for auth/assoc events nothing
+    // emits — the Magenta Pixie timeout) plus the client's EAPOL-to-us.
+    if (g_karma_armed.load()) {
+        const int kk = whyfi::karmaKind(d, n, g_karma_our_b);
+        if (kk) pushKarma(kk == 1 ? "probe" : kk == 2 ? "auth" : kk == 3 ? "assoc" : "eapol", d, n);
+    }
     const int type = (fc0 >> 2) & 0x3, subtype = (fc0 >> 4) & 0xF;
 
     // Hunt target sent this frame (addr2 = transmitter; among control frames
@@ -798,6 +835,12 @@ void resetStats() {
         g_wps_buf.clear();
     }
     g_wps_channel = 0;
+    {
+        std::lock_guard<std::mutex> kl(g_karma_mu);
+        g_karma_buf.clear();
+    }
+    g_karma_armed = false;
+    g_karma_channel = 0;
     {
         std::lock_guard<std::mutex> tl(g_threat_mu);
         g_threat_buf.clear();
@@ -1082,6 +1125,18 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 continue;
             }
+            // 🧲 The karma lure's hold — same shape (the client must find
+            // us again for every retry of the exchange).
+            const int karmaCh = g_karma_channel.load();
+            if (karmaCh > 0) {
+                if (g_stats[CURRENT_CHANNEL] != karmaCh) {
+                    trace("karma: staying on channel " + std::to_string(karmaCh));
+                    radio->FastRetune(static_cast<uint8_t>(karmaCh), true);
+                    g_stats[CURRENT_CHANNEL] = karmaCh;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
         }
         if (kickCh > 0) {
             if (g_stats[CURRENT_CHANNEL] != kickCh) {
@@ -1308,8 +1363,9 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsArm(JNIEnv *env, jobject, jstring apStr,
                                                  jstring ourStr, jint channel) {
     if (!g_running.load() || !g_tx_armed.load()) return -1;
-    // One active radio op ever (review): a running kick owns the radio.
-    if (g_kick_channel.load() > 0 || g_kick_active.load()) return -1;
+    // One active radio op ever (review): a running kick owns the radio,
+    // and a karma lure is the AP role — the enrollee waits.
+    if (g_kick_channel.load() > 0 || g_kick_active.load() || karmaArmed()) return -1;
     const std::string apS = jstr(env, apStr), ourS = jstr(env, ourStr);
     uint8_t ap[6], our[6];
     unsigned v[6];
@@ -1377,6 +1433,53 @@ Java_com_whyfi_app_usbmon_UsbMonitorNative_wpsEvents(JNIEnv *env, jobject) {
         std::lock_guard<std::mutex> l(g_wps_mu);
         for (const auto &line : g_wps_buf) { out += line; out += '\n'; }
         g_wps_buf.clear();
+    }
+    return newStringUtf8Bytes(env, out);
+}
+
+// 🧲 Karma arm: the rogue AP for the (any) client. Wildcard peer — unlike
+// wpsArm's fixed (ap, our) pair. Holds [channel] like the kick/wps arms.
+// Returns 0 armed, -1 no capture / TX not armed / kick or wps active /
+// bad MAC / bad channel.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_karmaArm(JNIEnv *env, jobject, jstring ourStr,
+                                                    jint channel) {
+    if (!g_running.load() || !g_tx_armed.load()) return -1;
+    // One active radio op ever: a running kick owns the radio, and a WPS
+    // exchange is the enrollee role — karma is the AP role.
+    if (g_kick_channel.load() > 0 || g_kick_active.load()) return -1;
+    if (wpsArmed()) return -1;
+    const std::string ourS = jstr(env, ourStr);
+    unsigned v[6];
+    if (std::sscanf(ourS.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return -1;
+    if (channel != 0 && (channel < 1 || channel > 165)) return -1;
+    {
+        std::lock_guard<std::mutex> l(g_karma_mu);
+        for (int i = 0; i < 6; i++) g_karma_our_b[i] = static_cast<uint8_t>(v[i]);
+        g_karma_buf.clear();
+    }
+    g_karma_channel = channel;
+    g_karma_armed = true;
+    return 0;
+}
+
+// 🧲 Disarm: stop draining and release the hold; the buffer is left for a
+// final karmaEvents() read, like wpsDisarm.
+extern "C" JNIEXPORT void JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_karmaDisarm(JNIEnv *, jobject) {
+    g_karma_armed = false;
+    g_karma_channel = 0;
+}
+
+// 🧲 Frames since the last call: "kind<TAB>hex" lines
+// (probe|auth|assoc|eapol — KarmaDrain.h's gate decides).
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_whyfi_app_usbmon_UsbMonitorNative_karmaEvents(JNIEnv *env, jobject) {
+    std::string out;
+    {
+        std::lock_guard<std::mutex> l(g_karma_mu);
+        for (const auto &line : g_karma_buf) { out += line; out += '\n'; }
+        g_karma_buf.clear();
     }
     return newStringUtf8Bytes(env, out);
 }

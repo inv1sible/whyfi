@@ -77,6 +77,20 @@ object UsbMonitorNative {
      *  (auth/assoc/eapol). */
     external fun wpsEvents(): String
 
+    /** 🧲 Arm the karma rogue AP: drain any client's directed probes, open
+     *  auths, (re)assoc requests and EAPOL-to-[ourMac] (karmaEvents) and
+     *  hold [channel] (the kick/wps hold's semantics). Wildcard peer —
+     *  any client, unlike the wps arm's fixed pair. Returns 0 armed,
+     *  -1 no capture / TX not armed / kick or wps active / bad arguments. */
+    external fun karmaArm(ourMac: String, channel: Int): Int
+
+    /** 🧲 Disarm: stop draining, release the hold. */
+    external fun karmaDisarm()
+
+    /** 🧲 Frames since the last call: "kind<TAB>hex" lines
+     *  (probe|auth|assoc|eapol). */
+    external fun karmaEvents(): String
+
     /** Hunt: buffer every frame [mac] sends and stay on [channel] (0 = keep
      * hopping). An empty [mac] ends the hunt. Works before and during a run. */
     external fun setHunt(mac: String, channel: Int)
