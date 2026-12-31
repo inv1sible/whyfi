@@ -126,8 +126,9 @@ data class MonitorUiState(
     /** 🪄 The WPS exchange (pixie dust) — phase for the UI, sticky result. */
     val wps: WpsState? = null,
     val karma: KarmaState? = null,
-    /** The caught pairs' SSIDs keyed by OUR fake BSSID — the lucky shot's
-     *  first salt source (a fake row has no beacon to ask). */
+    /** The caught pairs' SSIDs keyed by CLIENT MAC (any-probe mode catches
+     *  several networks at once) — the lucky shot's first salt source; a
+     *  fake-BSSID row carries no beacon to ask. */
     val karmaSsids: Map<String, String> = emptyMap(),
 )
 
@@ -1409,7 +1410,8 @@ class ScanForegroundService : Service() {
     fun karmaStart(target: KarmaTarget): Int = synchronized(kickLock) {
         if (!_monitorState.value.running) return@synchronized -1
         harvestStop()
-        wpsJob?.cancel()  // its generation guard disarms nothing
+        wpsJob?.cancel()  // their generation guards disarm nothing
+        karmaJob?.cancel()  // a stale loop must not drain or transmit (review)
         val gen = karmaGen.incrementAndGet()
         val our = karmaOurMac()
         val machine = com.whyfi.app.usbmon.Karma(
@@ -1481,7 +1483,11 @@ class ScanForegroundService : Service() {
                     _monitorState.update {
                         it.copy(
                             karma = it.karma?.copy(pairs = machine.caughtPairs, clients = machine.clients.size),
-                            karmaSsids = it.karmaSsids + (our to ssid.ifBlank { it.karmaSsids[our].orEmpty() }),
+                            // Salt keyed by the CLIENT: any-probe mode catches
+                            // several SSIDs at once and one BSSID-keyed entry
+                            // cannot tell them apart (review). Task 7's salt
+                            // chain looks the pair's client up here.
+                            karmaSsids = it.karmaSsids + (client to ssid),
                         )
                     }
                 }

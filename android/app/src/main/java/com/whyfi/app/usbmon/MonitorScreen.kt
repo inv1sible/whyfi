@@ -691,6 +691,58 @@ private fun MonitorWorkspace(
         }
     }
 
+    // 🧲 Karma result (the stop dialog's copy) — null = none shown.
+    var karmaResult by remember { mutableStateOf<String?>(null) }
+
+    fun startOrStopKarma(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
+        val k = state.karma
+        if (k != null) {
+            val text = KarmaUi.resultText(k)
+            scope.launch { withContext(Dispatchers.IO) { service?.karmaStop("user") } }
+            karmaResult = text
+            return
+        }
+        warnOnce()
+        if (!KarmaUi.eligible(row.first, targeted = true)) {
+            if (row.first.akms.contains("SAE") || row.first.security.contains("SAE"))
+                Toast.makeText(context, "🧲 WPA3/SAE network — its clients never complete a WPA2 4-way against the lure", Toast.LENGTH_LONG).show()
+            else
+                Toast.makeText(context, "Karma needs the AP's SSID and channel — wait until it is heard", Toast.LENGTH_SHORT).show()
+        } else scope.launch {
+            val code = withContext(Dispatchers.IO) {
+                service?.karmaStart(com.whyfi.app.scan.ScanForegroundService.KarmaTarget(
+                    ssid = row.first.ssid, channel = row.first.announcedChannel))
+            } ?: -1
+            if (code != 0) Toast.makeText(context, "Karma needs a running capture with the adapter", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // 🧲 Any-probe mode: the burger's armed chip — the lure answers every
+    // directed probe. Holds the strongest heard AP's channel.
+    fun toggleKarmaAny() {
+        val k = state.karma
+        if (k != null) {
+            val text = KarmaUi.resultText(k)
+            scope.launch { withContext(Dispatchers.IO) { service?.karmaStop("user") } }
+            karmaResult = text
+            return
+        }
+        warnOnce()
+        val ch = displayDevices
+            .filter { KarmaUi.eligible(it.first, targeted = false) && it.first.announcedChannel > 0 }
+            .maxByOrNull { it.first.bestRssi ?: -100 }?.first?.announcedChannel
+        if (ch == null || ch <= 0) {
+            Toast.makeText(context, "Any-probe karma needs a channel — wait until an AP is heard", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            val code = withContext(Dispatchers.IO) {
+                service?.karmaStart(com.whyfi.app.scan.ScanForegroundService.KarmaTarget(ssid = null, channel = ch))
+            } ?: -1
+            if (code != 0) Toast.makeText(context, "Karma needs a running capture with the adapter", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // 🔑 Lucky shot: the last run's outcome for the result dialog (null
     // message = still running, string = done). Harvest results toast via the
     // sticky monitorState.harvest.
@@ -1016,6 +1068,8 @@ private fun MonitorWorkspace(
                     kicking = if (replaying) null else state.kick,
                     harvesting = if (replaying) null else state.harvest?.takeIf { it.result == null }?.let { it.ap to it.client },
                     wps = if (replaying) null else state.wps,
+                    karma = if (replaying) null else state.karma,
+                    karmaEligible = { row -> KarmaUi.eligible(row.first, targeted = true) },
                     luckyRunning = luckyShotRunning,
                     onAttack = if (!replaying) { row, kind ->
                         // UX round 5: attacks run right on the card — start/
@@ -1026,6 +1080,7 @@ private fun MonitorWorkspace(
                             CardAttack.HARVEST -> startOrStopHarvest(row)
                             CardAttack.PIXIE -> startOrStopPixie(row)
                             CardAttack.LUCKY -> startLuckyShot(row)
+                            CardAttack.KARMA -> startOrStopKarma(row)
                         }
                     } else null,
                     kickable = { row -> !replaying && MonitorKick.target(row, kickAps) != null },
@@ -1355,6 +1410,8 @@ private fun MonitorWorkspace(
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
                     kickMode = kickModeNow, onKickMode = { cycleKickSetting { m, i -> m.next() to i } },
                     kickIntensity = kickIntensityNow, onKickIntensity = { cycleKickSetting { m, i -> m to i.next() } },
+                    karmaAny = state.karma?.ssid == null && state.karma != null,
+                    onKarmaAny = { toggleKarmaAny() },
 
                     coTravelMinPlaces = coTravelMinPlaces,
                     onCoTravelPlaces = { n ->
@@ -1506,6 +1563,11 @@ private fun MonitorWorkspace(
                 else "🔑 Harvest timed out without a full handshake (kick sent, nothing caught)",
                 Toast.LENGTH_LONG).show()
         }
+        if (karmaResult != null) AlertDialog(onDismissRequest = { karmaResult = null },
+            title = { Text("🧲 Karma") },
+            text = { Text(karmaResult.orEmpty()) },
+            confirmButton = { TextButton({ karmaResult = null }) { Text("Close") } })
+
         if (luckyShotResult != null) AlertDialog(onDismissRequest = { luckyShotResult = null },
             title = { Text("🔑 Lucky shot") },
             text = {
@@ -1793,6 +1855,8 @@ private fun LazyListScope.nearbyItems(
     onAttack: ((Pair<SniffedDevices.Device, SniffedDevices.Guess>, CardAttack) -> Unit)? = null,
     kickable: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
     pixieEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
+    karmaEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
+    karma: com.whyfi.app.scan.KarmaState? = null,
     /** 📶 Focus: capture only on the tapped device's channel. */
     onChannelFocus: (Int) -> Unit = {},
     /** Precomputed per-AP aggregated client-evidence masks (the AP 🔑). */
@@ -1851,7 +1915,7 @@ private fun LazyListScope.nearbyItems(
             DeviceCard(row, newest, true, onFavorite,
                 if (row.first.isAp) byBssid[row.first.mac].orEmpty() else emptyList(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, karmaEligible = karmaEligible, karma = karma, onChannelFocus = onChannelFocus,
                     apMask = if (row.first.isAp) apMasks[row.first.mac] ?: emptyList() else emptyList(),
                 onHideDevice = onHideDevice,
                     attacksReady = attacksReady,
@@ -1865,7 +1929,7 @@ private fun LazyListScope.nearbyItems(
         items(unassociated.distinctBy { it.first.mac }, key = { "una:" + it.first.mac }) {
             DeviceCard(it, newest, false, onFavorite, sort = sort, showActivity = true,
                 deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, karmaEligible = karmaEligible, karma = karma, onChannelFocus = onChannelFocus,
                     apMask = if (it.first.isAp) apMasks[it.first.mac] ?: emptyList() else emptyList(),
                 onHideDevice = onHideDevice,
                     attacksReady = attacksReady,
@@ -1879,7 +1943,7 @@ private fun LazyListScope.nearbyItems(
         items(aps.distinctBy { it.first.mac }, key = { "ap:" + it.first.mac }) { ap ->
             DeviceCard(ap, newest, false, onFavorite, byBssid[ap.first.mac].orEmpty(), favorites, sort,
                 onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate,
-                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, karmaEligible = karmaEligible, karma = karma, onChannelFocus = onChannelFocus,
                     apMask = if (ap.first.isAp) apMasks[ap.first.mac] ?: emptyList() else emptyList(),
                 onHideDevice = onHideDevice,
                     attacksReady = attacksReady,
@@ -1908,7 +1972,7 @@ private fun kindIcon(kind: SniffedDevices.Kind): String = when (kind) {
 }
 
 /** The card-grid attacks (UX round 4): tap starts, icon spins, tap stops. */
-internal enum class CardAttack { KICK, HARVEST, LUCKY, PIXIE }
+internal enum class CardAttack { KICK, HARVEST, LUCKY, PIXIE, KARMA }
 
 @Composable
 private fun DeviceCard(
@@ -1945,6 +2009,8 @@ private fun DeviceCard(
     harvesting: Pair<String, String>? = null,
     wps: com.whyfi.app.scan.WpsState? = null,
     luckyRunning: Boolean = false,
+    karmaEligible: (Pair<SniffedDevices.Device, SniffedDevices.Guess>) -> Boolean = { false },
+    karma: com.whyfi.app.scan.KarmaState? = null,
 ) {
     var expanded by rememberSaveable(row.first.mac) { mutableStateOf(false) }
     val (device, guess) = row
@@ -1977,6 +2043,10 @@ private fun DeviceCard(
                 val harvestSpinning = harvesting != null &&
                     (harvesting.first == device.mac || harvesting.second == device.mac)
                 val wpsSpinning = wps?.ap == device.mac && wps.phase != "done"
+                // 🧲 The lure spins its own SSID's rows (targeted) or every
+                // AP's (any-probe mode — the lure is on for everything).
+                val karmaSpinning = karma != null &&
+                    (karma.ssid == null || karma.ssid == device.ssid)
 
                 @Composable fun cardIcon(glyph: String, desc: String, enabled: Boolean,
                              spinning: Boolean = false, dim: Boolean = false,
@@ -2044,6 +2114,11 @@ private fun DeviceCard(
                             if (wpsSpinning) "Pixie-Dust running — tap to stop" else "Pixie-Dust",
                             attacksReady && pixieEligible(row), wpsSpinning,
                             onClick = { onAttack(row, CardAttack.PIXIE) })
+                        // 🧲 The lure: answers this SSID's probes as the AP.
+                        if (device.isAp) cardIcon("🧲",
+                            if (karmaSpinning) "Karma running — tap to stop" else "Karma lure",
+                            attacksReady && karmaEligible(row), karmaSpinning,
+                            onClick = { onAttack(row, CardAttack.KARMA) })
                     }
                 }
             }
@@ -2083,7 +2158,7 @@ private fun DeviceCard(
                     Text("Associated stations (${stations.size})", style = MaterialTheme.typography.labelLarge)
                     stations.sortedWith(if (matchesFirst) MonitorInventory.matchOrder(matches) else nearbyOrder(sort, LocalSeenSpans.current)).forEach {
                         DeviceCard(it, newest, it.first.mac in favorites, onFavorite, sort = sort,
-                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, onChannelFocus = onChannelFocus,
+                            onAttack = onAttack, kickable = kickable, pixieEligible = pixieEligible, karmaEligible = karmaEligible, karma = karma, onChannelFocus = onChannelFocus,
                             attacksReady = attacksReady,
                             kicking = kicking, harvesting = harvesting, wps = wps, luckyRunning = luckyRunning,
                             onHideAp = onHideAp, deviceStatus = deviceStatus, matches = matches, matchesFirst = matchesFirst, onLocate = onLocate)
@@ -2455,6 +2530,8 @@ private fun NetOpsFilterMenu(
     onThreatsAlerts: () -> Unit,
     kickMode: MonitorKickMode,
     onKickMode: () -> Unit,
+    karmaAny: Boolean = false,
+    onKarmaAny: () -> Unit = {},
     kickIntensity: MonitorKickIntensity,
     onKickIntensity: () -> Unit,
     onSet: (Set<MonitorNetOpsFilter.Filter>) -> Unit,
@@ -2521,6 +2598,13 @@ private fun NetOpsFilterMenu(
                 // cycleKickSetting).
                 MenuChip(false, onKickMode, "⚡ Kick: ${kickMode.label}")
                 MenuChip(false, onKickIntensity, "⚡ Intensity: ${kickIntensity.label}")
+                HorizontalDivider()
+                MenuSection("Lure")
+                // Any-probe karma (classic): armed chip — on = the lure
+                // answers every directed probe. Targeted 🧲 lives on the
+                // Live card's attack row.
+                MenuChip(karmaAny, onKarmaAny,
+                    if (karmaAny) "🧲 Any probe — running, tap to stop" else "🧲 Any probe")
             }
         }
     }
