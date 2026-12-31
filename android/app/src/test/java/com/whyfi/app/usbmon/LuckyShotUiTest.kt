@@ -68,4 +68,37 @@ class LuckyShotUiTest {
     fun `pixie dust off for clients`() {
         assertFalse(LuckyShotUi.pixieDustEligible(device(isAp = false, wpsName = "ZEUS")))
     }
+
+    /** A device with the security columns (26 = security, 27 = AKM) set —
+     * for the WPA3/SAE upfront-hint lookup. */
+    private fun secDevice(isAp: Boolean, security: String, akms: String, mac: String = "10:3c:59:c3:d3:48"): SniffedDevices.Device {
+        val cols = (listOf(mac, if (isAp) 1 else 2, 40, 0, 0, 0, "-60", "6", "", "", "0",
+            if (isAp) "" else "10:3c:59:c3:d3:48", "", "", "", 10, 100) +
+            List(8) { "" } + "no" + listOf(security, akms, "", "", "") + "0")
+        return SniffedDevices.parse(cols.joinToString("\t")).single()
+    }
+
+    @Test
+    fun `saeAp finds the WPA3 AP by akm`() {
+        val sae = secDevice(isAp = true, security = "RSN", akms = "SAE")
+        assertEquals(sae.mac, LuckyShotUi.saeAp(listOf(sae), listOf(sae.mac))?.mac)
+    }
+
+    @Test
+    fun `saeAp finds the WPA3 AP by security field`() {
+        val sae = secDevice(isAp = true, security = "RSN SAE", akms = "")
+        assertEquals(sae.mac, LuckyShotUi.saeAp(listOf(sae), listOf(sae.mac))?.mac)
+    }
+
+    @Test
+    fun `saeAp ignores WPA2-PSK rows`() {
+        val psk = secDevice(isAp = true, security = "RSN", akms = "PSK")
+        assertEquals(null, LuckyShotUi.saeAp(listOf(psk), listOf(psk.mac)))
+    }
+
+    @Test
+    fun `saeAp only for the asked macs`() {
+        val sae = secDevice(isAp = true, security = "RSN", akms = "SAE")
+        assertEquals(null, LuckyShotUi.saeAp(listOf(sae), listOf("60:8d:26:1d:20:5e")))
+    }
 }

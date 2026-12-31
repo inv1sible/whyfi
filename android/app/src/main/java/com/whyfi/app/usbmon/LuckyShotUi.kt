@@ -44,4 +44,13 @@ object LuckyShotUi {
      *  not setup-locked). The attack itself is phase 2 — this only marks. */
     fun pixieDustEligible(d: SniffedDevices.Device): Boolean =
         d.isAp && d.wps.isNotBlank() && d.wpsLocked == "no"
+
+    /** The WPA3/SAE AP among [macs], if any — by AKM or the security line
+     *  (the UF-HME bench: `RSN · SAE`). A WPA2-style offline crack can
+     *  never verify against SAE (the PMK comes from the Dragonfly
+     *  exchange), so the 🔑 tap says so UPFRONT — not only in the
+     *  post-crack no-luck text (user 2026-12-31: "why don't I get a hint
+     *  on WPA3 beforehand"). */
+    fun saeAp(devices: List<SniffedDevices.Device>, macs: Collection<String>): SniffedDevices.Device? =
+        devices.firstOrNull { d -> d.mac in macs && (d.akms.contains("SAE") || d.security.contains("SAE")) }
 }

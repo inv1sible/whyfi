@@ -248,6 +248,11 @@ credentials, or publish secrets.
   lucky shot). AP rows aggregate their clients' evidence (the native
   export carries pairs on the client row only) — per-client masks with
   a boolean crackable decision, never an OR-union.
+- **WPA3/SAE says so upfront** (2026-12-31): a WPA2-style offline crack
+  can never verify on SAE, so the 🔑 tap's running toast warns
+  immediately (`LuckyShotUi.saeAp`) and the no-luck dialog explains it
+  again with the hashcat-22000 line still offered. Keep both hints if
+  the lucky-shot UI changes.
 - **PCAP recording lives in the adapter Settings** (on by default), not
   the bottom bar. The Updates control is the compact 📜/✋ toggle.
 - **Hidden APs are hidden everywhere** (Live AND Net ops), except in

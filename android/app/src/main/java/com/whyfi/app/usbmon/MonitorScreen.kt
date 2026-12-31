@@ -723,7 +723,20 @@ private fun MonitorWorkspace(
             return
         }
         luckyShotRunning = true
-        Toast.makeText(context, "🔑 Lucky shot running…", Toast.LENGTH_SHORT).show()
+        // WPA3/SAE upfront (user 2026-12-31): the no-luck text explains it
+        // only AFTER the ~80 s crack — say it when the tap happens, so
+        // nobody waits a minute for a shot that can't verify. The hashcat
+        // line is still produced for external cracking.
+        val saeUpfront = LuckyShotUi.saeAp(
+            displayDevices.map { it.first },
+            if (device.isAp) listOf(device.mac) else device.bssids,
+        ) != null
+        Toast.makeText(
+            context,
+            if (saeUpfront) "🔑 Lucky shot running… (WPA3/SAE: a WPA2-style password won't verify here — the hashcat line is still produced)"
+            else "🔑 Lucky shot running…",
+            Toast.LENGTH_LONG,
+        ).show()
         scope.launch(Dispatchers.Default) {
             try {
         var shotDetail: String? = null

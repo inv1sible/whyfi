@@ -119,3 +119,38 @@ for 802.1X** (real hash loot, biggest lift).
 - Whether the 🔑 tap target is the row or a dedicated chip (follow Net ops
   row patterns).
 - Harvest timeout default.
+
+## Bench results (2026-12-31, Lyk)
+
+Verified server-side against the uploaded `lykers` capture (mission
+2b98dfdb): extraction, same-run M1/M2 pairing, beacon SSID salt and the
+PBKDF2→PRF-512→MIC math all reproduce exactly; the `noluck` was
+genuine (the PSK is simply not in the wordlist). Kick → reconnect →
+full M1–M4 pairs worked on the lykers mesh (6 complete pairs in one
+mission). A known-PSK pass/fail on a WPA2-PSK net is still pending.
+
+### WPA3/SAE behavior (the UF-HME bench)
+
+A WPA2-style offline crack can never verify on SAE — the PMK comes from
+the Dragonfly exchange, not PBKDF2(PSK, SSID). UF-HME is
+`RSN · SAE · PMF required`. The UI says so twice:
+
+- **Upfront** (2026-12-31, maintainer ask "why don't I get a hint on
+  WPA3 beforehand"): the 🔑 tap's running toast immediately says a
+  WPA2-style password won't verify (`LuckyShotUi.saeAp` — the AP row
+  itself, or a client row's known APs, by AKM or security line).
+- **Post-crack**: the no-luck dialog explains it and still offers the
+  hashcat-22000 line for external attacks.
+
+### Fixes from this bench round
+
+- The result toast ran on the `Dispatchers.Default` worker (no
+  `Looper`): Toast threw, the catch toasted again, the second throw was
+  uncaught — the whole app closed the instant a crack finished. Both
+  toasts hop to Main now (`MonitorScreen.startLuckyShot`).
+- `LuckyShot.ssidFor`'s beacon filter masked with `0xff` instead of
+  `0x0f` — 0 of 1,510 real beacons matched, so the SSID-from-PCAP salt
+  fallback always returned null (empty salt ⇒ guaranteed noluck).
+  Pinned by a real-layout beacon test.
+- The crack runs ONE pair only; a full wordlist pass is ~80 s on the
+  Pixel 10a. Progress/cancel UI is still open (see plans ledger).
