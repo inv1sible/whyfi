@@ -15,6 +15,10 @@
 Updates are offered on app start. You can also use **Settings → App update →
 Check for update**. Stop captures before installing an update.
 
+<img src="screenshots/android-app-update.png" width="300" alt="App update prompt with anonymized background map labels">
+
+Example update prompt; the version numbers shown are from the captured release.
+
 Android requires the same signing key for in-place updates. A self-built
 app may use a different key from the GitHub app: export/upload your files
 before uninstalling to change signing keys. Uninstalling removes local data.
@@ -43,6 +47,11 @@ for Wi-Fi. Allow the Android USB prompts; the Wi-Fi identity may need a
 second grant. If it stays in CD mode, replug it or use **Settings → USB
 monitor test → Switch & Test**. The test is optional for normal capture.
 Automatic preparation still needs validation on each phone/adapter combination.
+
+<img src="screenshots/android-usb-settings.png" width="300" alt="Optional USB monitor diagnostic showing adapter information and test controls">
+
+The diagnostic is optional. For scanning, tracking and report examples, see the
+[anonymized screenshot gallery](USECASES.md).
 
 ## Self-hosted server
 
