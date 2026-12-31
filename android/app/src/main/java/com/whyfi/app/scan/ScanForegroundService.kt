@@ -1420,7 +1420,7 @@ class ScanForegroundService : Service() {
         val arm = runCatching { UsbMonitorNative.karmaArm(our, target.channel) }.getOrDefault(-1)
         if (arm != 0) return@synchronized -1
         karmaMachine = machine
-        logMonitorEvent(KARMA_START_EVENT, "ssid=${target.ssid ?: "*"} channel=${target.channel} our=$our")
+        logMonitorEvent(KARMA_START_EVENT, "ssid=${target.ssid?.let { com.whyfi.app.usbmon.MonitorMission.escapeField(it) } ?: "*"} channel=${target.channel} our=$our")
         _monitorState.update {
             it.copy(karma = KarmaState(target.ssid, target.channel),
                 karmaSsids = if (target.ssid != null) mapOf(our to target.ssid) else emptyMap())
@@ -1479,7 +1479,7 @@ class ScanForegroundService : Service() {
                 if (machine.caughtPairs > before) {
                     val client = com.whyfi.app.usbmon.KarmaFrames.transmitter(frame)
                     val ssid = machine.ssidOf(client).orEmpty()
-                    logMonitorEvent(KARMA_CLIENT_EVENT, "mac=$client ssid=$ssid pair=${machine.caughtPairs}")
+                    logMonitorEvent(KARMA_CLIENT_EVENT, "mac=$client ssid=${com.whyfi.app.usbmon.MonitorMission.escapeField(ssid)} pair=${machine.caughtPairs}")
                     _monitorState.update {
                         it.copy(
                             karma = it.karma?.copy(pairs = machine.caughtPairs, clients = machine.clients.size),

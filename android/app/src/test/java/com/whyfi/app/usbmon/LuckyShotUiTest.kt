@@ -101,4 +101,23 @@ class LuckyShotUiTest {
         val sae = secDevice(isAp = true, security = "RSN", akms = "SAE")
         assertEquals(null, LuckyShotUi.saeAp(listOf(sae), listOf("60:8d:26:1d:20:5e")))
     }
+
+    /** 🧲 The karma salt chain (plan Task 7): a caught pair's AP is our
+     *  FAKE BSSID — no device row, no beacon — so the client-keyed catch
+     *  map is the only salt source that works. */
+    @Test
+    fun `karmaSalt prefers the caught client's ssid`() {
+        assertEquals(
+            "net-b",
+            LuckyShotUi.karmaSalt(
+                "06:00:00:00:00:02",
+                mapOf("06:00:00:00:00:02" to "net-b"),
+                rowSsid = "",
+            ),
+        )
+        // No catch record -> the row's SSID as before.
+        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:02", emptyMap(), rowSsid = "lykers"))
+        // A catch record for a different client does not leak in.
+        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:03", mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = "lykers"))
+    }
 }

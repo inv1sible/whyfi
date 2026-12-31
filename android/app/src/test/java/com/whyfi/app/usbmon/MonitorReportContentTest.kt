@@ -286,4 +286,23 @@ class MonitorReportContentTest {
         assertFalse(details.contains("hahnislecker"))
         assertTrue(details.contains("result=found"))
     }
+
+    /** 🧲 Karma events: timeline rows, and the hidden-AP scrub covers the
+     *  lure's catches (a hidden SSID's karma_client line names it). */
+    @Test
+    fun karmaEventsTimelineAndHiddenScrub() {
+        val events = listOf(
+            MonitorMission.ReplayEvent(1, "karma_start", "ssid=AgencyNet channel=6 our=02:11:22:33:44:55"),
+            MonitorMission.ReplayEvent(2, "karma_client", "mac=06:00:00:00:00:02 ssid=AgencyNet pair=1"),
+            MonitorMission.ReplayEvent(3, "karma_stop", "reason=user pairs=1 clients=1"),
+        )
+        val rows = MonitorReportContent.timelineTable(events) { "t" }
+        assertEquals(listOf("t", "karma start", "ssid=AgencyNet channel=6 our=02:11:22:33:44:55"), rows.rows[0])
+        assertEquals(3, rows.rows.size)
+        // The hidden agency SSID never reaches the report.
+        assertEquals(
+            listOf(events[2]),
+            MonitorReportContent.eventsWithoutHidden(events, emptySet(), setOf("AgencyNet")),
+        )
+    }
 }

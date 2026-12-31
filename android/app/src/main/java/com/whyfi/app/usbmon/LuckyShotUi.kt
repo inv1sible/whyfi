@@ -53,4 +53,11 @@ object LuckyShotUi {
      *  on WPA3 beforehand"). */
     fun saeAp(devices: List<SniffedDevices.Device>, macs: Collection<String>): SniffedDevices.Device? =
         devices.firstOrNull { d -> d.mac in macs && (d.akms.contains("SAE") || d.security.contains("SAE")) }
+
+    /** 🧲 The karma salt (plan Task 7): a caught pair's AP is our FAKE
+     *  BSSID — no device row, no beacon — so the client-keyed catch map is
+     *  the only salt that works; the row/beacon chain follows it. A catch
+     *  record for a different client never leaks in. */
+    fun karmaSalt(clientMac: String, karmaSsids: Map<String, String>, rowSsid: String): String =
+        karmaSsids[clientMac]?.takeIf { it.isNotBlank() } ?: rowSsid
 }

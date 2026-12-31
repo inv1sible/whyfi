@@ -35,6 +35,7 @@ internal object MonitorReportContent {
         "mission_continued_from", "monitor_started", "mission_resumed", "monitor_finished",
         "mission_target", "ap_hidden", "move_suggested", "capture_summary", "co_travel_alert",
         "threat", "kick", "kick_start", "kick_stop", "harvest_start", "harvest_stop", "luckyshot",
+        "karma_start", "karma_stop", "karma_client",
     )
     const val MAX_TIMELINE_ROWS = 150
     private const val METERS_PER_DEGREE = 111_320.0

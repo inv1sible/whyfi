@@ -754,6 +754,16 @@ private fun MonitorWorkspace(
     var luckyShotPsk by remember { mutableStateOf<String?>(null) }
     var luckyShotHc by remember { mutableStateOf<String?>(null) }
 
+    /** The replayed mission's karma catches (client -> ssid), from its
+     *  karma_client log events — the salt chain's replay side. */
+    fun replayKarmaSsids(): Map<String, String> =
+        activeReplay?.log?.takeIf { it.isFile }?.readLines()?.mapNotNull { line ->
+            if (!line.contains("\"event\":\"karma_client\"")) return@mapNotNull null
+            val mac = Regex("mac=([0-9a-f:]{17})").find(line)?.groupValues?.get(1) ?: return@mapNotNull null
+            val ssid = Regex("ssid=([^ ]+)").find(line)?.groupValues?.get(1)?.trimEnd('"') ?: return@mapNotNull null
+            mac to ssid
+        }?.toMap() ?: emptyMap()
+
     fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
         // 🔑 Complete-handshake tap: the lucky shot. Reads the live
         // capture's PCAP (or the replayed mission's), filters to this
@@ -804,9 +814,15 @@ private fun MonitorWorkspace(
             // phone's own device rows are the source; the
             // cracker needs it as the PBKDF2 salt).
             val apMac = if (device.isAp) device.mac else hs.first().ap
-            val ssid = displayDevices
+            // 🧲 The salt chain (plan Task 7): a karma catch's AP is our
+            // fake BSSID — no row, no beacon — so the client-keyed catch map
+            // comes FIRST, then the row, then the beacons. Without this every
+            // karma pair salts empty and never verifies.
+            val karmaSsids = if (replaying) replayKarmaSsids() else state.karmaSsids
+            val rowSsid = displayDevices
                 .firstOrNull { it.first.mac == apMac }?.first?.ssid.orEmpty()
                 .ifBlank { LuckyShot.ssidFor(File(pcap).readBytes(), apMac).orEmpty() }
+            val ssid = LuckyShotUi.karmaSalt(hs.first().client, karmaSsids, rowSsid)
             // The hashcat line for external cracking, and the
             // session-remembered PSK: a row whose password is
             // already known reveals instantly without re-cracking.
