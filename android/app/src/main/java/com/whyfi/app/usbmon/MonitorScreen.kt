@@ -1075,6 +1075,11 @@ private fun MonitorWorkspace(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 LiveFilterMenu(
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
+                    matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
+                    onMatchesFirst = {
+                        focusedKinds = emptySet(); matchesFirst = !matchesFirst
+                        recordAction("matches_first", matchesFirst.toString())
+                    },
                     showHiddenAps = showHiddenAps, hiddenCount = resolvedHiddenAps.size,
                     onHiddenAps = { focusedKinds = emptySet(); showHiddenAps = !showHiddenAps },
                     hideNoise = hideNoise, noiseCount = noiseCount,
@@ -2133,12 +2138,18 @@ private fun LiveFilterMenu(
                     onSeen(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
                 }, if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time")
                 HorizontalDivider()
-                MenuSection("View")
+                // Order is a scan-view (Live) burger section — user
+                // 2026-12-31: "I wanted sorting in scan view in the burger
+                // menu. Not the net ops. Because there it conflicts with
+                // column sorting." Net ops' column headers own its ordering.
+                MenuSection("Order")
                 MenuChip(matchesFirst, onMatchesFirst, "Matches first ($matchedCount)")
+                MenuChip(sortName == NearbySort.LAST_SEEN.name, { onSort(NearbySort.LAST_SEEN.name) }, "↕ Latest first")
+                MenuChip(sortName == NearbySort.RSSI.name, { onSort(NearbySort.RSSI.name) }, "↕ Strongest first")
+                HorizontalDivider()
+                MenuSection("View")
                 MenuChip(showHiddenAps, onHiddenAps, "⊘ Hidden APs ($hiddenCount)")
                 MenuChip(hideNoise, onHideNoise, "Hide noise ($noiseCount)")
-                MenuChip(false, { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) },
-                    if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first")
             }
         }
     }
