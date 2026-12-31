@@ -70,6 +70,42 @@ class LuckyShotRealFramesTest {
     }
 
     @Test
+    fun `ssidFor reads the SSID from the AP's beacon`() {
+        // Real beacon layout (the 2026-12-31 Lyk capture: 1,510 beacons,
+        // 0 matched the old filter — the fallback SSID was dead code): a
+        // management frame 0x80, transmitter at 10..15, fixed params 12
+        // bytes, then the SSID IE at 36. Without it, a lucky shot on a row
+        // that lost its SSID cracks with an empty PBKDF2 salt — guaranteed
+        // noluck.
+        fun beacon(src: ByteArray, ssid: String): ByteArray {
+            val f = ByteArray(36)
+            f[0] = 0x80.toByte() // version 0, type mgmt, subtype 8 (beacon)
+            src.copyInto(f, 10)
+            val ie = byteArrayOf(0, ssid.length.toByte()) + ssid.toByteArray()
+            return f + ie + ByteArray(4) // + FCS
+        }
+        fun pcapOf(frames: List<ByteArray>): ByteArray = java.io.ByteArrayOutputStream().let { out ->
+            val h = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            h.putInt(0xa1b2c3d4.toInt()); h.putShort(2); h.putShort(4); h.putInt(0); h.putInt(0); h.putInt(65535); h.putInt(105)
+            out.write(h.array())
+            for (f in frames) {
+                val rec = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                rec.putInt(1); rec.putInt(0); rec.putInt(f.size); rec.putInt(f.size)
+                out.write(rec.array()); out.write(f)
+            }
+            out.toByteArray()
+        }
+        val ap = byteArrayOf(0x04, 0xa2.toByte(), 0x22, 0x68, 0xac.toByte(), 0xc4.toByte())
+        val other = byteArrayOf(0x60.toByte(), 0x8d.toByte(), 0x26, 0x1d, 0x20, 0x5e)
+        val pcap = pcapOf(listOf(beacon(other, "not-this-one"), beacon(ap, "lykers")))
+        assertEquals("lykers", LuckyShot.ssidFor(pcap, "04:a2:22:68:ac:c4"))
+        // The first matching beacon wins for each AP.
+        assertEquals("not-this-one", LuckyShot.ssidFor(pcap, "60:8d:26:1d:20:5e"))
+        // No beacon for this MAC → null, no crash.
+        assertNull(LuckyShot.ssidFor(pcap, "cc:d4:2e:39:30:3c"))
+    }
+
+    @Test
     fun `cracks the hostapd kernel vector with the real prf`() {
         // The devourer-committed real 4-way (hwsim hostapd <-> wpa_supplicant,
         // passphrase "eapolvectors123"): pins the PRF-512 argument order —

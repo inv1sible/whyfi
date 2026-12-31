@@ -187,7 +187,11 @@ object LuckyShot {
             val incl = u32(pcap, off + 8)
             if (incl <= 0 || off + 16 + incl > pcap.size) break
             val f = pcap.copyOfRange(off + 16, off + 16 + incl)
-            if (f.size > 38 && ((f[0].toInt() and 0xff) shr 2) == 0 && ((f[0].toInt() and 0xf0) shr 4) == 8) {
+            // version+type must be 0 (management) — mask 0x0f, NOT 0xff: the
+            // whole byte `shr 2` never matched a real beacon (0x80), and the
+            // fallback SSID was dead code (the 2026-12-31 Lyk capture: 1,510
+            // beacons, 0 matches).
+            if (f.size > 38 && ((f[0].toInt() and 0x0f) shr 2) == 0 && ((f[0].toInt() and 0xf0) shr 4) == 8) {
                 var mac = ""
                 for (i in 10..15) mac += "%02x:".format(f[i]).let { if (i == 15) it.dropLast(1) else it }
                 if (mac == target) {

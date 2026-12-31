@@ -804,12 +804,16 @@ private fun MonitorWorkspace(
         luckyShotResult = outcome
         luckyShotRunning = false
         // Belt and braces (user: "no dialog at all"): the outcome also
-        // toasts, so a result can never be silently lost.
-        Toast.makeText(context, outcome, Toast.LENGTH_LONG).show()
+        // toasts, so a result can never be silently lost. Toast needs a
+        // Looper: this coroutine runs on Dispatchers.Default (no Looper) —
+        // hop to Main or the toast kills the whole app ("it all closes",
+        // the 2026-12-31 bench: both lucky shots crashed right at the
+        // result, and the catch's second toast crashed uncaught).
+        withContext(Dispatchers.Main) { Toast.makeText(context, outcome, Toast.LENGTH_LONG).show() }
             } catch (e: Exception) {
         // Anything runCatching missed still surfaces.
         luckyShotResult = "Lucky shot failed: ${e.message ?: e.javaClass.simpleName}"
-        Toast.makeText(context, luckyShotResult, Toast.LENGTH_LONG).show()
+        withContext(Dispatchers.Main) { Toast.makeText(context, luckyShotResult, Toast.LENGTH_LONG).show() }
             } finally {
                 // A coroutine that dies mid-run must not wedge the guard —
                 // every later tap would silently do nothing (the bench
