@@ -54,26 +54,60 @@ object LuckyShotUi {
     fun saeAp(devices: List<SniffedDevices.Device>, macs: Collection<String>): SniffedDevices.Device? =
         devices.firstOrNull { d -> d.mac in macs && (d.akms.contains("SAE") || d.security.contains("SAE")) }
 
-    /** 🧲 The karma salt (plan Task 7): a caught pair's AP is our FAKE
-     *  BSSID — no device row, no beacon — so the client-keyed catch map is
-     *  the only salt that works. Gated on the pair's AP being that fake
-     *  BSSID ([knownApMacs] = the real rows' MACs, security review): a
-     *  client with BOTH a karma catch and a real-AP pair must salt the real
-     *  pair with the row's SSID, never the catch's. */
-    fun karmaSalt(clientMac: String, apMac: String, knownApMacs: Set<String>,
-                 karmaSsids: Map<String, String>, rowSsid: String): String =
-        if (apMac in knownApMacs) rowSsid
-        else karmaSsids[clientMac]?.takeIf { it.isNotBlank() } ?: rowSsid
+    /** 🧲 The karma salt (plan Task 7, security review round 9): the
+     *  resolved SSID (row or beacon — anything non-blank) ALWAYS wins; the
+     *  client-keyed catch map is the fallback for the fake BSSID, which has
+     *  no row and no beacon. A real-AP pair whose AP row is absent but whose
+     *  SSID resolved from beacons must never take a catch's SSID. */
+    fun karmaSalt(clientMac: String, karmaSsids: Map<String, String>, rowSsid: String): String =
+        rowSsid.ifBlank { karmaSsids[clientMac].orEmpty() }
 
-    /** 🧲 The replay side of the salt chain: the mission log's karma_client
-     *  events carry the SSID escapeField-escaped — unescape it, or a
-     *  "Agency Net" catch would salt as "Agency%20Net" (security review). */
+    /** 🧲 The replay side of the salt chain. The log's JSON is DECODED
+     *  first (AGENTS.md: Gson writes '=' inside strings as \u003d — never
+     *  regex raw log bytes), then the details' escapeField-escaped SSID is
+     *  unescaped. */
     fun replayKarmaSsids(lines: List<String>): Map<String, String> =
         lines.mapNotNull { line ->
             if (!line.contains("\"event\":\"karma_client\"")) return@mapNotNull null
-            val mac = Regex("mac=([0-9a-f:]{17})").find(line)?.groupValues?.get(1) ?: return@mapNotNull null
-            val ssid = Regex("ssid=([^ ]+)").find(line)?.groupValues?.get(1)?.trimEnd('"')
-                ?: return@mapNotNull null
+            val details = jsonStringField(line, "details") ?: return@mapNotNull null
+            val mac = Regex("mac=([0-9a-f:]{17})").find(details)?.groupValues?.get(1) ?: return@mapNotNull null
+            val ssid = Regex("ssid=([^ ]+)").find(details)?.groupValues?.get(1) ?: return@mapNotNull null
             mac to MonitorMission.unescapeField(ssid)
         }.toMap()
+
+    /** A JSON string field from one log line, with the standard escapes
+     *  decoded — pure, no org.json dependency in unit tests. */
+    internal fun jsonStringField(line: String, field: String): String? {
+        val key = "\"$field\":\""
+        val start = line.indexOf(key)
+        if (start < 0) return null
+        val sb = StringBuilder()
+        var i = start + key.length
+        while (i < line.length) {
+            val c = line[i]
+            when {
+                c == '"' -> return sb.toString()
+                c == '\\' && i + 1 < line.length -> {
+                    when (val e = line[i + 1]) {
+                        'u' -> {
+                            if (i + 5 >= line.length) return null
+                            sb.append(line.substring(i + 2, i + 6).toInt(16).toChar())
+                            i += 6
+                        }
+                        '"' -> { sb.append('"'); i += 2 }
+                        '\\' -> { sb.append('\\'); i += 2 }
+                        '/' -> { sb.append('/'); i += 2 }
+                        'b' -> { sb.append('b'); i += 2 }
+                        'f' -> { sb.append('f'); i += 2 }
+                        'n' -> { sb.append('n'); i += 2 }
+                        'r' -> { sb.append('r'); i += 2 }
+                        't' -> { sb.append('t'); i += 2 }
+                        else -> { sb.append(e); i += 2 }
+                    }
+                }
+                else -> { sb.append(c); i += 1 }
+            }
+        }
+        return null
+    }
 }

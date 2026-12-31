@@ -1479,14 +1479,20 @@ class ScanForegroundService : Service() {
 
     /** The loop: drain, feed the machine, send its answers, log catches. */
     private suspend fun runKarma(gen: Long, our: String, machine: com.whyfi.app.usbmon.Karma) {
-        val pending = ArrayDeque<ByteArray>()
+        // Gated frames (karmaSend 0 = wrong channel for a moment) retry
+        // oldest-first; radio refusals (-1) and exceptions DROP — a frame
+        // the radio rejected will never fly, and the client retransmits on
+        // its own. Bounded and fresh: at most 16, nothing older than 1 s
+        // (stale frames carry outdated seq/replay, security review round 9).
+        class Pending(val frame: ByteArray, val atMs: Long)
+        val pending = ArrayDeque<Pending>()
+        fun send(frame: ByteArray): Int =
+            runCatching { UsbMonitorNative.karmaSend(frame) }.getOrDefault(-1)
         while (kotlinx.coroutines.currentCoroutineContext().isActive && karmaGen.get() == gen) {
-            // Retry gated frames first (oldest at the front).
-            while (pending.isNotEmpty()) {
-                val f = pending.first()
-                if (runCatching { UsbMonitorNative.karmaSend(f) }.getOrDefault(0) == 1) pending.removeFirst()
-                else break
-            }
+            val now = System.currentTimeMillis()
+            while (!pending.isEmpty() && now - pending.first().atMs > 1000) pending.removeFirst()
+            while (pending.size > 16) pending.removeLast()
+            while (pending.isNotEmpty() && send(pending.first().frame) == 1) pending.removeFirst()
             for ((kind, frame) in karmaDrain()) {
                 val event = when (kind) {
                     "probe" -> com.whyfi.app.usbmon.Karma.In.Probe(
@@ -1504,11 +1510,10 @@ class ScanForegroundService : Service() {
                 } ?: continue
                 val before = machine.caughtPairs
                 for (out in machine.on(event)) {
-                    // A gated send (0 = wrong channel for a moment) is
-                    // retried next tick, not dropped (final review: the
-                    // machine already advanced its seq — the frame must fly).
-                    if (runCatching { UsbMonitorNative.karmaSend(out) }.getOrDefault(0) == 0)
-                        pending.addFirst(out)
+                    // Emission order is preserved (addLast — a gated assocResp
+                    // must stay ahead of its M1, round 9); the tick above
+                    // still retries oldest-first.
+                    if (send(out) == 0) pending.addLast(Pending(out, System.currentTimeMillis()))
                 }
                 if (machine.caughtPairs > before) {
                     val client = com.whyfi.app.usbmon.KarmaFrames.transmitter(frame)

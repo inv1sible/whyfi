@@ -818,11 +818,7 @@ private fun MonitorWorkspace(
             val rowSsid = displayDevices
                 .firstOrNull { it.first.mac == apMac }?.first?.ssid.orEmpty()
                 .ifBlank { LuckyShot.ssidFor(File(pcap).readBytes(), apMac).orEmpty() }
-            val ssid = LuckyShotUi.karmaSalt(
-                hs.first().client, apMac,
-                displayDevices.map { it.first.mac }.toSet(),
-                karmaSsids, rowSsid,
-            )
+            val ssid = LuckyShotUi.karmaSalt(hs.first().client, karmaSsids, rowSsid)
             // The hashcat line for external cracking, and the
             // session-remembered PSK: a row whose password is
             // already known reveals instantly without re-cracking.

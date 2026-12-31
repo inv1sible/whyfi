@@ -109,39 +109,31 @@ class LuckyShotUiTest {
     fun `karmaSalt prefers the caught client's ssid`() {
         assertEquals(
             "net-b",
-            LuckyShotUi.karmaSalt(
-                "06:00:00:00:00:02", "02:11:22:33:44:55", emptySet(),
-                mapOf("06:00:00:00:00:02" to "net-b"),
-                rowSsid = "",
-            ),
+            LuckyShotUi.karmaSalt("06:00:00:00:00:02",
+                mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = ""),
         )
         // No catch record -> the row's SSID as before.
-        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:02", "02:11:22:33:44:55", emptySet(), emptyMap(), rowSsid = "lykers"))
+        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:02", emptyMap(), rowSsid = "lykers"))
         // A catch record for a different client does not leak in.
-        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:03", "02:11:22:33:44:55", emptySet(),
+        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:03",
             mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = "lykers"))
     }
 
     @Test
     fun `a real-ap pair never takes the karma salt`() {
         // The same client has both a karma catch (fake BSSID) and a complete
-        // pair with the REAL AP: the real pair must salt with the row's SSID.
+        // pair with the REAL AP: the real pair must salt with the resolved
+        // SSID — from the row OR from its beacons (no row at all).
         assertEquals(
             "lykers",
-            LuckyShotUi.karmaSalt(
-                "06:00:00:00:00:02", "04:a2:22:68:ac:c4", setOf("04:a2:22:68:ac:c4"),
-                mapOf("06:00:00:00:00:02" to "net-b"),
-                rowSsid = "lykers",
-            ),
+            LuckyShotUi.karmaSalt("06:00:00:00:00:02",
+                mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = "lykers"),
         )
         // The fake-BSSID pair of the same client still takes the catch.
         assertEquals(
             "net-b",
-            LuckyShotUi.karmaSalt(
-                "06:00:00:00:00:02", "02:11:22:33:44:55", setOf("04:a2:22:68:ac:c4"),
-                mapOf("06:00:00:00:00:02" to "net-b"),
-                rowSsid = "",
-            ),
+            LuckyShotUi.karmaSalt("06:00:00:00:00:02",
+                mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = ""),
         )
     }
 
@@ -154,5 +146,16 @@ class LuckyShotUiTest {
             """{"at_ms":4,"event":"luckyshot","details":"ap=02:11:22:33:44:55 ssid=other result=noluck"}""",
         )
         assertEquals(mapOf("06:00:00:00:00:02" to "Agency Net"), LuckyShotUi.replayKarmaSsids(lines))
+    }
+
+    @Test
+    fun `replay karma ssids decode gson json escapes`() {
+        // Gson writes '=' inside string values as \u003d (AGENTS.md: decode
+        // JSON lines, never regex raw log bytes) — the SSID "NET=5G" must
+        // survive, and the trailing quote hack must not either.
+        val lines = listOf(
+            """{"at_ms":2,"event":"karma_client","details":"mac=06:00:00:00:00:02 ssid=NET\u003d5G pair=1"}""",
+        )
+        assertEquals(mapOf("06:00:00:00:00:02" to "NET=5G"), LuckyShotUi.replayKarmaSsids(lines))
     }
 }
