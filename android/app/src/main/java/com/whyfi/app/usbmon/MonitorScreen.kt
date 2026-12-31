@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
@@ -762,10 +763,11 @@ private fun MonitorWorkspace(
             ) + LuckyShotWordlist.candidates(
                 builtin, "", ssid)
             var found: String? = known
-            if (found == null) for (h in hs) {
-                found = LuckyShot.crack(h, ssid, candidates)
-                if (found != null) break
-            }
+            // ONE pair only (the bench: several reconnect attempts × the
+            // full wordlist × SAE-never-verify made runs take MINUTES — the
+            // dialog arrived long after the user gave up). All pairs share
+            // the SSID salt; one suffices.
+            if (found == null) found = LuckyShot.crack(hs.first(), ssid, candidates)
             if (found != null) foundPsks.value = foundPsks.value + (pskKey to found)
             luckyShotPsk = found
             // Mission log / PDF "Lucky shots" row (hidden-AP
@@ -1200,6 +1202,10 @@ private fun MonitorWorkspace(
             ).filter { netOpsQuery.isBlank() || (it.first.mac + " " + SniffedDevices.displayName(it.first, it.second) +
                 " " + it.first.ssid + " " + it.first.probed.joinToString(" ") + " " + it.second.vendor.orEmpty())
                 .contains(netOpsQuery, ignoreCase = true) }
+                // Hidden devices (APs + ⊘-hidden) show in Net ops only while
+                // the burger's 🙈 chip is on (user 2026-12-31).
+                .filter { replaying || netOpsShowHidden || !MonitorApVisibility.isHidden(it.first, resolvedHiddenAps) }
+                .filter { replaying || netOpsShowHidden || it.first.mac !in hiddenDevices }
             // APs for the client-kick inference: a client whose probes name
             // a beaconed SSID is kickable via that AP.
             val kickApsLocal = kickAps
@@ -1287,6 +1293,23 @@ private fun MonitorWorkspace(
                         kickIntensity = settledIntensity.name
                         Toast.makeText(context, MonitorKickUi.startToast(target, nextMode, code), Toast.LENGTH_SHORT).show()
                     }
+                }
+            }
+            // Order chips (user 2026-12-31: "bring back last seen / signal
+            // somewhere") — the burger no longer sorts; these sit above the
+            // table next to the burger, radio-style.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.whyfi.app.mission.MapLayerChip("⏱ Last seen", netOpsSort == MonitorNetOpsFilter.Sort.LATEST.name) {
+                    netOpsSort = MonitorNetOpsFilter.Sort.LATEST.name
+                    recordAction("netops_order", "latest")
+                }
+                com.whyfi.app.mission.MapLayerChip("📶 Signal", netOpsSort == MonitorNetOpsFilter.Sort.STRONGEST.name) {
+                    netOpsSort = MonitorNetOpsFilter.Sort.STRONGEST.name
+                    recordAction("netops_order", "strongest")
+                }
+                com.whyfi.app.mission.MapLayerChip("✨ Newest", netOpsSort == MonitorNetOpsFilter.Sort.NEWEST.name) {
+                    netOpsSort = MonitorNetOpsFilter.Sort.NEWEST.name
+                    recordAction("netops_order", "newest")
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1451,7 +1474,17 @@ private fun MonitorWorkspace(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(luckyShotResult.orEmpty())
-                    if (luckyShotHc != null) Text(
+                    // Not recovered -> THE HASH is the result (user
+                    // 2026-12-31: "password not recovered, here is the
+                    // hash"): shown in the dialog, copyable.
+                    if (luckyShotPsk == null && luckyShotHc != null) {
+                        Text("Hashcat-22000 line:", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(luckyShotHc.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                        }
+                    } else if (luckyShotHc != null) Text(
                         "The handshake is also copied as a hashcat-22000 line — paste into hashcat or an online cracker.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2300,8 +2333,10 @@ private fun NetOpsTable(
                     // positive-padded dBm, channels zero-padded, text as-is.
                     boldCells = if (device.mac in favorites) setOf(0) else emptySet(),
                     sortKeys = List(12) { i -> when (i) {
-                        // "Last seen"
-                        2 -> seen[device.mac]?.let { "%013d".format(it.lastMs) } ?: ""
+                        // "Last seen": always numeric (the empty fallback
+                        // mixed with display text broke the order — user
+                        // 2026-12-31). Unknown = 0, sorts first.
+                        2 -> "%013d".format(seen[device.mac]?.lastMs ?: 0L)
                         // "History" (deviceStatus text)
                         4 -> ""
                         // "RSSI"
@@ -2376,6 +2411,9 @@ private fun NetOpsFilterMenu(
     kickIntensity: MonitorKickIntensity,
     onKickIntensity: () -> Unit,
     onSet: (Set<MonitorNetOpsFilter.Filter>) -> Unit,
+    showHiddenRows: Boolean = false,
+    onShowHiddenRows: () -> Unit = {},
+    hiddenCountForMenu: Int = 0,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -2405,6 +2443,8 @@ private fun NetOpsFilterMenu(
             HorizontalDivider()
             MenuColumn {
                 MenuSection("Filter")
+                MenuChip(showHiddenRows, onShowHiddenRows,
+                    "🙈 Hidden devices (${hiddenCountForMenu})")
                 MonitorNetOpsFilter.Filter.entries.forEach { f ->
                     val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
                     MenuChip(f in selected,
