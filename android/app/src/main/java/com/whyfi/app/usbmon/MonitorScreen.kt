@@ -2235,8 +2235,11 @@ private fun LiveFilterMenu(
                 // mission — "Known first (N)" says it. The mission event
                 // key stays `matches_first` (log/PDF continuity).
                 MenuChip(matchesFirst, onMatchesFirst, "Known first ($matchedCount)")
-                MenuChip(sortName == NearbySort.LAST_SEEN.name, { onSort(NearbySort.LAST_SEEN.name) }, "↕ Latest first")
-                MenuChip(sortName == NearbySort.RSSI.name, { onSort(NearbySort.RSSI.name) }, "↕ Strongest first")
+                // A rotating cycler, not two chips (user 2026-12-31: "make
+                // the latest/strongest first a rotating button as it has been
+                // before") — the ⏱ pattern: the label carries the state.
+                MenuChip(false, { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) },
+                    if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first")
                 HorizontalDivider()
                 MenuSection("View")
                 MenuChip(showHiddenAps, onHiddenAps, "⊘ Hidden APs ($hiddenCount)")
