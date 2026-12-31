@@ -126,7 +126,14 @@ object KarmaFrames {
             val id = frame[i].toInt() and 0xff
             val len = frame[i + 1].toInt() and 0xff
             if (i + 2 + len > frame.size) return null
-            if (id == eid) return String(frame, i + 2, len, Charsets.UTF_8)
+            if (id == eid) {
+                val raw = frame.copyOfRange(i + 2, i + 2 + len)
+                // Fail closed on non-UTF-8 SSIDs (security review): a lossy
+                // decode would answer the client with a DIFFERENT ssid and
+                // salt the crack wrongly — no lure rather than a wrong one.
+                val str = String(raw, Charsets.UTF_8)
+                return if (str.toByteArray(Charsets.UTF_8).contentEquals(raw)) str else null
+            }
             i += 2 + len
         }
         return null
@@ -142,12 +149,19 @@ object KarmaFrames {
         return ieString(frame, 24 + fixed, 0) ?: ""
     }
 
-    /** Is this EAPOL-Key frame the client's M2 (mic set, ack clear)? */
+    /** Is this EAPOL-Key frame the client's M2 (mic set, ack clear)? The
+     *  header offset mirrors the native gate's computation (security review:
+     *  gate-vs-consumer differential — a QoS data frame's LLC sits 2 bytes
+     *  later than a plain one's). */
     fun isEapolM2(frame: ByteArray): Boolean {
-        if (frame.size < 32 + 9 || (frame[0].toInt() and 0x0c) != 0x08) return false
-        if (frame[24] != 0xaa.toByte() || frame[25] != 0xaa.toByte() || frame[26] != 0x03.toByte() ||
-            frame[30] != 0x88.toByte() || frame[31] != 0x8e.toByte()) return false
-        val e = frame.copyOfRange(32, frame.size)
+        if (frame.size < 24 + 9 || (frame[0].toInt() and 0x0c) != 0x08) return false
+        if ((frame[1].toInt() and 0x03) == 0x03) return false  // WDS
+        val qos = (frame[0].toInt() and 0x80) != 0
+        val hdr = 24 + (if (qos) 2 else 0) + (if (qos && (frame[1].toInt() and 0x80) != 0) 4 else 0)
+        if (frame.size < hdr + 8 + 9) return false
+        if (frame[hdr] != 0xaa.toByte() || frame[hdr + 1] != 0xaa.toByte() || frame[hdr + 2] != 0x03.toByte() ||
+            frame[hdr + 6] != 0x88.toByte() || frame[hdr + 7] != 0x8e.toByte()) return false
+        val e = frame.copyOfRange(hdr + 8, frame.size)
         if (e.size < 7 || e[1].toInt() != 3) return false
         val ki = ((e[5].toInt() and 0xff) shl 8) or (e[6].toInt() and 0xff)
         return ki and 0x0100 != 0 && ki and 0x0080 == 0

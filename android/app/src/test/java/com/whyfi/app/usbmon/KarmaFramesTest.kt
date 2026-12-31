@@ -188,6 +188,34 @@ class KarmaFramesTest {
     }
 
     @Test
+    fun `m2 detection handles the qos header like the native gate`() {
+        // A QoS data frame carries 2 extra header bytes before the LLC/SNAP —
+        // the C++ gate computes the offset, the Kotlin parser must too
+        // (security review: gate-vs-consumer differential).
+        val e = ByteArray(99)
+        e[0] = 2; e[1] = 3; e[2] = 0; e[3] = 95; e[4] = 2
+        e[5] = 0x01; e[6] = 0x0a
+        val f = ByteArray(24 + 2 + 8 + 99)
+        f[0] = 0x88.toByte(); f[1] = 0x01   // QoS data, ToDS
+        client.copyInto(f, 10); our.copyInto(f, 4); our.copyInto(f, 16)
+        val llc = byteArrayOf(0xaa.toByte(), 0xaa.toByte(), 0x03, 0, 0, 0, 0x88.toByte(), 0x8e.toByte())
+        llc.copyInto(f, 26)
+        e.copyInto(f, 34)
+        org.junit.Assert.assertTrue(KarmaFrames.isEapolM2(f))
+    }
+
+    @Test
+    fun `a non-utf8 ssid fails closed`() {
+        // Bytes that are not valid UTF-8 cannot round-trip: answering with
+        // a re-encoded String would lure the client to a DIFFERENT SSID and
+        // salt the crack wrongly — blank (ignored) instead.
+        val f = ByteArray(24) + byteArrayOf(0, 4, 'l'.toByte(), 'y'.toByte(), 0xff.toByte().toInt().toByte(), 0xfe.toByte().toInt().toByte())
+        f[0] = 0x40
+        client.copyInto(f, 10)
+        assertEquals("", KarmaFrames.probeSsid(f))
+    }
+
+    @Test
     fun `m2 detection by key info`() {
         // Our own M1 (ack, no MIC) is not an M2; a mic-carrying client frame is.
         org.junit.Assert.assertFalse(KarmaFrames.isEapolM2(KarmaFrames.m1(our, client, anonce, 1L, seq = 1)))
