@@ -149,6 +149,16 @@ class LuckyShotUiTest {
     }
 
     @Test
+    fun `json string field decodes control escapes and survives corrupt hex`() {
+        assertEquals("a\tb", LuckyShotUi.jsonStringField("""{"d":"a	b"}""", "d"))
+        assertEquals("a\nb", LuckyShotUi.jsonStringField("""{"d":"a
+b"}""", "d"))
+        assertEquals("NET=5G", LuckyShotUi.jsonStringField("""{"d":"NET\u003d5G"}""", "d"))
+        // A truncated \u sequence is a corrupt line, not a crash.
+        assertEquals(null, LuckyShotUi.jsonStringField("""{"d":"NET\u00"}""", "d"))
+    }
+
+    @Test
     fun `replay karma ssids decode gson json escapes`() {
         // Gson writes '=' inside string values as \u003d (AGENTS.md: decode
         // JSON lines, never regex raw log bytes) — the SSID "NET=5G" must
