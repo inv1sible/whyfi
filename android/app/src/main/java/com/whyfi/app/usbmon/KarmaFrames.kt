@@ -109,4 +109,47 @@ object KarmaFrames {
      *  another pair. The nonce repeats ours (the AP's own). */
     fun m3(our: ByteArray, client: ByteArray, anonce: ByteArray, replayCounter: Long, seq: Int): ByteArray =
         eapolFromAp(eapolKey(0x13ca, anonce, replayCounter), our, client, seq)
+
+    // ---- The drain-side parsers (plan Task 5) ----------------------------
+    // karmaEvents() hands back "kind<TAB>hex" lines; these turn the frames
+    // into Karma.In events. Keep them tolerant: the native gate (KarmaDrain.h)
+    // already filtered what arrives here, so anything unparseable is skipped,
+    // never thrown.
+
+    /** The transmitter's MAC (addr2), colon formatted. */
+    fun transmitter(frame: ByteArray): String =
+        (0 until 6).joinToString(":") { "%02x".format(frame[10 + it]) }
+
+    private fun ieString(frame: ByteArray, from: Int, eid: Int): String? {
+        var i = from
+        while (i + 2 <= frame.size) {
+            val id = frame[i].toInt() and 0xff
+            val len = frame[i + 1].toInt() and 0xff
+            if (i + 2 + len > frame.size) return null
+            if (id == eid) return String(frame, i + 2, len, Charsets.UTF_8)
+            i += 2 + len
+        }
+        return null
+    }
+
+    /** A probe request's SSID IE (empty when broadcast). */
+    fun probeSsid(frame: ByteArray): String = ieString(frame, 24, 0) ?: ""
+
+    /** An association request's SSID IE — after capability + listen (4), or
+     *  the reassoc form's + current-AP (10). */
+    fun assocSsid(frame: ByteArray): String {
+        val fixed = if ((frame[0].toInt() and 0xf0) == 0x20) 10 else 4
+        return ieString(frame, 24 + fixed, 0) ?: ""
+    }
+
+    /** Is this EAPOL-Key frame the client's M2 (mic set, ack clear)? */
+    fun isEapolM2(frame: ByteArray): Boolean {
+        if (frame.size < 32 + 9 || (frame[0].toInt() and 0x0c) != 0x08) return false
+        if (frame[24] != 0xaa.toByte() || frame[25] != 0xaa.toByte() || frame[26] != 0x03.toByte() ||
+            frame[30] != 0x88.toByte() || frame[31] != 0x8e.toByte()) return false
+        val e = frame.copyOfRange(32, frame.size)
+        if (e.size < 7 || e[1].toInt() != 3) return false
+        val ki = ((e[5].toInt() and 0xff) shl 8) or (e[6].toInt() and 0xff)
+        return ki and 0x0100 != 0 && ki and 0x0080 == 0
+    }
 }

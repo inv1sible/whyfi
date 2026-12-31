@@ -143,4 +143,61 @@ class KarmaFramesTest {
         assertArrayEquals(snonce, hs[0].snonce)
         assertArrayEquals(mic, hs[0].mic)
     }
+
+    /** The drain-side parsers (plan Task 5): frames come back from
+     *  karmaEvents() as "kind<TAB>hex" — these turn them into Karma.In
+     *  events. Round-trips against the builders where one exists. */
+    @Test
+    fun `transmitter is addr2 colon formatted`() {
+        // The builders' frames are OURS (transmitter = our MAC); the drain
+        // feeds these parsers the CLIENT's frames, whose addr2 is the client.
+        assertEquals("02:00:00:00:00:01", KarmaFrames.transmitter(KarmaFrames.m1(our, client, anonce, 1L, seq = 1)))
+        assertEquals("02:00:00:00:00:01", KarmaFrames.transmitter(KarmaFrames.authResp(our, client, seq = 1)))
+    }
+
+    @Test
+    fun `probe ssid parses from the ie after the mgmt header`() {
+        val f = ByteArray(24) + byteArrayOf(0, 6) + "lykers".toByteArray() + byteArrayOf(1, 8, 0x82.toByte())
+        f[0] = 0x40
+        client.copyInto(f, 10)
+        assertEquals("lykers", KarmaFrames.probeSsid(f))
+    }
+
+    @Test
+    fun `blank probe ssid parses to empty`() {
+        val f = ByteArray(24) + byteArrayOf(0, 0) + byteArrayOf(1, 8, 0x82.toByte())
+        assertEquals("", KarmaFrames.probeSsid(f))
+    }
+
+    @Test
+    fun `assoc ssid parses after the fixed capability and listen fields`() {
+        val f = ByteArray(24) + byteArrayOf(0x01, 0, 0x0a, 0) +  // cap + listen
+            byteArrayOf(0, 6) + "lykers".toByteArray()
+        f[0] = 0x00
+        client.copyInto(f, 10)
+        assertEquals("lykers", KarmaFrames.assocSsid(f))
+    }
+
+    @Test
+    fun `reassoc ssid parses after its longer fixed part`() {
+        val f = ByteArray(24) + ByteArray(10) +  // cap + listen + current AP (6)
+            byteArrayOf(0, 6) + "lykers".toByteArray()
+        f[0] = 0x20
+        client.copyInto(f, 10)
+        assertEquals("lykers", KarmaFrames.assocSsid(f))
+    }
+
+    @Test
+    fun `m2 detection by key info`() {
+        // Our own M1 (ack, no MIC) is not an M2; a mic-carrying client frame is.
+        org.junit.Assert.assertFalse(KarmaFrames.isEapolM2(KarmaFrames.m1(our, client, anonce, 1L, seq = 1)))
+        org.junit.Assert.assertFalse(KarmaFrames.isEapolM2(KarmaFrames.m3(our, client, anonce, 2L, seq = 2)))
+        val e = ByteArray(99)
+        e[0] = 2; e[1] = 3; e[2] = 0; e[3] = 95; e[4] = 2
+        e[5] = 0x01; e[6] = 0x0a
+        val m2 = ByteArray(24) + byteArrayOf(0xaa.toByte(), 0xaa.toByte(), 0x03, 0, 0, 0, 0x88.toByte(), 0x8e.toByte()) + e
+        m2[0] = 0x08; m2[1] = 0x01
+        client.copyInto(m2, 10); our.copyInto(m2, 4)
+        org.junit.Assert.assertTrue(KarmaFrames.isEapolM2(m2))
+    }
 }

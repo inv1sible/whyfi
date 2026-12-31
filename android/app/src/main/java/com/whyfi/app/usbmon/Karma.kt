@@ -102,9 +102,17 @@ class Karma(
         is In.Assoc -> {
             val s = sessions[event.client] ?: return emptyList()
             if (!s.authed) return emptyList()
+            // The assoc request's own SSID IE is the authoritative salt —
+            // but only a well-formed one, only until the first bind (a
+            // later or injected assoc must not rewrite it, security
+            // review), and in targeted mode only the network we lure as.
+            val assocSsid = event.ssid?.takeIf {
+                it.isNotEmpty() && it.toByteArray().size <= 32
+            }
+            if (!s.assoced && assocSsid != null && (targetedSsid == null || assocSsid == targetedSsid)) {
+                s.ssid = assocSsid
+            }
             s.assoced = true
-            // The assoc request's own SSID IE is the authoritative salt.
-            if (event.ssid != null) s.ssid = event.ssid
             s.replay++
             listOf(
                 KarmaFrames.assocResp(ourMac, s.mac, aid, ++s.seq),

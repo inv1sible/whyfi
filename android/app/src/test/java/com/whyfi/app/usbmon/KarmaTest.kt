@@ -129,6 +129,43 @@ class KarmaTest {
     }
 
     @Test
+    fun `an over-length assoc ssid does not bind`() {
+        val karma = Karma(our, targetedSsid = null)
+        karma.on(Karma.In.Probe(a, "net-a"))
+        karma.on(Karma.In.Auth(a))
+        karma.on(Karma.In.Assoc(a, ssid = "x".repeat(33)))   // malformed assoc IE
+        assertEquals("net-a", karma.ssidOf(a))               // the probe-time ssid stands
+    }
+
+    @Test
+    fun `a blank assoc ssid does not bind`() {
+        val karma = Karma(our, targetedSsid = null)
+        karma.on(Karma.In.Probe(a, "net-a"))
+        karma.on(Karma.In.Auth(a))
+        karma.on(Karma.In.Assoc(a, ssid = ""))
+        assertEquals("net-a", karma.ssidOf(a))
+    }
+
+    @Test
+    fun `a second assoc cannot rewrite the bound salt`() {
+        val karma = Karma(our, targetedSsid = null)
+        karma.on(Karma.In.Probe(a, "net-a"))
+        karma.on(Karma.In.Auth(a))
+        karma.on(Karma.In.Assoc(a, ssid = "net-a"))
+        karma.on(Karma.In.Assoc(a, ssid = "net-b"))           // injected re-assoc
+        assertEquals("net-a", karma.ssidOf(a))
+    }
+
+    @Test
+    fun `targeted mode ignores a foreign assoc ssid`() {
+        val karma = Karma(our, targetedSsid = "lykers")
+        karma.on(Karma.In.Probe(a, "lykers"))
+        karma.on(Karma.In.Auth(a))
+        karma.on(Karma.In.Assoc(a, ssid = "something-else"))
+        assertEquals("lykers", karma.ssidOf(a))
+    }
+
+    @Test
     fun `observed rsn wins over the default`() {
         val cloned = byteArrayOf(0x30, 0x12) + ByteArray(16)
         val karma = Karma(our, targetedSsid = null, observedRsns = mapOf("net-a" to cloned))
