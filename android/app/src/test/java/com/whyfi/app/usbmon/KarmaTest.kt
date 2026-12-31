@@ -166,6 +166,18 @@ class KarmaTest {
     }
 
     @Test
+    fun `assoc responses grant distinct nonzero aids`() {
+        val karma = Karma(our, targetedSsid = null)
+        karma.on(Karma.In.Probe(a, "net-a")); karma.on(Karma.In.Auth(a))
+        val r1 = karma.on(Karma.In.Assoc(a))[0]
+        karma.on(Karma.In.Probe(b, "net-b")); karma.on(Karma.In.Auth(b))
+        val r2 = karma.on(Karma.In.Assoc(b))[0]
+        fun aidOf(f: ByteArray) = (f[28].toInt() and 0xff) or ((f[29].toInt() and 0xff) shl 8)
+        assertEquals(1, aidOf(r1))
+        assertEquals(2, aidOf(r2))
+    }
+
+    @Test
     fun `observed rsn wins over the default`() {
         val cloned = byteArrayOf(0x30, 0x12) + ByteArray(16)
         val karma = Karma(our, targetedSsid = null, observedRsns = mapOf("net-a" to cloned))

@@ -1196,6 +1196,20 @@ class ScanForegroundService : Service() {
                         logMonitorEvent(KICK_STOP_EVENT, "frames=$frames reason=capture-end")
                         _monitorState.update { it.copy(kick = null) }
                     }
+                    // 🧲 The lure dies with the capture too (final review:
+                    // otherwise the driver spins on a dead arm, the spinner
+                    // outlives the mission, and karma_stop never lands).
+                    if (_monitorState.value.karma != null) {
+                        karmaGen.incrementAndGet()
+                        karmaJob?.cancel()
+                        karmaJob = null
+                        val m = karmaMachine
+                        karmaMachine = null
+                        runCatching { UsbMonitorNative.karmaDisarm() }
+                        logMonitorEvent(KARMA_STOP_EVENT,
+                            "reason=capture-end pairs=${m?.caughtPairs ?: 0} clients=${m?.clients?.size ?: 0}")
+                        _monitorState.update { it.copy(karma = null) }
+                    }
                 }
                 poller.cancelAndJoin()
                 (getSystemService(NotificationManager::class.java))?.cancel(MONITOR_MOVE_NOTIFICATION_ID)
@@ -1410,7 +1424,16 @@ class ScanForegroundService : Service() {
     fun karmaStart(target: KarmaTarget): Int = synchronized(kickLock) {
         if (!_monitorState.value.running) return@synchronized -1
         harvestStop()
-        wpsJob?.cancel()  // their generation guards disarm nothing
+        // An armed WPS exchange is replaced: stop it SYNCHRONOUSLY — the
+        // cancelled coroutine's finally disarms too late for this arm's
+        // wpsArmed() check (final review: the -1 was nondeterministic).
+        if (_monitorState.value.wps != null) {
+            wpsGen.incrementAndGet()
+            wpsJob?.cancel()
+            runCatching { UsbMonitorNative.wpsDisarm() }
+            logMonitorEvent(WPS_RESULT_EVENT, "reason=replaced")
+            _monitorState.update { it.copy(wps = null) }
+        }
         karmaJob?.cancel()  // a stale loop must not drain or transmit (review)
         val gen = karmaGen.incrementAndGet()
         val our = karmaOurMac()
@@ -1456,7 +1479,14 @@ class ScanForegroundService : Service() {
 
     /** The loop: drain, feed the machine, send its answers, log catches. */
     private suspend fun runKarma(gen: Long, our: String, machine: com.whyfi.app.usbmon.Karma) {
+        val pending = ArrayDeque<ByteArray>()
         while (kotlinx.coroutines.currentCoroutineContext().isActive && karmaGen.get() == gen) {
+            // Retry gated frames first (oldest at the front).
+            while (pending.isNotEmpty()) {
+                val f = pending.first()
+                if (runCatching { UsbMonitorNative.karmaSend(f) }.getOrDefault(0) == 1) pending.removeFirst()
+                else break
+            }
             for ((kind, frame) in karmaDrain()) {
                 val event = when (kind) {
                     "probe" -> com.whyfi.app.usbmon.Karma.In.Probe(
@@ -1474,7 +1504,11 @@ class ScanForegroundService : Service() {
                 } ?: continue
                 val before = machine.caughtPairs
                 for (out in machine.on(event)) {
-                    runCatching { UsbMonitorNative.karmaSend(out) }
+                    // A gated send (0 = wrong channel for a moment) is
+                    // retried next tick, not dropped (final review: the
+                    // machine already advanced its seq — the frame must fly).
+                    if (runCatching { UsbMonitorNative.karmaSend(out) }.getOrDefault(0) == 0)
+                        pending.addFirst(out)
                 }
                 if (machine.caughtPairs > before) {
                     val client = com.whyfi.app.usbmon.KarmaFrames.transmitter(frame)
@@ -1527,6 +1561,17 @@ class ScanForegroundService : Service() {
     fun wpsStart(ap: String, ssid: String, channel: Int): Int = synchronized(kickLock) {
         if (!_monitorState.value.running) return@synchronized -1
         harvestStop()
+        // A running lure is replaced: stop it synchronously (final review —
+        // native wpsArm would otherwise refuse karmaArmed() forever).
+        if (_monitorState.value.karma != null) {
+            karmaGen.incrementAndGet()
+            karmaJob?.cancel()
+            val m = karmaMachine
+            karmaMachine = null
+            runCatching { UsbMonitorNative.karmaDisarm() }
+            logMonitorEvent(KARMA_STOP_EVENT, "reason=replaced pairs=${m?.caughtPairs ?: 0} clients=${m?.clients?.size ?: 0}")
+            _monitorState.update { it.copy(karma = null) }
+        }
         wpsJob?.cancel()  // its finally checks the generation; it disarms nothing
         val gen = wpsGen.incrementAndGet()
         val arm = runCatching { UsbMonitorNative.wpsArm(ap, wpsOurMac(), channel) }.getOrDefault(-1)

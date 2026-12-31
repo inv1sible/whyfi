@@ -110,14 +110,49 @@ class LuckyShotUiTest {
         assertEquals(
             "net-b",
             LuckyShotUi.karmaSalt(
-                "06:00:00:00:00:02",
+                "06:00:00:00:00:02", "02:11:22:33:44:55", emptySet(),
                 mapOf("06:00:00:00:00:02" to "net-b"),
                 rowSsid = "",
             ),
         )
         // No catch record -> the row's SSID as before.
-        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:02", emptyMap(), rowSsid = "lykers"))
+        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:02", "02:11:22:33:44:55", emptySet(), emptyMap(), rowSsid = "lykers"))
         // A catch record for a different client does not leak in.
-        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:03", mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = "lykers"))
+        assertEquals("lykers", LuckyShotUi.karmaSalt("06:00:00:00:00:03", "02:11:22:33:44:55", emptySet(),
+            mapOf("06:00:00:00:00:02" to "net-b"), rowSsid = "lykers"))
+    }
+
+    @Test
+    fun `a real-ap pair never takes the karma salt`() {
+        // The same client has both a karma catch (fake BSSID) and a complete
+        // pair with the REAL AP: the real pair must salt with the row's SSID.
+        assertEquals(
+            "lykers",
+            LuckyShotUi.karmaSalt(
+                "06:00:00:00:00:02", "04:a2:22:68:ac:c4", setOf("04:a2:22:68:ac:c4"),
+                mapOf("06:00:00:00:00:02" to "net-b"),
+                rowSsid = "lykers",
+            ),
+        )
+        // The fake-BSSID pair of the same client still takes the catch.
+        assertEquals(
+            "net-b",
+            LuckyShotUi.karmaSalt(
+                "06:00:00:00:00:02", "02:11:22:33:44:55", setOf("04:a2:22:68:ac:c4"),
+                mapOf("06:00:00:00:00:02" to "net-b"),
+                rowSsid = "",
+            ),
+        )
+    }
+
+    @Test
+    fun `replay karma ssids parse and unescape from the log lines`() {
+        val lines = listOf(
+            """{"at_ms":1,"event":"karma_start","details":"ssid=Agency%20Net channel=6 our=02:11:22:33:44:55"}""",
+            """{"at_ms":2,"event":"karma_client","details":"mac=06:00:00:00:00:02 ssid=Agency%20Net pair=1"}""",
+            """{"at_ms":3,"event":"karma_stop","details":"reason=user pairs=1 clients=1"}""",
+            """{"at_ms":4,"event":"luckyshot","details":"ap=02:11:22:33:44:55 ssid=other result=noluck"}""",
+        )
+        assertEquals(mapOf("06:00:00:00:00:02" to "Agency Net"), LuckyShotUi.replayKarmaSsids(lines))
     }
 }

@@ -178,7 +178,12 @@ internal object MonitorReportContent {
         if (hiddenMacs.isEmpty() && hiddenSsidLabels.isEmpty()) events
         else events.filterNot { e ->
             hiddenMacs.any { it.isNotBlank() && it in e.details } ||
-                hiddenSsidLabels.any { it.isNotBlank() && it in e.details }
+                // Karma/luckyshot events carry SSIDs escapeField-escaped:
+                // match BOTH forms or a "Agency Net" label leaks past
+                // "Agency%20Net" details (security review).
+                hiddenSsidLabels.any { l ->
+                    l.isNotBlank() && (l in e.details || MonitorMission.escapeField(l) in e.details)
+                }
         }
 
     fun timelineTable(events: List<MonitorMission.ReplayEvent>, time: (Long) -> String): ReportTable {

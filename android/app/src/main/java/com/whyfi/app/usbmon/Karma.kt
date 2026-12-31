@@ -115,7 +115,7 @@ class Karma(
             s.assoced = true
             s.replay++
             listOf(
-                KarmaFrames.assocResp(ourMac, s.mac, aid, ++s.seq),
+                KarmaFrames.assocResp(ourMac, s.mac, ++aid, ++s.seq),
                 KarmaFrames.m1(ourMac, s.mac, s.anonce, s.replay, ++s.seq),
             )
         }
@@ -131,6 +131,7 @@ class Karma(
         }
     }
 
+    /** The next association ID (0 is never granted — M4, final review). */
     private var aid = 0
 
     private fun macBytes(mac: String): ByteArray =

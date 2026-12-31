@@ -56,8 +56,24 @@ object LuckyShotUi {
 
     /** 🧲 The karma salt (plan Task 7): a caught pair's AP is our FAKE
      *  BSSID — no device row, no beacon — so the client-keyed catch map is
-     *  the only salt that works; the row/beacon chain follows it. A catch
-     *  record for a different client never leaks in. */
-    fun karmaSalt(clientMac: String, karmaSsids: Map<String, String>, rowSsid: String): String =
-        karmaSsids[clientMac]?.takeIf { it.isNotBlank() } ?: rowSsid
+     *  the only salt that works. Gated on the pair's AP being that fake
+     *  BSSID ([knownApMacs] = the real rows' MACs, security review): a
+     *  client with BOTH a karma catch and a real-AP pair must salt the real
+     *  pair with the row's SSID, never the catch's. */
+    fun karmaSalt(clientMac: String, apMac: String, knownApMacs: Set<String>,
+                 karmaSsids: Map<String, String>, rowSsid: String): String =
+        if (apMac in knownApMacs) rowSsid
+        else karmaSsids[clientMac]?.takeIf { it.isNotBlank() } ?: rowSsid
+
+    /** 🧲 The replay side of the salt chain: the mission log's karma_client
+     *  events carry the SSID escapeField-escaped — unescape it, or a
+     *  "Agency Net" catch would salt as "Agency%20Net" (security review). */
+    fun replayKarmaSsids(lines: List<String>): Map<String, String> =
+        lines.mapNotNull { line ->
+            if (!line.contains("\"event\":\"karma_client\"")) return@mapNotNull null
+            val mac = Regex("mac=([0-9a-f:]{17})").find(line)?.groupValues?.get(1) ?: return@mapNotNull null
+            val ssid = Regex("ssid=([^ ]+)").find(line)?.groupValues?.get(1)?.trimEnd('"')
+                ?: return@mapNotNull null
+            mac to MonitorMission.unescapeField(ssid)
+        }.toMap()
 }

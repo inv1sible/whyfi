@@ -1167,9 +1167,12 @@ std::string runProbe(int fd, const std::string &lockDir, const std::vector<int> 
             g_stats[CURRENT_CHANNEL] = ch;
         }
         if (i <= channels.size()) trace("first visit to channel " + std::to_string(ch));
-        // In short steps, so a hunt's or a kick's channel lock applies at once.
+        // In short steps, so a hunt's or a kick's channel lock applies at
+        // once — and the wps/karma holds too (final review: a full dwell of
+        // dead air after arming made the first gated send lose its window).
         for (int slept = 0; slept < dwellMs && !g_stop && g_hunt_channel.load() == 0 &&
-                                g_kick_channel.load() == 0; slept += 50)
+                                g_kick_channel.load() == 0 && g_wps_channel.load() == 0 &&
+                                g_karma_channel.load() == 0; slept += 50)
             std::this_thread::sleep_for(std::chrono::milliseconds(std::min(50, dwellMs - slept)));
     }
 

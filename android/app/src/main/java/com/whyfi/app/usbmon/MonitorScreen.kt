@@ -754,15 +754,11 @@ private fun MonitorWorkspace(
     var luckyShotPsk by remember { mutableStateOf<String?>(null) }
     var luckyShotHc by remember { mutableStateOf<String?>(null) }
 
-    /** The replayed mission's karma catches (client -> ssid), from its
-     *  karma_client log events — the salt chain's replay side. */
+    /** The replayed mission's karma catches — the pure parser, fed the
+     *  log lines (unescapeField lives inside it). */
     fun replayKarmaSsids(): Map<String, String> =
-        activeReplay?.log?.takeIf { it.isFile }?.readLines()?.mapNotNull { line ->
-            if (!line.contains("\"event\":\"karma_client\"")) return@mapNotNull null
-            val mac = Regex("mac=([0-9a-f:]{17})").find(line)?.groupValues?.get(1) ?: return@mapNotNull null
-            val ssid = Regex("ssid=([^ ]+)").find(line)?.groupValues?.get(1)?.trimEnd('"') ?: return@mapNotNull null
-            mac to ssid
-        }?.toMap() ?: emptyMap()
+        activeReplay?.log?.takeIf { it.isFile }?.readLines()?.let { LuckyShotUi.replayKarmaSsids(it) }
+            ?: emptyMap()
 
     fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
         // 🔑 Complete-handshake tap: the lucky shot. Reads the live
@@ -822,7 +818,11 @@ private fun MonitorWorkspace(
             val rowSsid = displayDevices
                 .firstOrNull { it.first.mac == apMac }?.first?.ssid.orEmpty()
                 .ifBlank { LuckyShot.ssidFor(File(pcap).readBytes(), apMac).orEmpty() }
-            val ssid = LuckyShotUi.karmaSalt(hs.first().client, karmaSsids, rowSsid)
+            val ssid = LuckyShotUi.karmaSalt(
+                hs.first().client, apMac,
+                displayDevices.map { it.first.mac }.toSet(),
+                karmaSsids, rowSsid,
+            )
             // The hashcat line for external cracking, and the
             // session-remembered PSK: a row whose password is
             // already known reveals instantly without re-cracking.

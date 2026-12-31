@@ -304,5 +304,15 @@ class MonitorReportContentTest {
             listOf(events[2]),
             MonitorReportContent.eventsWithoutHidden(events, emptySet(), setOf("AgencyNet")),
         )
+        // A hidden SSID WITH A SPACE: the karma events carry it escaped
+        // (escapeField), so the raw label alone would miss and leak.
+        val spaced = listOf(
+            MonitorMission.ReplayEvent(1, "karma_start", "ssid=Agency%20Net channel=6 our=02:11:22:33:44:55"),
+            MonitorMission.ReplayEvent(2, "karma_client", "mac=06:00:00:00:00:02 ssid=Agency%20Net pair=1"),
+        )
+        assertEquals(
+            emptyList<MonitorMission.ReplayEvent>(),
+            MonitorReportContent.eventsWithoutHidden(spaced, emptySet(), setOf("Agency Net")),
+        )
     }
 }
