@@ -6,7 +6,8 @@
 assessments. whyfi turns an Android phone into a field survey tool for Wi-Fi,
 Bluetooth, cellular, GNSS and LAN.
 Add a supported USB Wi-Fi adapter to see access points, clients and probe
-activity, follow a signal with Hunt, kick clients, capture WPA handshakes and
+activity, follow a signal with Hunt, kick or lure clients, capture WPA
+handshakes and
 try their passwords on the phone — and take home mission reports and PCAPs.
 
 The app works on its own. An optional self-hosted server adds shared history,
@@ -56,10 +57,20 @@ Wi-Fi uses the USB adapter. Directional aiming needs suitable antennas.
 create a PDF, export the log or recorded PCAP, and replay the measurements.
 **Start** continues the current mission; **Reset** closes it for a new one.
 
-## Net ops: kick, harvest, lucky shot
+## Net ops: kick, lure, harvest, lucky shot
 
 The USB adapter can also transmit. With a capture running, **Net ops** is
-the filtered device inventory with active radio operations:
+the filtered device inventory with active radio operations. Two ways to get
+a client's handshake onto your screen — **kicking** and **luring**:
+
+- **Kicking (⚡)** — *push*: you disconnect a client from its network with
+  spoofed deauthentication, continuously or as a single burst; when it
+  reconnects, the capture catches the handshake.
+- **Luring (🧲)** — *pull*: no one is disconnected. The phone answers a
+  WPA2 network's probe requests as a rogue AP carrying the same name, the
+  client associates to it voluntarily — and the handshake it sends there
+  is captured. It drops off on its own and retries, each retry another
+  catch.
 
 - **⚡ Kick** — tap a device's ⚡ to disconnect it from its network with
   spoofed deauthentication, continuously or as a single burst.
@@ -72,9 +83,13 @@ the filtered device inventory with active radio operations:
   (**Settings → 🔑 Lucky shot**) plus guesses derived from the network name.
   Found passwords show in a dialog, in the mission PDF, and — with a
   server — in the web UI's USB monitoring page.
-- **🪄 Pixie-Dust mark** — APs that advertise unlocked WPS carry 🪄, the
-  marker for the WPS Pixie-Dust attack path (the attack itself is on the
-  roadmap).
+- **🧲 Karma lure** — tap an eligible WPA2 AP's 🧲 (Scan view) to lure
+  that network's clients; **🧲 Any probe** in the Net ops burger lures
+  every probing client, hidden-network clients included. WPA3/SAE networks
+  are greyed out (their clients never complete a WPA2 handshake against
+  the lure).
+- **🪄 Pixie-Dust** — APs that advertise unlocked WPS carry 🪄: the
+  three-exchange WPS attack against the AP.
 
 Authorized engagements only. See [DISCLAIMER.md](DISCLAIMER.md).
 

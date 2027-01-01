@@ -31,38 +31,53 @@ and positioned readings. Vendor/type labels are informational matches.
 5. Press **Stop** to save. **Start** continues the same mission; **Reset**
    closes it and clears favorites so the next capture starts a new mission.
 
-### Net ops quick how-to: kick, handshake, lucky shot
+### Net ops quick how-to: kick, lure, handshake, lucky shot
+
+Two roads to a handshake — **kick** (push the client off its network so it
+reconnects where you can hear) and **lure** (the client comes to you):
 
 1. **Kicking** — with a capture running, tap a device's ⚡. Continuous mode
    deauthenticates until you tap again; the burger menu's Kick section
    switches mode and intensity. Authorized engagements only.
-2. **Harvest a handshake** — a dimmed 🔑 on a client means whyfi heard
+2. **Luring (🧲)** — tap an eligible WPA2 AP's 🧲 in the Scan view. The
+   phone answers that network's probe requests as a rogue AP with the same
+   name: a client that probes for it associates to *you*, sends its
+   handshake, and is captured — nobody is kicked off. It drops off by
+   itself (the lure cannot know the real password) and retries; every
+   retry is another catch. Tap 🧲 again to stop and see how many pairs
+   you caught. **🧲 Any probe** in the Net ops burger lures *every*
+   probing client — the loud variant, including hidden-network clients
+   whose probes reveal the name. WPA3/SAE networks are greyed out: their
+   clients never complete a WPA2 handshake against the lure. A comfortable
+   client may not probe for hours — ⚡ the real AP once to loosen it,
+   then 🧲.
+3. **Harvest a handshake** — a dimmed 🔑 on a client means whyfi heard
    WPA key traffic but not a complete four-way handshake. Tap it: the
    client is kicked and re-associates, and the capture catches the full
    exchange. The 🔑 turns solid when the handshake is crackable.
-3. **Attacks start directly** (no confirmation): tap ⚡, a dimmed 🔑 or 🪄
+4. **Attacks start directly** (no confirmation): tap ⚡, a dimmed 🔑 or 🪄
    and it runs — the icon spins while it does; tap it again to stop. All
    attack icons stay visible and are greyed out when they cannot run (no
    capture, no target, or the AP is not eligible).
-4. **Lucky shot** — tap the solid 🔑. The phone tries the handshake's
+5. **Lucky shot** — tap the solid 🔑. The phone tries the handshake's
    password offline: the built-in wordlist, your words from
    **Settings → 🔑 Lucky shot**, and guesses derived from the network name.
    A found password shows in a dialog and in the mission PDF's *Lucky
    shots* section. With a server, found passwords also appear in the web
    UI under **USB monitoring**. This works on replays too — the solid 🔑
    of a saved mission cracks against its stored PCAP.
-5. **Copy password / hash** — the lucky-shot dialog has *Copy password*
+6. **Copy password / hash** — the lucky-shot dialog has *Copy password*
    (when found; a row whose password is already known reveals it without
    re-running) and *Copy hash* (the handshake as a hashcat-22000 line —
    paste into hashcat or an online cracker).
-6. **From the Scan view too** — Live cards show every icon in a compact
-   two-column grid (map, hunt, kick, handshake, Pixie-Dust on APs,
+7. **From the Scan view too** — Live cards show every icon in a compact
+   two-column grid (map, hunt, kick, handshake, karma on APs,
    hide, favorite): tapping an attack favorites the device and starts it
    right there, spinning on the card. In Net ops, favorites stay pinned
    at the top (the burger's Order menu also offers Latest and Strongest),
    and the **Updates 📜/✋** toggle at the bottom freezes or live-follows
    the list in both views.
-7. **🪄** marks APs that advertise unlocked WPS — its dialog explains the
+8. **🪄** marks APs that advertise unlocked WPS — its dialog explains the
    coming Pixie-Dust attack (the attack itself is next).
 
 A mission retains an event log and, if enabled, a PCAP capped at 200 MB.
