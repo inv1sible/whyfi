@@ -1522,13 +1522,24 @@ private fun MonitorWorkspace(
             // own column on top of the burger's base order.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The icon-column collapse toggle (user 2027-01-02) — a
-                // small button at the very left, above the six icons.
-                Text(if (netOpsIconsCollapsed) "»" else "«",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clickable { netOpsIconsCollapsed = !netOpsIconsCollapsed }
-                        .semantics { contentDescription = if (netOpsIconsCollapsed) "Show the row icons" else "Hide the row icons" })
+                // small button at the very left, above the six icons. A
+                // tonal chip, not a bare glyph (the user could not find it:
+                // "the hide icon columns is also missing, not?").
+                Surface(
+                    color = if (netOpsIconsCollapsed) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.clickable { netOpsIconsCollapsed = !netOpsIconsCollapsed },
+                ) {
+                    Text(
+                        if (netOpsIconsCollapsed) "» icons" else "« icons",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .semantics { contentDescription = if (netOpsIconsCollapsed) "Show the row icons" else "Hide the row icons" },
+                    )
+                }
                 // The filter menu (burger) left of the single search line.
                 NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
                     karmaCaughtMacs = karmaCaughtMacs, keyMacs = keyMacs,
