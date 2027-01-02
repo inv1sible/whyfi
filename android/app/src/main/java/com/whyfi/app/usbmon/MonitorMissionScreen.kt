@@ -112,6 +112,22 @@ internal fun MissionView(
                         style = MaterialTheme.typography.bodySmall)
                     Text("PDF: ${fileSize(mission.reportBytes)} · Log: ${fileSize(mission.logBytes)} · PCAP: ${mission.pcapBytes?.let(::fileSize) ?: "not recorded"}",
                         style = MaterialTheme.typography.bodySmall)
+                    // 🧲 The lure's catches, stated from the mission's OWN log
+                    // (user 2027-01-02: "have them stated explicitly from the
+                    // uploaded data") — parsed once per change, on IO.
+                    var caughtSsids by remember(mission.directory.name, mission.modifiedMs) {
+                        mutableStateOf<Map<String, String>?>(null)
+                    }
+                    LaunchedEffect(mission.directory.name, mission.modifiedMs) {
+                        if (caughtSsids == null) caughtSsids = withContext(Dispatchers.IO) {
+                            runCatching { LuckyShotUi.replayKarmaSsids(mission.log.readLines()) }.getOrDefault(emptyMap())
+                        }
+                    }
+                    caughtSsids?.takeIf { it.isNotEmpty() }?.let { caught ->
+                        Text("🧲 ${caught.size} client${if (caught.size == 1) "" else "s"} caught — " +
+                            caught.entries.joinToString(" · ") { "${it.key.takeLast(5)}→${it.value}" }.take(90),
+                            color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (mission.uploaded) Text("Uploaded · local files retained", color = MaterialTheme.colorScheme.primary)
                     else if (MonitorMission.uploadedLogBytes(mission.directory) != null)
                         Text("Uploaded earlier · new data since, not yet on the server", color = MaterialTheme.colorScheme.tertiary)

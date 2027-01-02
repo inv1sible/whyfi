@@ -29,14 +29,23 @@ class MonitorUploadWorker(context: Context, params: WorkerParameters) : Coroutin
         val mission = MonitorMission.listIn(directory.parentFile ?: return Result.failure())
             .firstOrNull { it.directory.name == id } ?: return Result.success() // deleted meanwhile
         if (!includePcap && MonitorMission.isUploaded(directory)) return Result.success()
-        set("uploading… 0%")
+        // The phase names the chain step (the log-only run precedes the PCAP
+        // run), the bytes show movement even when the percent looks stuck —
+        // and both land in the mission log as upload_phase events, so the
+        // next upload says exactly where a run stopped (user 2027-01-02).
+        val what = if (includePcap) "pcap" else "log"
+        fun mb(n: Long) = "${n / 1048576}.${(n % 1048576) / 104857} MB"
+        set("uploading $what… 0%")
+        val files = MonitorMission.Files(mission.directory, mission.pcap, mission.report, mission.log)
+        MonitorMission.append(files, "upload_phase", "start $what")
         // The manual path rides here too (user 2027-01-02): the report is
         // ensured before the files leave — the screen never needs to stay open.
         runCatching { MonitorMission.ensureReport(applicationContext, mission) }
             .onFailure { set("report failed: ${it.message}") }
         val message = MonitorMissionUploader.upload(applicationContext, mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(), includePcap) { sent, total ->
-            if (total > 0) set("uploading… ${100 * sent / total}%")
+            if (total > 0) set("uploading $what… ${mb(sent)} of ${mb(total)} (${100 * sent / total}%)")
         }
+        MonitorMission.append(files, "upload_phase", if (message.startsWith("Uploaded")) "done $what" else "failed $what: ${message.take(120)}")
         return when {
             message.startsWith("Uploaded") -> { clear(id); Result.success() }
             message.contains("HTTP 4") && !message.contains("HTTP 408") && !message.contains("HTTP 429") -> { set(message); Result.failure() }

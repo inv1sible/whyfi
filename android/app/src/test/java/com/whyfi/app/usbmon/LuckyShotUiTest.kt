@@ -182,6 +182,22 @@ b"}""", "d"))
     }
 
     @Test
+    fun `replay karma ssids parse the REAL uploaded mission lines`() {
+        // Verbatim from the maintainer's karma ride (mission 8bd10686,
+        // 2027-01-02 upload) — the \u003d escaping is Gson's, the
+        // user's own data pins the whole chain (user 2027-01-02: "have
+        // them stated explicitly from the uploaded data").
+        val lines = java.io.File(
+            System.getProperty("user.dir") ?: ".",
+        ).resolve("src/test/resources/karma-real-lines.txt").readLines().filter { it.isNotBlank() }
+        assertEquals(3, lines.size)
+        assertEquals(
+            mapOf("26:fd:34:0f:57:b4" to "WLAN-584065"),
+            LuckyShotUi.replayKarmaSsids(lines),
+        )
+    }
+
+    @Test
     fun `replay karma ssids decode gson json escapes`() {
         // Gson writes '=' inside string values as \u003d (AGENTS.md: decode
         // JSON lines, never regex raw log bytes) — the SSID "NET=5G" must

@@ -210,6 +210,9 @@ private fun MonitorWorkspace(
     val nearbySort = NearbySort.entries.firstOrNull { it.name == sortName } ?: NearbySort.RSSI
     var matchesFirst by rememberSaveable { mutableStateOf(false) }
     var netOpsSort by rememberSaveable { mutableStateOf(MonitorNetOpsFilter.Sort.NEWEST.name) }
+    // The Net ops leading icon column, collapsed on tap (user 2027-01-02:
+    // a small button at the very left, above the six icons).
+    var netOpsIconsCollapsed by rememberSaveable { mutableStateOf(false) }
     // 🙈 Net ops shows hidden devices while on (burger chip, user 2026-12-31).
     var netOpsShowHidden by rememberSaveable { mutableStateOf(false) }
     var recordedDevices by remember { mutableStateOf<List<SniffedDevices.Device>>(emptyList()) }
@@ -1416,6 +1419,7 @@ private fun MonitorWorkspace(
                 // claimed handle. Without one the icon would look broken
                 // (bench round 2026-12-22: "not able to execute a kick").
                 kickEnabled = state.running,
+                showIcons = !netOpsIconsCollapsed,
                 Modifier.weight(1f).padding(12.dp),
                 referenceMs = replayReferenceMs.takeIf { replaying },
                 matches = if (replaying) emptySet() else matchedMacs, matchesFirst = matchesFirst,
@@ -1498,6 +1502,14 @@ private fun MonitorWorkspace(
             // cycler, same as the scan view). Column headers still sort their
             // own column on top of the burger's base order.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The icon-column collapse toggle (user 2027-01-02) — a
+                // small button at the very left, above the six icons.
+                Text(if (netOpsIconsCollapsed) "»" else "«",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable { netOpsIconsCollapsed = !netOpsIconsCollapsed }
+                        .semantics { contentDescription = if (netOpsIconsCollapsed) "Show the row icons" else "Hide the row icons" })
                 // The filter menu (burger) left of the single search line.
                 NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
                     karmaCaughtMacs = karmaCaughtMacs, keyMacs = keyMacs,
@@ -2501,6 +2513,8 @@ private fun NetOpsTable(
     aps: List<Pair<SniffedDevices.Device, SniffedDevices.Guess>>,
     /** A capture is running — the only state in which ⚡ can work. */
     kickEnabled: Boolean,
+    /** The leading icon column collapsed (user 2027-01-02). */
+    showIcons: Boolean = true,
     modifier: Modifier,
     referenceMs: Long? = null,
     matches: Set<String> = emptySet(),
@@ -2587,7 +2601,7 @@ private fun NetOpsTable(
                     onHideToggle = if (marked) ({
                         if (threatMark) onIgnoreThreat(device.mac) else onIgnoreCoTravel(device.mac)
                     }) else null,
-                    leadingIcons = buildList {
+                    leadingIcons = if (showIcons) buildList {
                         add(LeadingIcon("Show on the Track map", vector = MapCardIcon, onClick = { onOpenMap(device.mac) }))
                         // ⚡ Visible at ALL times in the live view (user,
                         // 2026-12-31), greyed when no capture runs; never in
@@ -2651,7 +2665,7 @@ private fun NetOpsTable(
                             if (threatMark) "Threat near us" else "No threat mark",
                             glyph = "⚠", alpha = if (threatMark) 1f else 0.4f,
                             onClick = { onThreatInfo(row) }))
-                    },
+                    } else emptyList(),
                     // A sort key per column (user 2026-12-31: all columns
                     // sort right): times by zero-padded epoch, RSSI by
                     // positive-padded dBm, channels zero-padded, text as-is.

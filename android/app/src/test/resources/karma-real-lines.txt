@@ -1,0 +1,3 @@
+{"at_ms":1798875013165,"event":"karma_client","details":"mac\u003d26:fd:34:0f:57:b4 ssid\u003dWLAN-584065 pair\u003d1"}
+{"at_ms":1798875013169,"event":"karma_client","details":"mac\u003d26:fd:34:0f:57:b4 ssid\u003dWLAN-584065 pair\u003d2"}
+{"at_ms":1798875013171,"event":"karma_client","details":"mac\u003d26:fd:34:0f:57:b4 ssid\u003dWLAN-584065 pair\u003d3"}
