@@ -54,6 +54,21 @@ object LuckyShotUi {
     fun saeAp(devices: List<SniffedDevices.Device>, macs: Collection<String>): SniffedDevices.Device? =
         devices.firstOrNull { d -> d.mac in macs && (d.akms.contains("SAE") || d.security.contains("SAE")) }
 
+    /** 🔑 The network a row's key evidence belongs to (user 2027-01-02:
+     *  "missing SSIDs to keys"). A caught client takes the lured network;
+     *  otherwise the AP row's SSID of the first AP it has a complete pair
+     *  with; the fake BSSID has no row, so only the catch map names it. */
+    fun keySsid(
+        device: SniffedDevices.Device,
+        apSsids: Map<String, String>,
+        karmaSsids: Map<String, String>,
+    ): String {
+        karmaSsids[device.mac]?.let { if (it.isNotBlank()) return it }
+        return device.handshakes.entries
+            .firstOrNull { crackable(it.value) }
+            ?.let { apSsids[it.key] }?.orEmpty() ?: ""
+    }
+
     /** 🧲 The karma salt (plan Task 7, security review round 9): the
      *  resolved SSID (row or beacon — anything non-blank) ALWAYS wins; the
      *  client-keyed catch map is the fallback for the fake BSSID, which has

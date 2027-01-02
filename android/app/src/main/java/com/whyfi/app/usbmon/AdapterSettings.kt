@@ -185,6 +185,19 @@ fun AdapterSettings(
     }
 
     var autoUpload by remember { mutableStateOf(settingsRepository.monitorAutoUpload) }
+    // Moved out of the Net ops burger (user 2027-01-02: "to not overload").
+    var coTravelAlerts by remember { mutableStateOf(settingsRepository.monitorCoTravelAlerts) }
+    var threatsAlerts by remember { mutableStateOf(settingsRepository.monitorThreatsAlerts) }
+    SettingsSection("Net ops alerts", if (coTravelAlerts || threatsAlerts) "On by default — only what you enabled is off" else "All off") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("🔔 With me alerts", Modifier.weight(1f))
+            Switch(coTravelAlerts, { coTravelAlerts = it; settingsRepository.monitorCoTravelAlerts = it })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("🔔 Threat alerts", Modifier.weight(1f))
+            Switch(threatsAlerts, { threatsAlerts = it; settingsRepository.monitorThreatsAlerts = it })
+        }
+    }
     SettingsSection("Mission upload", if (!settingsRepository.isConfigured) "No server set" else if (autoUpload) "After every Stop" else "Manual") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Upload missions automatically after every Stop: the log on any network, the PCAP on Wi‑Fi. " +

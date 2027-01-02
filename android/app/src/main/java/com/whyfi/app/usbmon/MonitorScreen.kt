@@ -112,7 +112,7 @@ private fun tabOf(section: MonitorSection): MonitorTab = when (section) {
     MonitorSection.SETUP -> MonitorTab.SETUP
 }
 
-private enum class NearbySort { RSSI, LAST_SEEN }
+private enum class NearbySort { NEWEST, RSSI, LAST_SEEN }
 
 @Composable
 private fun MonitorWorkspace(
@@ -827,7 +827,21 @@ private fun MonitorWorkspace(
     // network name finds its catchers.
     val karmaCaughtSsids = if (replaying) replayKarmaSsids() else state.karmaSsids
     val karmaCaughtMacs = karmaCaughtSsids.keys
-    val deviceStatusWithCatches = deviceStatus + karmaCaughtSsids.mapValues { "🧲 ${it.value}" }
+    // 🔑 Non-caught keys name their network too (user 2027-01-02: "missing
+    // SSIDs to keys"): the AP row's SSID of the first complete pair; a caught
+    // client always takes the lured network.
+    val apSsidByMac = (if (replaying) replayDevices else displayDevices)
+        .filter { it.first.isAp && it.first.ssid.isNotBlank() }
+        .associate { it.first.mac to it.first.ssid }
+    val deviceStatusWithCatches = deviceStatus +
+        karmaCaughtSsids.mapValues { "🧲 ${it.value}" } +
+        (if (replaying) replayDevices else displayDevices)
+            .filter { (d, _) -> d.mac !in karmaCaughtSsids &&
+                (if (d.isAp) LuckyShotUi.apKeyState(d, (if (replaying) replayDevices else displayDevices)) == LuckyShotUi.KeyState.COMPLETE
+                    else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE) }
+            .associate { (d, _) ->
+                d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids)}" }
+            .filterValues { it != "🔑 " }
 
     fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
         // 🔑 Complete-handshake tap: the lucky shot. Reads the live
@@ -1639,6 +1653,36 @@ private fun MonitorWorkspace(
         // 2026-12-22: all views alike); the map keeps no search line at all
         // (user, 2026-12-21).
 
+        // 🧲 The first catch of a lure run toasts ONCE (user 2027-01-02:
+        // a note when a pair is lured, without spamming — the counter in
+        // the burger's 🧲 filter carries the running total after that).
+        var karmaCatchNotified by remember { mutableStateOf(false) }
+        LaunchedEffect(state.karma?.pairs) {
+            val k = state.karma ?: run { karmaCatchNotified = false; return@LaunchedEffect }
+            if (!karmaCatchNotified && k.pairs > 0) {
+                karmaCatchNotified = true
+                Toast.makeText(context,
+                    "🧲 First catch — pairs are coming in. The burger's 🧲 Caught filter counts them.",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+        // 🔑 The FIRST complete key of a mission toasts once (user
+        // 2027-01-02) — passive or lured, the moment the capture holds
+        // something crackable.
+        var keyNotifiedFor by remember { mutableStateOf(-1) }
+        LaunchedEffect(displayDevices.size, missionRevision) {
+            if (replaying || keyNotifiedFor == missionRevision) return@LaunchedEffect
+            val any = displayDevices.any { (d, _) ->
+                if (d.isAp) LuckyShotUi.apKeyState(d, displayDevices) == LuckyShotUi.KeyState.COMPLETE
+                else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE
+            }
+            if (any) {
+                keyNotifiedFor = missionRevision
+                Toast.makeText(context,
+                    "🔑 A complete handshake is in the capture — the 🔑 on the row is solid. Lucky shot!",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
         // 🔑 A finished harvest toasts once per result (the state is sticky
         // — harvestShown holds the last already-shown result identity).
         LaunchedEffect(state.harvest?.result) {
@@ -1958,7 +2002,13 @@ private val LocalHuntAction = staticCompositionLocalOf<((String) -> Unit)?> { nu
 private fun nearbyOrder(
     sort: NearbySort, seen: Map<String, MonitorSeenClock.Span> = emptyMap(),
 ): Comparator<Pair<SniffedDevices.Device, SniffedDevices.Guess>> =
-    if (sort == NearbySort.RSSI) {
+    if (sort == NearbySort.NEWEST) {
+        // The composite default (the Net ops table's shape): newest hearing
+        // first, then the strongest, then a stable tiebreak.
+        compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.lastMs }
+            .thenByDescending { it.first.bestRssi ?: Int.MIN_VALUE }
+            .thenBy { it.first.mac }
+    } else if (sort == NearbySort.RSSI) {
         compareByDescending<Pair<SniffedDevices.Device, SniffedDevices.Guess>> { it.first.bestRssi ?: Int.MIN_VALUE }
             .thenByDescending { it.first.lastMs }
             .thenBy { it.first.mac }
@@ -2370,8 +2420,17 @@ private fun LiveFilterMenu(
                 // A rotating cycler, not two chips (user 2026-12-31: "make
                 // the latest/strongest first a rotating button as it has been
                 // before") — the ⏱ pattern: the label carries the state.
-                MenuChip(false, { onSort(if (sortName == NearbySort.RSSI.name) NearbySort.LAST_SEEN.name else NearbySort.RSSI.name) },
-                    if (sortName == NearbySort.RSSI.name) "↕ Strongest first" else "↕ Latest first")
+                // A three-state rotating cycler (user 2027-01-02):
+                // Newest (composite default) -> Strongest -> Latest -> …
+                MenuChip(false, {
+                    val order = listOf(NearbySort.NEWEST, NearbySort.RSSI, NearbySort.LAST_SEEN)
+                    val cur = order.firstOrNull { it.name == sortName } ?: NearbySort.NEWEST
+                    onSort(order[(order.indexOf(cur) + 1) % order.size].name)
+                }, when (sortName) {
+                    NearbySort.RSSI.name -> "↕ Strongest first"
+                    NearbySort.LAST_SEEN.name -> "↕ Latest first"
+                    else -> "↕ Newest first"
+                })
                 HorizontalDivider()
                 MenuSection("View")
                 MenuChip(showHiddenAps, onHiddenAps, "⊘ Hidden APs ($hiddenCount)")
@@ -2737,8 +2796,8 @@ private fun NetOpsFilterMenu(
                     val options = MonitorCoTravel.PLACE_OPTIONS
                     onCoTravelPlaces(options[(options.indexOf(coTravelMinPlaces) + 1).mod(options.size)])
                 }, "👣 ≥ $coTravelMinPlaces places")
-                MenuChip(coTravelAlerts, onCoTravelAlerts, "🔔 With me alerts")
-                MenuChip(threatsAlerts, onThreatsAlerts, "🔔 Threat alerts")
+                // The 🔔 alert toggles moved to adapter Settings (user
+                // 2027-01-02: "to not overload" the burger; on by default).
                 HorizontalDivider()
                 MenuSection("Kick")
                 // Cyclers, not toggles (the ⏱ pattern): the label carries

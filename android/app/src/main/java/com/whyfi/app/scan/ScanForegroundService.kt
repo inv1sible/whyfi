@@ -819,6 +819,13 @@ class ScanForegroundService : Service() {
         val mission = resumedMission ?: MonitorMission.create(applicationContext, recordPcap)
         settingsRepository.activeMonitorMissionId = mission.directory.name
         monitorMission = mission
+        // 🧲 Rehydrate the lure's catches from the mission log: the catch map
+        // lives in memory and dies with the process (an app update restarts
+        // it — user 2027-01-02), but every catch is a karma_client event.
+        runCatching {
+            val catches = com.whyfi.app.usbmon.LuckyShotUi.replayKarmaSsids(mission.log.readLines())
+            if (catches.isNotEmpty()) _monitorState.update { it.copy(karmaSsids = catches) }
+        }
         MonitorMission.append(mission, "monitor_started", "adapter=${device} channels=${channels.joinToString()} pcap=${recordPcap}")
         if (resumedMission != null) MonitorMission.append(mission, "mission_resumed")
         settingsRepository.monitorFavoriteMacs.sorted().forEach {
@@ -1445,8 +1452,10 @@ class ScanForegroundService : Service() {
         karmaMachine = machine
         logMonitorEvent(KARMA_START_EVENT, "ssid=${target.ssid?.let { com.whyfi.app.usbmon.MonitorMission.escapeField(it) } ?: "*"} channel=${target.channel} our=$our")
         _monitorState.update {
-            it.copy(karma = KarmaState(target.ssid, target.channel),
-                karmaSsids = if (target.ssid != null) mapOf(our to target.ssid) else emptyMap())
+            // The catch map is CLIENT-keyed and ACCUMULATES across lure runs
+            // (user 2027-01-02: "I don't see lured pairs" — the old reset
+            // wiped earlier catches and seeded a bogus our-MAC entry).
+            it.copy(karma = KarmaState(target.ssid, target.channel), karmaSsids = it.karmaSsids)
         }
         karmaJob = serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {

@@ -253,6 +253,21 @@ credentials, or publish secrets.
   immediately (`LuckyShotUi.saeAp`) and the no-luck dialog explains it
   again with the hashcat-22000 line still offered. Keep both hints if
   the lucky-shot UI changes.
+- **The scan view's Order section** (maintainer 2027-01-02): "Known
+  first (N)" plus ONE three-state rotating cycler — Newest (composite
+  default: newest hearing, then strongest, then MAC) → Strongest →
+  Latest — never per-option chips. The burger stays lean: the 🔔
+  With-me/Threat alert toggles live in adapter Settings (on by default),
+  not the burger.
+- **Caught/key rows name their network** (maintainer 2027-01-02): a
+  lured client carries "🧲 <ssid>" and any other complete-key row
+  "🔑 <ssid>" on the status line (live and replay), and the search line
+  matches the annotation. The karma catch map is client-keyed, survives
+  lure runs and process restarts (rehydrated from the mission log at
+  Start), and feeds the 🧲 Caught / 🔑 Handshakes burger filters (union
+  semantics). First-time events toast once (first catch of a lure run,
+  first solid key of a mission) — running totals live in the burger's
+  filter counts, not in repeated toasts.
 - **PCAP recording lives in the adapter Settings** (on by default), not
   the bottom bar. The Updates control is the compact 📜/✋ toggle.
 - **Hidden APs are hidden everywhere** (Live AND Net ops), except in

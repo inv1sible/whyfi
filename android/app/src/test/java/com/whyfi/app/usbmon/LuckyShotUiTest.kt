@@ -106,6 +106,29 @@ class LuckyShotUiTest {
      *  FAKE BSSID — no device row, no beacon — so the client-keyed catch
      *  map is the only salt source that works. */
     @Test
+    fun `keySsid names the network a handshake belongs to`() {
+        // A caught client: the lured network, from the catch map.
+        assertEquals(
+            "net-b",
+            LuckyShotUi.keySsid(device(handshakes = mapOf("02:11:22:33:44:55" to (SniffedDevices.HS_M1 or SniffedDevices.HS_M2))),
+                apSsids = emptyMap(),
+                karmaSsids = mapOf("fe:ab:1c:4e:cc:e1" to "net-b")),
+        )
+        // A normal client: the AP row's SSID for the pair's AP.
+        assertEquals(
+            "lykers",
+            LuckyShotUi.keySsid(device(handshakes = mapOf("04:a2:22:68:ac:c4" to (SniffedDevices.HS_M1 or SniffedDevices.HS_M2))),
+                apSsids = mapOf("04:a2:22:68:ac:c4" to "lykers"),
+                karmaSsids = emptyMap()),
+        )
+        // No idea: empty.
+        assertEquals(
+            "",
+            LuckyShotUi.keySsid(device(handshakes = emptyMap()), apSsids = emptyMap(), karmaSsids = emptyMap()),
+        )
+    }
+
+    @Test
     fun `karmaSalt prefers the caught client's ssid`() {
         assertEquals(
             "net-b",
