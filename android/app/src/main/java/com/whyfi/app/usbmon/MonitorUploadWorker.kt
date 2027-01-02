@@ -29,17 +29,36 @@ class MonitorUploadWorker(context: Context, params: WorkerParameters) : Coroutin
         val mission = MonitorMission.listIn(directory.parentFile ?: return Result.failure())
             .firstOrNull { it.directory.name == id } ?: return Result.success() // deleted meanwhile
         if (!includePcap && MonitorMission.isUploaded(directory)) return Result.success()
-        val message = MonitorMissionUploader.upload(applicationContext, mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(), includePcap)
-        return when {
-            message.startsWith("Uploaded") -> Result.success()
-            message.contains("HTTP 4") && !message.contains("HTTP 408") && !message.contains("HTTP 429") -> Result.failure()
-            else -> Result.retry()
+        set("uploading… 0%")
+        // The manual path rides here too (user 2027-01-02): the report is
+        // ensured before the files leave — the screen never needs to stay open.
+        runCatching { MonitorMission.ensureReport(applicationContext, mission) }
+            .onFailure { set("report failed: ${it.message}") }
+        val message = MonitorMissionUploader.upload(applicationContext, mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(), includePcap) { sent, total ->
+            if (total > 0) set("uploading… ${100 * sent / total}%")
         }
+        return when {
+            message.startsWith("Uploaded") -> { clear(id); Result.success() }
+            message.contains("HTTP 4") && !message.contains("HTTP 408") && !message.contains("HTTP 429") -> { set(message); Result.failure() }
+            else -> { set("retrying: $message"); Result.retry() }
+        }
+    }
+
+    private fun set(status: String) {
+        val id = inputData.getString(KEY_ID) ?: return
+        progress.value = progress.value + (id to status)
     }
 
     companion object {
         private const val KEY_ID = "mission_id"
         private const val KEY_PCAP = "include_pcap"
+
+        /** Per-mission upload status (user 2027-01-02: the progress sign) —
+         *  the Missions screen observes this; the map entry clears on
+         *  success, leaving the "Uploaded" marker to carry the state. */
+        val progress = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
+
+        private fun clear(id: String) { progress.value = progress.value - id }
 
         /**
          * Queues the log now (any network) and, if there is a PCAP, log + PCAP on

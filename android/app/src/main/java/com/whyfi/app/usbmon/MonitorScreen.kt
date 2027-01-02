@@ -1494,23 +1494,9 @@ private fun MonitorWorkspace(
                     }
                 }
             }
-            // Order chips (user 2026-12-31: "bring back last seen / signal
-            // somewhere") — the burger no longer sorts; these sit above the
-            // table next to the burger, radio-style.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                com.whyfi.app.mission.MapLayerChip("⏱ Last seen", netOpsSort == MonitorNetOpsFilter.Sort.LATEST.name) {
-                    netOpsSort = MonitorNetOpsFilter.Sort.LATEST.name
-                    recordAction("netops_order", "latest")
-                }
-                com.whyfi.app.mission.MapLayerChip("📶 Signal", netOpsSort == MonitorNetOpsFilter.Sort.STRONGEST.name) {
-                    netOpsSort = MonitorNetOpsFilter.Sort.STRONGEST.name
-                    recordAction("netops_order", "strongest")
-                }
-                com.whyfi.app.mission.MapLayerChip("✨ Newest", netOpsSort == MonitorNetOpsFilter.Sort.NEWEST.name) {
-                    netOpsSort = MonitorNetOpsFilter.Sort.NEWEST.name
-                    recordAction("netops_order", "newest")
-                }
-            }
+            // Order lives in the burger now (user 2027-01-02: the three-state
+            // cycler, same as the scan view). Column headers still sort their
+            // own column on top of the burger's base order.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The filter menu (burger) left of the single search line.
                 NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
@@ -1520,6 +1506,11 @@ private fun MonitorWorkspace(
                     kickIntensity = kickIntensityNow, onKickIntensity = { cycleKickSetting { m, i -> m to i.next() } },
                     karmaAny = state.karma?.ssid == null && state.karma != null,
                     onKarmaAny = { toggleKarmaAny() },
+                    sortName = netOpsSort,
+                    onSort = { next ->
+                        netOpsSort = next
+                        recordAction("netops_order", next.lowercase())
+                    },
 
                     coTravelMinPlaces = coTravelMinPlaces,
                     onCoTravelPlaces = { n ->
@@ -2734,7 +2725,6 @@ private fun NetOpsFilterMenu(
     matchedCount: Int = 0,
     onMatchesFirst: () -> Unit = {},
     sort: MonitorNetOpsFilter.Sort = MonitorNetOpsFilter.Sort.NEWEST,
-    onSort: () -> Unit = {},
     coTravelMinPlaces: Int,
     onCoTravelPlaces: (Int) -> Unit,
     coTravelAlerts: Boolean,
@@ -2745,6 +2735,8 @@ private fun NetOpsFilterMenu(
     onKickMode: () -> Unit,
     karmaAny: Boolean = false,
     onKarmaAny: () -> Unit = {},
+    sortName: String = "NEWEST",
+    onSort: (String) -> Unit = {},
     kickIntensity: MonitorKickIntensity,
     onKickIntensity: () -> Unit,
     onSet: (Set<MonitorNetOpsFilter.Filter>) -> Unit,
@@ -2803,6 +2795,19 @@ private fun NetOpsFilterMenu(
                 }, "👣 ≥ $coTravelMinPlaces places")
                 // The 🔔 alert toggles moved to adapter Settings (user
                 // 2027-01-02: "to not overload" the burger; on by default).
+                HorizontalDivider()
+                MenuSection("Order")
+                // The three-state cycler (user 2027-01-02), same shape as
+                // the scan view's: Newest (composite) -> Strongest -> Latest.
+                MenuChip(false, {
+                    val order = listOf(MonitorNetOpsFilter.Sort.NEWEST, MonitorNetOpsFilter.Sort.STRONGEST, MonitorNetOpsFilter.Sort.LATEST)
+                    val cur = order.firstOrNull { it.name == sortName } ?: MonitorNetOpsFilter.Sort.NEWEST
+                    onSort(order[(order.indexOf(cur) + 1) % order.size].name)
+                }, when (sortName) {
+                    MonitorNetOpsFilter.Sort.STRONGEST.name -> "↕ Strongest first"
+                    MonitorNetOpsFilter.Sort.LATEST.name -> "↕ Latest first"
+                    else -> "↕ Newest first"
+                })
                 HorizontalDivider()
                 MenuSection("Kick")
                 // Cyclers, not toggles (the ⏱ pattern): the label carries

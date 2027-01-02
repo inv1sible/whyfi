@@ -1,5 +1,6 @@
 """Manual transfer of completed USB monitor missions."""
 import json
+import threading
 import re
 import uuid
 
@@ -203,6 +204,13 @@ def upload_monitor_mission(request):
     if log:
         mission.lucky_shots = parse_lucky_shots(mission.log)
         mission.save(update_fields=["lucky_shots"])
-    import_safely(mission, force=existing is not None)
+    # Import in the background (the karma bench: a 42 MB log's import
+    # outran gunicorn's sync worker — HTTP 500 at the phone, 2027-01-02).
+    # The response returns "importing"; the thread stores the real summary.
+    MonitorMission.objects.filter(pk=mission.pk).update(
+        import_summary={"status": "importing"})
+    threading.Thread(
+        target=import_safely, args=(mission, existing is not None), daemon=True,
+        name=f"mission-import-{mission.id}").start()
     mission.refresh_from_db()
     return Response(mission_data(mission), status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED)

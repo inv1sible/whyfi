@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -170,25 +171,20 @@ internal fun MissionView(
                     if (open && onClose != null && activeLogPath == null) OutlinedButton({ onClose() },
                         enabled = busy == null && continuingMissionId == null) { Text("Close mission") }
                     // Uploading needs a server; standalone, missions stay on the phone.
-                    // Open missions upload what they have so far; a closed one gets its PDF first.
+                    // BACKGROUND uploads (user 2027-01-02): the button only
+                    // queues the WorkManager chain — the screen can close, and
+                    // every mission uploads independently (the buttons are no
+                    // longer greyed while another runs; sequential is the
+                    // worker chains' own order). Progress rides the worker's
+                    // per-mission status flow.
+                    val uploadStates by MonitorUploadWorker.progress.collectAsState()
+                    val uploadState = uploadStates[id]
                     if (mission.log.isFile && settings.isConfigured) Button({
-                        busy = id
-                        scope.launch {
-                            messages = messages + (id to runCatching {
-                                if (!open) withContext(Dispatchers.IO) { MonitorMission.ensureReport(context, mission) }
-                                val metered = context.getSystemService(android.net.ConnectivityManager::class.java)
-                                    ?.isActiveNetworkMetered ?: true
-                                if (metered && mission.pcap?.isFile == true)
-                                    MonitorUploadWorker.enqueue(context, id, hasPcap = true) // PCAP follows on Wi‑Fi
-                                MonitorMissionUploader.upload(context, mission, settings.backendUrl.orEmpty(), settings.sensorToken.orEmpty(),
-                                    includePcap = !metered)
-                            }.getOrElse { "Upload preparation failed: ${it.message}" })
-                            busy = null
-                            onRefresh()
-                        }
-                    }, enabled = busy == null && continuingMissionId == null) {
+                        MonitorUploadWorker.enqueue(context, id, mission.pcap?.isFile == true)
+                        messages = messages + (id to "Queued — uploads run in the background; this screen can close.")
+                    }, enabled = busy != id && continuingMissionId == null) {
                         Text(when {
-                            busy == id -> "Preparing / uploading…"
+                            uploadState != null -> uploadState!!
                             open -> if (mission.uploaded) "Uploaded · upload again" else "Upload so far"
                             mission.uploaded -> "Upload again"
                             reportReady -> "Upload"

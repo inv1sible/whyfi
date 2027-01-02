@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okio.Okio
 import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -42,7 +43,8 @@ object MonitorMissionUploader {
         com.google.gson.JsonParser.parseString(text).asJsonObject.get("detail").asString.trim().take(200).takeIf { it.isNotEmpty() }
     }.getOrNull()
 
-    suspend fun upload(context: android.content.Context, mission: MonitorMission.Stored, backendUrl: String, token: String, includePcap: Boolean = true): String =
+    suspend fun upload(context: android.content.Context, mission: MonitorMission.Stored, backendUrl: String, token: String, includePcap: Boolean = true,
+                       onProgress: ((sent: Long, total: Long) -> Unit)? = null): String =
         withContext(Dispatchers.IO) {
             if (!mission.log.isFile) return@withContext "No mission log to upload."
             if (backendUrl.isBlank() || token.isBlank()) return@withContext "Configure backend URL and sensor token in Settings."
@@ -57,8 +59,17 @@ object MonitorMissionUploader {
                 val api = Retrofit.Builder().baseUrl(base).client(client)
                     .addConverterFactory(GsonConverterFactory.create())
                     .build().create(MonitorUploadApi::class.java)
-                fun part(name: String, file: java.io.File, fileName: String, mediaType: String) =
-                    MultipartBody.Part.createFormData(name, fileName, RequestBody.create(MediaType.parse(mediaType), file))
+                // A counting wrapper (user 2027-01-02: "a progress sign") —
+                // bytes actually handed to the sink, across all parts.
+                var sentHere = 0L
+                val totalBytes = listOfNotNull(mission.report.takeIf { it.isFile }, logCopy,
+                    mission.pcap?.takeIf { includePcap && it.isFile }).sumOf { it.length() }
+                fun part(name: String, file: java.io.File, fileName: String, mediaType: String): MultipartBody.Part =
+                    MultipartBody.Part.createFormData(name, fileName,
+                        ProgressBody(RequestBody.create(MediaType.parse(mediaType), file)) { n ->
+                            sentHere += n
+                            onProgress?.invoke(sentHere, totalBytes)
+                        })
                 val response = api.upload(
                     "Token $token",
                     RequestBody.create(MediaType.parse("text/plain"), mission.directory.name),
@@ -76,4 +87,21 @@ object MonitorMissionUploader {
                 logCopy.delete()
             }
         }
+    /** Wraps a body, reporting bytes as they are handed to the sink. */
+    private class ProgressBody(
+        private val plain: RequestBody,
+        private val onBytes: (Long) -> Unit,
+    ) : RequestBody() {
+        override fun contentType() = plain.contentType()
+        override fun contentLength() = plain.contentLength()
+        override fun writeTo(sink: okio.BufferedSink) {
+            val forward = object : okio.ForwardingSink(sink) {
+                override fun write(source: okio.Buffer, byteCount: Long) {
+                    super.write(source, byteCount)
+                    onBytes(byteCount)
+                }
+            }
+            plain.writeTo(Okio.buffer(forward))
+        }
+    }
 }
