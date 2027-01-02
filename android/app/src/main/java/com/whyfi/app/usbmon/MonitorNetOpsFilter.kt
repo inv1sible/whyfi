@@ -19,6 +19,11 @@ object MonitorNetOpsFilter {
         ACCESS_POINTS("APs"), UNASSOCIATED("Unassociated"), IOT("IoT"), CAMERAS("Cameras"),
         PHONES_LAPTOPS("Phones / laptops"), CLIENTS("Other clients"),
         THREATS("⚠ Threats"), CO_TRAVEL("👣 With me"),
+        /** 🧲 Clients the karma lure caught (user 2027-01-02). */
+        KARMA_CAUGHT("🧲 Caught"),
+        /** 🔑 Rows with crackable handshake evidence — caught clients and
+         *  any complete 4-way, ours or overheard. */
+        HANDSHAKES("🔑 Handshakes"),
     }
 
     val ALL: Set<Filter> = Filter.entries.toSet()
@@ -31,6 +36,8 @@ object MonitorNetOpsFilter {
         threatMacs: Set<String>,
         twinMacs: Set<String>,
         coTravelMacs: Set<String>,
+        karmaCaughtMacs: Set<String> = emptySet(),
+        keyMacs: Set<String> = emptySet(),
     ): Set<Filter> {
         val (device, guess) = row
         val out = LinkedHashSet<Filter>()
@@ -46,6 +53,8 @@ object MonitorNetOpsFilter {
         if (out.isEmpty()) out += Filter.CLIENTS
         if (device.mac in threatMacs || device.mac in twinMacs) out += Filter.THREATS
         if (device.mac in coTravelMacs) out += Filter.CO_TRAVEL
+        if (device.mac in karmaCaughtMacs) out += Filter.KARMA_CAUGHT
+        if (device.mac in keyMacs) out += Filter.HANDSHAKES
         return out
     }
 
@@ -57,8 +66,11 @@ object MonitorNetOpsFilter {
         threatMacs: Set<String>,
         twinMacs: Set<String>,
         coTravelMacs: Set<String>,
+        karmaCaughtMacs: Set<String> = emptySet(),
+        keyMacs: Set<String> = emptySet(),
     ): List<Pair<SniffedDevices.Device, SniffedDevices.Guess>> = rows.filter {
-        categories(it, threatMacs, twinMacs, coTravelMacs).any { c -> c in selected }
+        categories(it, threatMacs, twinMacs, coTravelMacs, karmaCaughtMacs, keyMacs)
+            .any { c -> c in selected }
     }
 
     /** The list's default order (what the old per-category tables did):

@@ -553,7 +553,14 @@ private fun MonitorWorkspace(
             }
         }
     }
-    val beginMonitor: () -> Unit = start@{
+    // 📍 The Start-time mission-center check (user 2027-01-02): more than
+    // an hour after the last start, and ≥100 m from this mission's center,
+    // offer a fresh mission — or continuing a former one standing right here.
+    var driftSuggestion by remember { mutableStateOf<MissionDrift.Suggestion?>(null) }
+    var driftChecked by rememberSaveable { mutableStateOf(false) }
+    var startAfterContinue by rememberSaveable { mutableStateOf(false) }
+
+    val startCapture: () -> Unit = start@{
         if (continuingMissionId != null) return@start
         val device = selectedDevice ?: run { showUsb = true; return@start }
         val currentService = service ?: return@start
@@ -585,6 +592,9 @@ private fun MonitorWorkspace(
                     } else try {
                         ScanForegroundService.start(context)
                         currentService.startMonitor(connection, describe(device), selectedChannels.sorted().toIntArray(), UsbMonitorNative.MAX_RUN_MS, recordPcap)
+                        // The drift check's hour starts here.
+                        settingsRepository.monitorLastStartAtMs = System.currentTimeMillis()
+                        driftChecked = false
                         showUsb = false
                     } catch (e: Exception) { connection.close(); throw e }
                 }
@@ -592,6 +602,48 @@ private fun MonitorWorkspace(
             finally { starting = false }
         }
     }
+    val beginMonitor: () -> Unit = start@{
+        if (continuingMissionId != null) return@start
+        val lastStart = settingsRepository.monitorLastStartAtMs
+        // Once per Start press, at most an hour apart (user 2027-01-02):
+        // the permission launcher re-invokes beginMonitor, and the re-run
+        // must go straight through.
+        if (driftChecked || System.currentTimeMillis() - lastStart <= MissionDrift.MIN_INTERVAL_MS) {
+            startCapture()
+            return@start
+        }
+        driftChecked = true
+        scope.launch {
+            try {
+                val fix = com.whyfi.app.scan.LocationSnapshot.lastKnown(context)
+                    ?.let { it.latitude to it.longitude }
+                val centers = withContext(Dispatchers.IO) {
+                    val active = missions.firstOrNull { it.directory.name == activeId }
+                    val activeCenter = active?.let { m ->
+                        MissionDrift.centerOf(
+                            MonitorEvidence.read(m.log).receiverFixes.map { it.lat to it.lng },
+                        )?.let { MissionDrift.Center(m.directory.name, m.name, it.first, it.second) }
+                    }
+                    val others = missions
+                        .filter { it.directory.name != activeId }
+                        .take(10)
+                        .mapNotNull { m ->
+                            MissionDrift.centerOf(
+                                MonitorEvidence.read(m.log).receiverFixes.map { it.lat to it.lng },
+                            )?.let { MissionDrift.Center(m.directory.name, m.name, it.first, it.second) }
+                        }
+                    activeCenter to others
+                }
+                val suggestion = MissionDrift.verdict(
+                    System.currentTimeMillis(), lastStart, fix, centers.first, centers.second,
+                )
+                if (suggestion == null) startCapture() else driftSuggestion = suggestion
+            } catch (e: Exception) {
+                startCapture()  // never block a start on the check itself
+            }
+        }
+    }
+
     var pendingStart by remember { mutableStateOf(false) }
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         locationPermissionRevision++
@@ -759,6 +811,14 @@ private fun MonitorWorkspace(
     fun replayKarmaSsids(): Map<String, String> =
         activeReplay?.log?.takeIf { it.isFile }?.readLines()?.let { LuckyShotUi.replayKarmaSsids(it) }
             ?: emptyMap()
+
+    // 🧲 The lure's catches (user 2027-01-02): the client-keyed map from the
+    // running state, or the replayed log's karma events. The caught SSID
+    // rides the status line — and MonitorSearch matches it, so searching the
+    // network name finds its catchers.
+    val karmaCaughtSsids = if (replaying) replayKarmaSsids() else state.karmaSsids
+    val karmaCaughtMacs = karmaCaughtSsids.keys
+    val deviceStatusWithCatches = deviceStatus + karmaCaughtSsids.mapValues { "🧲 ${it.value}" }
 
     fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
         // 🔑 Complete-handshake tap: the lucky shot. Reads the live
@@ -1299,10 +1359,17 @@ private fun MonitorWorkspace(
                     getOrPut(ap) { mutableListOf<Int>() }.add(mask)
                 }
             }
+            // 🔑 Rows with crackable evidence: a client's own complete 4-way
+            // or the AP's aggregated client evidence (user 2027-01-02).
+            val keyMacs = (if (replaying) replayDevices else displayDevices)
+                .filter { (d, _) -> if (d.isAp) LuckyShotUi.apKeyState(d, replayDevices.ifEmpty { displayDevices }) == LuckyShotUi.KeyState.COMPLETE
+                    else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE }
+                .map { it.first.mac }.toSet()
             val netOpsRows = MonitorNetOpsFilter.keep(
                 categoryDevices,
                 netOpsFilters,
                 threatNotes.keys, twinMacs, coTravelNotes.keys,
+                karmaCaughtMacs, keyMacs,
             ).filter { netOpsQuery.isBlank() || (it.first.mac + " " + SniffedDevices.displayName(it.first, it.second) +
                 " " + it.first.ssid + " " + it.first.probed.joinToString(" ") + " " + it.second.vendor.orEmpty())
                 .contains(netOpsQuery, ignoreCase = true) }
@@ -1419,6 +1486,7 @@ private fun MonitorWorkspace(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The filter menu (burger) left of the single search line.
                 NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
+                    karmaCaughtMacs = karmaCaughtMacs, keyMacs = keyMacs,
                     seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
                     kickMode = kickModeNow, onKickMode = { cycleKickSetting { m, i -> m.next() to i } },
                     kickIntensity = kickIntensityNow, onKickIntensity = { cycleKickSetting { m, i -> m to i.next() } },
@@ -1709,6 +1777,75 @@ private fun MonitorWorkspace(
             confirmButton = { TextButton({ showIconLegend = false }) { Text("OK") } },
         )
 
+        // 📍 The drift suggestion (user 2027-01-02): offered at Start when
+        // the receiver left the mission's area, or stands on a former
+        // mission's ground.
+        val closeCurrentMission: () -> Unit = {
+            recordAction("mission_closed", "")
+            val closedId = settingsRepository.activeMonitorMissionId
+            if (closedId != null && settingsRepository.monitorAutoUpload && settingsRepository.isConfigured) runCatching {
+                val dir = File(context.getExternalFilesDir(null), "monitor-missions/$closedId")
+                MonitorUploadWorker.enqueue(context, closedId, File(dir, "capture.pcap").isFile)
+            }
+            settingsRepository.activeMonitorMissionId = null
+            favorites = emptySet()
+            settingsRepository.monitorFavoriteMacs = emptySet()
+            showHiddenAps = false
+            recordedDevices = emptyList()
+            displayDevices = emptyList()
+            displayMatches = emptySet()
+            service?.clearFinishedMonitor()
+            missionRevision++
+        }
+        LaunchedEffect(continuingMissionId) {
+            // Continue-a-nearby-mission chosen in the drift dialog: once the
+            // continue settled, the capture starts right after.
+            if (continuingMissionId == null && startAfterContinue) {
+                startAfterContinue = false
+                startCapture()
+            }
+        }
+        if (driftSuggestion != null) AlertDialog(
+            onDismissRequest = { driftSuggestion = null },
+            title = { Text(when (val sug = driftSuggestion) {
+                is MissionDrift.Suggestion.NewMission -> "Moved away from this mission"
+                is MissionDrift.Suggestion.ContinueNearby -> "Near \"${sug.mission.name}\""
+                else -> "Mission area"
+            }) },
+            text = { Text(when (val sug = driftSuggestion) {
+                is MissionDrift.Suggestion.NewMission ->
+                    "You are about ${"%.0f".format(sug.distanceM)} m from this mission's center. Start a fresh mission here, or continue the current one?"
+                is MissionDrift.Suggestion.ContinueNearby ->
+                    "You are about ${"%.0f".format(sug.distanceM)} m from the center of mission \"${sug.mission.name}\". Continue it here, or keep the current mission?"
+                else -> ""
+            }) },
+            confirmButton = { TextButton({
+                val sug = driftSuggestion
+                driftSuggestion = null
+                when (sug) {
+                    is MissionDrift.Suggestion.NewMission -> { closeCurrentMission(); startCapture() }
+                    is MissionDrift.Suggestion.ContinueNearby -> {
+                        missions.firstOrNull { it.directory.name == sug.mission.id }?.let { m ->
+                            startAfterContinue = true
+                            continueMission(m)
+                        } ?: run { startCapture() }
+                    }
+                    else -> {}
+                }
+            }) { Text(when (driftSuggestion) {
+                is MissionDrift.Suggestion.NewMission -> "New mission"
+                is MissionDrift.Suggestion.ContinueNearby -> "Continue it"
+                else -> "OK"
+            }) } },
+            dismissButton = { TextButton({
+                driftSuggestion = null
+                startCapture()
+            }) { Text(when (driftSuggestion) {
+                is MissionDrift.Suggestion.NewMission -> "Continue current"
+                is MissionDrift.Suggestion.ContinueNearby -> "Keep current"
+                else -> "Cancel"
+            }) } })
+
         if (pendingReset) AlertDialog(onDismissRequest = { pendingReset = false; closingFromMissions = false },
             title = { Text(if (closingFromMissions) "Close this mission?" else "Start a fresh mission?") },
             text = { Text("This closes the current mission and clears favorites. Its PDF, log and PCAP remain saved in Missions" +
@@ -1717,21 +1854,7 @@ private fun MonitorWorkspace(
             confirmButton = { TextButton({
                 pendingReset = false
                 closingFromMissions = false
-                recordAction("mission_closed", "")
-                val closedId = settingsRepository.activeMonitorMissionId
-                if (closedId != null && settingsRepository.monitorAutoUpload && settingsRepository.isConfigured) runCatching {
-                    val dir = File(context.getExternalFilesDir(null), "monitor-missions/$closedId")
-                    MonitorUploadWorker.enqueue(context, closedId, File(dir, "capture.pcap").isFile)
-                }
-                settingsRepository.activeMonitorMissionId = null
-                favorites = emptySet()
-                settingsRepository.monitorFavoriteMacs = emptySet()
-                showHiddenAps = false
-                recordedDevices = emptyList()
-                displayDevices = emptyList()
-                displayMatches = emptySet()
-                service?.clearFinishedMonitor()
-                missionRevision++
+                closeCurrentMission()
             }) { Text(if (closingFromMissions) "Close mission" else "Reset") } },
             dismissButton = { TextButton({ pendingReset = false; closingFromMissions = false }) { Text("Cancel") } })
 
@@ -2530,6 +2653,8 @@ private fun NetOpsFilterMenu(
     threatMacs: Set<String>,
     twinMacs: Set<String>,
     coTravelMacs: Set<String>,
+    karmaCaughtMacs: Set<String> = emptySet(),
+    keyMacs: Set<String> = emptySet(),
     seenWithinMin: Int,
     onSeen: (Int) -> Unit,
     matchesFirst: Boolean = false,
@@ -2585,7 +2710,7 @@ private fun NetOpsFilterMenu(
                 MenuChip(showHiddenRows, onShowHiddenRows,
                     "🙈 Hidden devices (${hiddenCountForMenu})")
                 MonitorNetOpsFilter.Filter.entries.forEach { f ->
-                    val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs) }
+                    val count = allRows.count { r -> f in MonitorNetOpsFilter.categories(r, threatMacs, twinMacs, coTravelMacs, karmaCaughtMacs, keyMacs) }
                     MenuChip(f in selected,
                         { onSet(if (f in selected) selected - f else selected + f) },
                         "${f.label} ($count)")

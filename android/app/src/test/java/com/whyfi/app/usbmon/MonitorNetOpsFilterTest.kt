@@ -202,4 +202,29 @@ class MonitorNetOpsFilterTest {
             MonitorNetOpsFilter.defaultOrder(rows), setOf("bb:bb:bb:bb:bb:02"))
         assertEquals("bb:bb:bb:bb:bb:02", sorted.first().first.mac)
     }
+
+    /** 🧲 Caught and 🔑 Handshakes (user 2027-01-02): the lure's catchers
+     *  and any row with crackable evidence become filterable categories. */
+    @Test
+    fun caughtAndHandshakeFilters() {
+        fun client(mac: String) = row(kind = SniffedDevices.Kind.CLIENT, roles = SniffedDevices.ROLE_CLIENT,
+            probeRequests = 3, bssids = listOf("02:00:00:00:00:01"), mac = mac)
+        val catcher = client("06:00:00:00:00:02")  // a client the lure caught
+        val complete = client("06:00:00:00:00:03")  // a client with a full 4-way
+        val plain = client("06:00:00:00:00:04")
+        val caughtMacs = setOf("06:00:00:00:00:02")
+        val keyMacs = setOf("06:00:00:00:00:02", "06:00:00:00:00:03")
+        val cats = MonitorNetOpsFilter.categories(catcher, emptySet(), emptySet(), emptySet(), caughtMacs, keyMacs)
+        org.junit.Assert.assertTrue(MonitorNetOpsFilter.Filter.KARMA_CAUGHT in cats)
+        org.junit.Assert.assertTrue(MonitorNetOpsFilter.Filter.HANDSHAKES in cats)
+        val cats2 = MonitorNetOpsFilter.categories(complete, emptySet(), emptySet(), emptySet(), caughtMacs, keyMacs)
+        org.junit.Assert.assertTrue(MonitorNetOpsFilter.Filter.HANDSHAKES in cats2)
+        org.junit.Assert.assertTrue(MonitorNetOpsFilter.Filter.KARMA_CAUGHT !in cats2)
+        val cats3 = MonitorNetOpsFilter.categories(plain, emptySet(), emptySet(), emptySet(), caughtMacs, keyMacs)
+        org.junit.Assert.assertTrue(MonitorNetOpsFilter.Filter.HANDSHAKES !in cats3)
+        // Union semantics: the catcher stays in other focuses (union of categories).
+        val kept = MonitorNetOpsFilter.keep(listOf(catcher, plain), setOf(MonitorNetOpsFilter.Filter.KARMA_CAUGHT),
+            emptySet(), emptySet(), emptySet(), caughtMacs, keyMacs)
+        assertEquals(listOf(catcher), kept)
+    }
 }

@@ -239,6 +239,13 @@ class SettingsRepository(context: Context) {
         get() = prefs.getString("active_monitor_mission_id", null)
         set(value) = prefs.edit { putString("active_monitor_mission_id", value) }
 
+    /** The last monitor Start that actually began a capture (epoch ms) — the
+     *  mission-center drift check fires at most an hour apart (user
+     *  2027-01-02). */
+    var monitorLastStartAtMs: Long
+        get() = prefs.getLong("monitor_last_start_at_ms", 0L)
+        set(value) = prefs.edit { putLong("monitor_last_start_at_ms", value) }
+
     /** How much storage recordings may use (RecordingStore / StoragePolicy):
      * uploaded recordings are removed first; never-uploaded ones never
      * automatically. The key keeps its old "outbox" name so a saved value survives. */
