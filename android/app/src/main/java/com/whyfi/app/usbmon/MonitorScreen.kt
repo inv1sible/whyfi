@@ -849,6 +849,20 @@ private fun MonitorWorkspace(
         else -> logCatches.orEmpty()
     }
     val karmaCaughtMacs = karmaCaughtSsids.keys
+    /** The Key column's notes (user 2027-01-03): the lured network on
+     *  caught rows, the AP's network on other complete keys. */
+    val netOpsKeyNotes = remember(karmaCaughtSsids, replaying, displayDevices, replayDevices) {
+        val rows = if (replaying) replayDevices else displayDevices
+        val apSsidByMac = rows
+            .filter { it.first.isAp && it.first.ssid.isNotBlank() }
+            .associate { it.first.mac to it.first.ssid }
+        karmaCaughtSsids.mapValues { "🧲 ${it.value}" } + rows
+            .filter { (d, _) -> d.mac !in karmaCaughtSsids &&
+                (if (d.isAp) LuckyShotUi.apKeyState(d, rows) == LuckyShotUi.KeyState.COMPLETE
+                    else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE) }
+            .associate { (d, _) -> d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids)}" }
+            .filterValues { it != "🔑 " }
+    }
     // 🔑 Non-caught keys name their network too (user 2027-01-02: "missing
     // SSIDs to keys"): the AP row's SSID of the first complete pair; a caught
     // client always takes the lured network. Remembered — the per-AP key
@@ -1250,32 +1264,49 @@ private fun MonitorWorkspace(
             // the filter menu (burger) left of the single search line, below
             // the list.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                LiveFilterMenu(
-                    seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
-                    matchesFirst = matchesFirst, matchedCount = matchedMacs.size,
-                    onMatchesFirst = {
+                // Two labeled menus (user 2027-01-03): Filter (the kinds)
+                // and Options (time, order, view) — replacing the burger.
+                MenuButton("Filter") {
+                    SniffedDevices.Kind.entries.forEach { kind ->
+                        MenuChip(kind in focusedKinds, {
+                            focusedKinds = if (kind in focusedKinds) focusedKinds - kind else focusedKinds + kind
+                            if (!replaying) recordAction("filter_focus", focusedKinds.joinToString(",") { it.name })
+                        }, "${kindIcon(kind)} ${kind.label}")
+                    }
+                }
+                MenuButton("Options") {
+                    MenuSection("Time")
+                    MenuChip(seenWithinMin != 0, {
+                        val options = MonitorAgeFilter.OPTIONS
+                        setSeenWithin(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
+                    }, if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time")
+                    HorizontalDivider()
+                    MenuSection("Order")
+                    MenuChip(matchesFirst, {
                         focusedKinds = emptySet(); matchesFirst = !matchesFirst
                         recordAction("matches_first", matchesFirst.toString())
-                    },
-                    showHiddenAps = showHiddenAps, hiddenCount = resolvedHiddenAps.size,
-                    onHiddenAps = { focusedKinds = emptySet(); showHiddenAps = !showHiddenAps },
-                    hideNoise = hideNoise, noiseCount = noiseCount,
-                    onHideNoise = {
+                    }, "Known first (${matchedMacs.size})")
+                    // The three-state rotating cycler (user 2027-01-02).
+                    MenuChip(false, {
+                        val order = listOf(NearbySort.NEWEST, NearbySort.RSSI, NearbySort.LAST_SEEN)
+                        val cur = order.firstOrNull { it.name == sortName } ?: NearbySort.NEWEST
+                        sortName = order[(order.indexOf(cur) + 1) % order.size].name
+                        recordAction("nearby_sort", sortName)
+                    }, when (sortName) {
+                        NearbySort.RSSI.name -> "↕ Strongest first"
+                        NearbySort.LAST_SEEN.name -> "↕ Latest first"
+                        else -> "↕ Newest first"
+                    })
+                    HorizontalDivider()
+                    MenuSection("View")
+                    MenuChip(showHiddenAps, { focusedKinds = emptySet(); showHiddenAps = !showHiddenAps },
+                        "⊘ Hidden APs (${resolvedHiddenAps.size})")
+                    MenuChip(hideNoise, {
                         hideNoise = !hideNoise
                         settingsRepository.monitorHideNoise = hideNoise
                         recordAction("noise_filter", if (hideNoise) "on" else "off")
-                    },
-                    sortName = sortName,
-                    onSort = { next ->
-                        sortName = next
-                        recordAction("nearby_sort", sortName)
-                    },
-                    focusedKinds = focusedKinds,
-                    onKind = { kind ->
-                        focusedKinds = if (kind in focusedKinds) focusedKinds - kind else focusedKinds + kind
-                        if (!replaying) recordAction("filter_focus", focusedKinds.joinToString(",") { it.name })
-                    },
-                )
+                    }, "Hide noise ($noiseCount)")
+                }
                 OutlinedTextField(searchQuery, { searchQuery = it }, Modifier.weight(1f),
                     placeholder = { Text("Search ${nearbyDevices.size} devices…") }, singleLine = true)
             }
@@ -1439,6 +1470,7 @@ private fun MonitorWorkspace(
                 // (bench round 2026-12-22: "not able to execute a kick").
                 kickEnabled = state.running,
                 showIcons = !netOpsIconsCollapsed,
+                keyNotes = netOpsKeyNotes,
                 Modifier.weight(1f).padding(12.dp),
                 referenceMs = replayReferenceMs.takeIf { replaying },
                 matches = if (replaying) emptySet() else matchedMacs, matchesFirst = matchesFirst,
@@ -1521,62 +1553,57 @@ private fun MonitorWorkspace(
             // cycler, same as the scan view). Column headers still sort their
             // own column on top of the burger's base order.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The icon-column collapse toggle (user 2027-01-02) — a
-                // small button at the very left, above the six icons. A
-                // tonal chip, not a bare glyph (the user could not find it:
-                // "the hide icon columns is also missing, not?").
-                Surface(
-                    color = if (netOpsIconsCollapsed) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
-                    else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.clickable { netOpsIconsCollapsed = !netOpsIconsCollapsed },
-                ) {
-                    Text(
-                        if (netOpsIconsCollapsed) "» icons" else "« icons",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .semantics { contentDescription = if (netOpsIconsCollapsed) "Show the row icons" else "Hide the row icons" },
-                    )
+                // Three labeled menus (user 2027-01-03): Filter (the
+                // categories), Action (icons, kick, lure) and Options (time,
+                // with me, order) — replacing the burger and the « icons chip.
+                MenuButton("Filter") {
+                    MonitorNetOpsFilter.Filter.entries.forEach { f ->
+                        val count = categoryDevices.count { r -> f in MonitorNetOpsFilter.categories(r, threatNotes.keys, twinMacs, coTravelNotes.keys, karmaCaughtMacs, keyMacs) }
+                        MenuChip(f in netOpsFilters,
+                            { netOpsFilters = if (f in netOpsFilters) netOpsFilters - f else netOpsFilters + f
+                              if (!replaying) recordAction("netops_filters", netOpsFilters.joinToString(",") { it.name }) },
+                            "${f.label} ($count)")
+                    }
                 }
-                // The filter menu (burger) left of the single search line.
-                NetOpsFilterMenu(netOpsFilters, categoryDevices, threatNotes.keys, twinMacs, coTravelNotes.keys,
-                    karmaCaughtMacs = karmaCaughtMacs, keyMacs = keyMacs,
-                    seenWithinMin = seenWithinMin, onSeen = setSeenWithin,
-                    kickMode = kickModeNow, onKickMode = { cycleKickSetting { m, i -> m.next() to i } },
-                    kickIntensity = kickIntensityNow, onKickIntensity = { cycleKickSetting { m, i -> m to i.next() } },
-                    karmaAny = state.karma?.ssid == null && state.karma != null,
-                    onKarmaAny = { toggleKarmaAny() },
-                    sortName = netOpsSort,
-                    onSort = { next ->
-                        netOpsSort = next
-                        recordAction("netops_order", next.lowercase())
-                    },
-
-                    coTravelMinPlaces = coTravelMinPlaces,
-                    onCoTravelPlaces = { n ->
-                        coTravelMinPlaces = n
-                        settingsRepository.monitorCoTravelMinPlaces = n
-                        if (!replaying) recordAction("co_travel_threshold", n.toString())
-                    },
-                    coTravelAlerts = coTravelAlerts,
-                    onCoTravelAlerts = {
-                        coTravelAlerts = !coTravelAlerts
-                        settingsRepository.monitorCoTravelAlerts = coTravelAlerts
-                        if (!replaying) recordAction("co_travel_alerts", if (coTravelAlerts) "on" else "off")
-                    },
-                    threatsAlerts = threatsAlerts,
-                    onThreatsAlerts = {
-                        threatsAlerts = !threatsAlerts
-                        settingsRepository.monitorThreatsAlerts = threatsAlerts
-                        if (!replaying) recordAction("threat_alerts", if (threatsAlerts) "on" else "off")
-                    },
-                    onSet = { filters ->
-                        netOpsFilters = filters
-                        settingsRepository.monitorNetOpsFilters = filters.map { it.name }.toSet()
-                        if (!replaying) recordAction("netops_filters", filters.joinToString(",") { it.name })
+                MenuButton("Action") {
+                    MenuChip(netOpsIconsCollapsed, { netOpsIconsCollapsed = !netOpsIconsCollapsed },
+                        if (netOpsIconsCollapsed) "Show action icons" else "Hide action icons")
+                    HorizontalDivider()
+                    MenuSection("Kick")
+                    MenuChip(false, { cycleKickSetting { m, i -> m.next() to i } }, "⚡ Kick: ${kickModeNow.label}")
+                    MenuChip(false, { cycleKickSetting { m, i -> m to i.next() } }, "⚡ Intensity: ${kickIntensityNow.label}")
+                    HorizontalDivider()
+                    MenuSection("Lure")
+                    MenuChip(state.karma?.ssid == null && state.karma != null, { toggleKarmaAny() },
+                        if (state.karma?.ssid == null && state.karma != null) "🧲 Any probe — running, tap to stop" else "🧲 Any probe")
+                }
+                MenuButton("Options") {
+                    MenuSection("Time")
+                    MenuChip(seenWithinMin != 0, {
+                        val options = MonitorAgeFilter.OPTIONS
+                        setSeenWithin(options[(options.indexOf(seenWithinMin) + 1).mod(options.size)])
+                    }, if (seenWithinMin != 0) "⏱ ${MonitorAgeFilter.label(seenWithinMin)}" else "⏱ Any time")
+                    HorizontalDivider()
+                    MenuSection("With me")
+                    MenuChip(false, {
+                        val options = MonitorCoTravel.PLACE_OPTIONS
+                        coTravelMinPlaces = options[(options.indexOf(coTravelMinPlaces) + 1).mod(options.size)]
+                        settingsRepository.monitorCoTravelMinPlaces = coTravelMinPlaces
+                        if (!replaying) recordAction("co_travel_threshold", coTravelMinPlaces.toString())
+                    }, "👣 ≥ $coTravelMinPlaces places")
+                    HorizontalDivider()
+                    MenuSection("Order")
+                    MenuChip(false, {
+                        val order = listOf(MonitorNetOpsFilter.Sort.NEWEST, MonitorNetOpsFilter.Sort.STRONGEST, MonitorNetOpsFilter.Sort.LATEST)
+                        val cur = order.firstOrNull { it.name == netOpsSort } ?: MonitorNetOpsFilter.Sort.NEWEST
+                        netOpsSort = order[(order.indexOf(cur) + 1) % order.size].name
+                        recordAction("netops_order", netOpsSort.lowercase())
+                    }, when (netOpsSort) {
+                        MonitorNetOpsFilter.Sort.STRONGEST.name -> "↕ Strongest first"
+                        MonitorNetOpsFilter.Sort.LATEST.name -> "↕ Latest first"
+                        else -> "↕ Newest first"
                     })
+                }
                 OutlinedTextField(netOpsQuery, { netOpsQuery = it }, Modifier.weight(1f),
                     placeholder = { Text("Search ${netOpsRows.size} devices…") }, singleLine = true)
             }
@@ -2545,6 +2572,8 @@ private fun NetOpsTable(
     kickEnabled: Boolean,
     /** The leading icon column collapsed (user 2027-01-02). */
     showIcons: Boolean = true,
+    /** The Key column's notes: mac -> "🧲 <lured ssid>" / "🔑 <key ssid>". */
+    keyNotes: Map<String, String> = emptyMap(),
     modifier: Modifier,
     referenceMs: Long? = null,
     matches: Set<String> = emptySet(),
@@ -2604,6 +2633,9 @@ private fun NetOpsTable(
                 TableColumn("RSSI", 70.dp),
                 TableColumn("Channel", 80.dp),
                 TableColumn("Security", 170.dp),
+                // The key column (user 2027-01-03): names the network a
+                // lured pair was caught for, or a spotted key belongs to.
+                TableColumn("Key", 150.dp),
                 TableColumn("WPS", 180.dp),
                 TableColumn("First seen", 110.dp),
                 TableColumn("Activity", 190.dp),
@@ -2677,6 +2709,13 @@ private fun NetOpsTable(
                                 onClick = if (complete) ({ onLuckyShot(row) }) else ({ onHarvest(row) }),
                             ))
                         }
+                        // 🧲 The magnet: lucky shoot THIS pair's password
+                        // (user 2027-01-03) — on every row with complete
+                        // key evidence, caught or overheard.
+                        if (keyState == LuckyShotUi.KeyState.COMPLETE) add(LeadingIcon(
+                            "Lucky shoot this pair's password",
+                            glyph = "🧲", alpha = 1f,
+                            onClick = { onLuckyShot(row) }))
                         // 🪄 on EVERY live row (user 2026-12-31: all icons,
                         // consistent order) — greyed unless this is a
                         // WPS-eligible AP with a capture running.
@@ -2700,21 +2739,19 @@ private fun NetOpsTable(
                     // sort right): times by zero-padded epoch, RSSI by
                     // positive-padded dBm, channels zero-padded, text as-is.
                     boldCells = if (device.mac in favorites) setOf(0) else emptySet(),
-                    sortKeys = List(12) { i -> when (i) {
+                    sortKeys = List(13) { i -> when (i) {
                         // "Last seen": always numeric (the empty fallback
                         // mixed with display text broke the order — user
                         // 2026-12-31). Unknown = 0, sorts first.
                         2 -> "%013d".format(seen[device.mac]?.lastMs ?: 0L)
-                        // "History" (deviceStatus text)
-                        4 -> ""
                         // "RSSI"
                         5 -> device.bestRssi?.let { "%04d".format(1000 + it) } ?: ""
                         // "Channel"
                         6 -> device.channels.minOrNull()?.let { "%03d".format(it) } ?: ""
-                        // "First seen"
-                        9 -> seen[device.mac]?.let { "%013d".format(it.firstMs) } ?: ""
-                        // "Activity"
-                        10 -> ""
+                        // "Key" (text): the lured/key network name
+                        8 -> keyNotes[device.mac].orEmpty()
+                        // "First seen" (numeric, zero-padded)
+                        10 -> seen[device.mac]?.let { "%013d".format(it.firstMs) } ?: ""
                         else -> ""
                     } },
                     cells = listOf(
@@ -2734,6 +2771,7 @@ private fun NetOpsTable(
                         device.bestRssi?.let { "$it dBm" } ?: "—",
                         device.channels.joinToString().ifBlank { "—" },
                         device.securityDetails.ifBlank { "—" },
+                        keyNotes[device.mac].orEmpty().ifBlank { "—" },
                         device.wpsDetails.ifBlank { "—" },
                         seen[device.mac]?.let { wall(it.firstMs) } ?: "—",
                         (SniffedDevices.activity(device).ifBlank { guess.kind.label } +
@@ -2754,6 +2792,26 @@ private fun NetOpsTable(
  * bar. Multi-select union (see [MonitorNetOpsFilter]); every entry toggles
  * without closing — the menu closes only on the burger or a tap outside
  * (user, 2026-12-22). */
+/** A labeled menu button (user 2027-01-03: "a filter button instead of
+ *  the burger menu") — a tonal chip with its name, opening a dropdown. */
+@Composable
+private fun MenuButton(label: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.clickable { open = !open },
+        ) {
+            Text("$label ▾", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    .semantics { contentDescription = "$label menu" })
+        }
+        DropdownMenu(open, { open = false }) { MenuColumn { content() } }
+    }
+}
+
 @Composable
 private fun NetOpsFilterMenu(
     selected: Set<MonitorNetOpsFilter.Filter>,

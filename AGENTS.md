@@ -253,12 +253,20 @@ credentials, or publish secrets.
   immediately (`LuckyShotUi.saeAp`) and the no-luck dialog explains it
   again with the hashcat-22000 line still offered. Keep both hints if
   the lucky-shot UI changes.
-- **The scan view's Order section** (maintainer 2027-01-02): "Known
-  first (N)" plus ONE three-state rotating cycler — Newest (composite
-  default: newest hearing, then strongest, then MAC) → Strongest →
-  Latest — never per-option chips. The burger stays lean: the 🔔
-  With-me/Threat alert toggles live in adapter Settings (on by default),
-  not the burger.
+- **The menus are labeled buttons** (maintainer 2027-01-03): the burger
+  is gone. Net ops: **Filter** (categories), **Action** (hide action
+  icons, kick mode/intensity, any-probe lure), **Options** (time,
+  with me, order). The scan view: **Filter** (kinds) and **Options**
+  (time, order, view). Keep the three-menu split when adding entries.
+- **The scan view's Order** (maintainer 2027-01-02): "Known first (N)"
+  plus ONE three-state rotating cycler — Newest (composite default:
+  newest hearing, then strongest, then MAC) → Strongest → Latest —
+  never per-option chips. The 🔔 With-me/Threat alert toggles live in
+  adapter Settings (on by default), not the menus.
+- **The Net ops table carries a Key column** (maintainer 2027-01-03):
+  "🧲 \<lured ssid\>" on caught rows, "🔑 \<ap ssid\>" on other complete
+  keys — and the row action column shows 🧲 (lucky shoot this pair) on
+  every row with complete key evidence.
 - **Caught/key rows name their network** (maintainer 2027-01-02): a
   lured client carries "🧲 <ssid>" and any other complete-key row
   "🔑 <ssid>" on the status line (live and replay), and the search line
