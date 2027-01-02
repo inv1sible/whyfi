@@ -46,6 +46,9 @@ class MonitorUploadWorker(context: Context, params: WorkerParameters) : Coroutin
             if (total > 0) set("uploading $what… ${mb(sent)} of ${mb(total)} (${100 * sent / total}%)")
         }
         MonitorMission.append(files, "upload_phase", if (message.startsWith("Uploaded")) "done $what" else "failed $what: ${message.take(120)}")
+        // The marker must cover this final append (security review 16) or
+        // the mission reads "new data since" and re-uploads itself.
+        if (message.startsWith("Uploaded")) MonitorMission.markUploaded(mission)
         return when {
             message.startsWith("Uploaded") -> { clear(id); Result.success() }
             message.contains("HTTP 4") && !message.contains("HTTP 408") && !message.contains("HTTP 429") -> { set(message); Result.failure() }

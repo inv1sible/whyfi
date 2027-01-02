@@ -120,7 +120,7 @@ internal fun MissionView(
                     }
                     LaunchedEffect(mission.directory.name, mission.modifiedMs) {
                         if (caughtSsids == null) caughtSsids = withContext(Dispatchers.IO) {
-                            runCatching { LuckyShotUi.replayKarmaSsids(mission.log.readLines()) }.getOrDefault(emptyMap())
+                            runCatching { mission.log.useLines { LuckyShotUi.replayKarmaSsids(it) } }.getOrDefault(emptyMap())
                         }
                     }
                     caughtSsids?.takeIf { it.isNotEmpty() }?.let { caught ->
