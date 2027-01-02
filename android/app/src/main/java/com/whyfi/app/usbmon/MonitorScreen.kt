@@ -558,10 +558,13 @@ private fun MonitorWorkspace(
     // offer a fresh mission — or continuing a former one standing right here.
     var driftSuggestion by remember { mutableStateOf<MissionDrift.Suggestion?>(null) }
     var driftChecked by rememberSaveable { mutableStateOf(false) }
+    /** The async check window: the Start button must not fire a second
+     *  beginMonitor into it (security review 11 — the double-tap race). */
+    var driftChecking by remember { mutableStateOf(false) }
     var startAfterContinue by rememberSaveable { mutableStateOf(false) }
 
     val startCapture: () -> Unit = start@{
-        if (continuingMissionId != null) return@start
+        if (continuingMissionId != null || starting || driftChecking) return@start
         val device = selectedDevice ?: run { showUsb = true; return@start }
         val currentService = service ?: return@start
         val selectedChannels = if (allMode) allChannels else channels
@@ -604,6 +607,7 @@ private fun MonitorWorkspace(
     }
     val beginMonitor: () -> Unit = start@{
         if (continuingMissionId != null) return@start
+        if (starting || driftChecking) return@start
         val lastStart = settingsRepository.monitorLastStartAtMs
         // Once per Start press, at most an hour apart (user 2027-01-02):
         // the permission launcher re-invokes beginMonitor, and the re-run
@@ -613,6 +617,7 @@ private fun MonitorWorkspace(
             return@start
         }
         driftChecked = true
+        driftChecking = true
         scope.launch {
             try {
                 val fix = com.whyfi.app.scan.LocationSnapshot.lastKnown(context)
@@ -637,9 +642,13 @@ private fun MonitorWorkspace(
                 val suggestion = MissionDrift.verdict(
                     System.currentTimeMillis(), lastStart, fix, centers.first, centers.second,
                 )
-                if (suggestion == null) startCapture() else driftSuggestion = suggestion
+                if (suggestion == null) { driftChecking = false; startCapture() }
+                else driftSuggestion = suggestion
             } catch (e: Exception) {
+                driftChecking = false
                 startCapture()  // never block a start on the check itself
+            } finally {
+                driftChecking = false  // belt and braces for the dialog path
             }
         }
     }
