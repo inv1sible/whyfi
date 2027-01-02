@@ -850,7 +850,7 @@ class ScanForegroundService : Service() {
         // and how many catches it found — no more guessing from here.
         MonitorMission.append(mission, "karma_rehydrated",
             "count=${karmaCatches.size}" + if (karmaCatches.isEmpty()) "" else
-                " ssids=${karmaCatches.values.distinct().joinToString(",")}")
+                " ssids=${karmaCatches.values.distinct().joinToString(",") { MonitorMission.escapeField(it) }}")
         updateNotification(AdapterStatus.notification(channels.toList(), 0))
         var lastNotificationMs = SystemClock.elapsedRealtime()
         serviceScope.launch {
