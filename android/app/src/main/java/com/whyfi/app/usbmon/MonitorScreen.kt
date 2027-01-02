@@ -856,12 +856,11 @@ private fun MonitorWorkspace(
         val apSsidByMac = rows
             .filter { it.first.isAp && it.first.ssid.isNotBlank() }
             .associate { it.first.mac to it.first.ssid }
-        karmaCaughtSsids.mapValues { "🧲 ${it.value}" } + rows
+        karmaCaughtSsids.mapValues { "🧲 ${it.value.ifBlank { "not recoverable" }}" } + rows
             .filter { (d, _) -> d.mac !in karmaCaughtSsids &&
                 (if (d.isAp) LuckyShotUi.apKeyState(d, rows) == LuckyShotUi.KeyState.COMPLETE
                     else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE) }
-            .associate { (d, _) -> d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids)}" }
-            .filterValues { it != "🔑 " }
+            .associate { (d, _) -> d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids).ifBlank { "not recoverable" }}" }
     }
     // 🔑 Non-caught keys name their network too (user 2027-01-02: "missing
     // SSIDs to keys"): the AP row's SSID of the first complete pair; a caught
@@ -874,14 +873,13 @@ private fun MonitorWorkspace(
             .filter { it.first.isAp && it.first.ssid.isNotBlank() }
             .associate { it.first.mac to it.first.ssid }
         deviceStatus +
-            karmaCaughtSsids.mapValues { "🧲 ${it.value}" } +
+            karmaCaughtSsids.mapValues { "🧲 ${it.value.ifBlank { "not recoverable" }}" } +
             rows
                 .filter { (d, _) -> d.mac !in karmaCaughtSsids &&
                     (if (d.isAp) LuckyShotUi.apKeyState(d, rows) == LuckyShotUi.KeyState.COMPLETE
                         else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE) }
                 .associate { (d, _) ->
-                    d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids)}" }
-                .filterValues { it != "🔑 " }
+                    d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids).ifBlank { "not recoverable" }}" }
     }
 
     fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
@@ -1266,7 +1264,7 @@ private fun MonitorWorkspace(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Two labeled menus (user 2027-01-03): Filter (the kinds)
                 // and Options (time, order, view) — replacing the burger.
-                MenuButton("Filter") {
+                MenuButton("▽", "Filter") {
                     SniffedDevices.Kind.entries.forEach { kind ->
                         MenuChip(kind in focusedKinds, {
                             focusedKinds = if (kind in focusedKinds) focusedKinds - kind else focusedKinds + kind
@@ -1274,7 +1272,7 @@ private fun MonitorWorkspace(
                         }, "${kindIcon(kind)} ${kind.label}")
                     }
                 }
-                MenuButton("Options") {
+                MenuButton("⚙", "Options") {
                     MenuSection("Time")
                     MenuChip(seenWithinMin != 0, {
                         val options = MonitorAgeFilter.OPTIONS
@@ -1556,7 +1554,7 @@ private fun MonitorWorkspace(
                 // Three labeled menus (user 2027-01-03): Filter (the
                 // categories), Action (icons, kick, lure) and Options (time,
                 // with me, order) — replacing the burger and the « icons chip.
-                MenuButton("Filter") {
+                MenuButton("▽", "Filter") {
                     MonitorNetOpsFilter.Filter.entries.forEach { f ->
                         val count = categoryDevices.count { r -> f in MonitorNetOpsFilter.categories(r, threatNotes.keys, twinMacs, coTravelNotes.keys, karmaCaughtMacs, keyMacs) }
                         MenuChip(f in netOpsFilters,
@@ -1565,7 +1563,7 @@ private fun MonitorWorkspace(
                             "${f.label} ($count)")
                     }
                 }
-                MenuButton("Action") {
+                MenuButton("⚒", "Action") {
                     MenuChip(netOpsIconsCollapsed, { netOpsIconsCollapsed = !netOpsIconsCollapsed },
                         if (netOpsIconsCollapsed) "Show action icons" else "Hide action icons")
                     HorizontalDivider()
@@ -1577,7 +1575,7 @@ private fun MonitorWorkspace(
                     MenuChip(state.karma?.ssid == null && state.karma != null, { toggleKarmaAny() },
                         if (state.karma?.ssid == null && state.karma != null) "🧲 Any probe — running, tap to stop" else "🧲 Any probe")
                 }
-                MenuButton("Options") {
+                MenuButton("⚙", "Options") {
                     MenuSection("Time")
                     MenuChip(seenWithinMin != 0, {
                         val options = MonitorAgeFilter.OPTIONS
@@ -2743,13 +2741,13 @@ private fun NetOpsTable(
                         // "Last seen": always numeric (the empty fallback
                         // mixed with display text broke the order — user
                         // 2026-12-31). Unknown = 0, sorts first.
-                        2 -> "%013d".format(seen[device.mac]?.lastMs ?: 0L)
+                        3 -> "%013d".format(seen[device.mac]?.lastMs ?: 0L)
                         // "RSSI"
-                        5 -> device.bestRssi?.let { "%04d".format(1000 + it) } ?: ""
+                        6 -> device.bestRssi?.let { "%04d".format(1000 + it) } ?: ""
                         // "Channel"
-                        6 -> device.channels.minOrNull()?.let { "%03d".format(it) } ?: ""
+                        7 -> device.channels.minOrNull()?.let { "%03d".format(it) } ?: ""
                         // "Key" (text): the lured/key network name
-                        8 -> keyNotes[device.mac].orEmpty()
+                        1 -> keyNotes[device.mac].orEmpty()
                         // "First seen" (numeric, zero-padded)
                         10 -> seen[device.mac]?.let { "%013d".format(it.firstMs) } ?: ""
                         else -> ""
@@ -2762,6 +2760,8 @@ private fun NetOpsTable(
                         // is the visible distinction, the pin the structural
                         // one.
                         SniffedDevices.displayName(device, guess),
+                        // Blank, not a dash, when empty (user 2027-01-03).
+                        keyNotes[device.mac].orEmpty(),
                         device.mac,
                         seen[device.mac]?.let { "${wall(it.lastMs)} · ${MonitorSeenClock.ago((nowWallMs - it.lastMs).coerceAtLeast(0))}" }
                             ?: if (deviceStatus[device.mac] == "Recorded") "Recorded"
@@ -2771,7 +2771,6 @@ private fun NetOpsTable(
                         device.bestRssi?.let { "$it dBm" } ?: "—",
                         device.channels.joinToString().ifBlank { "—" },
                         device.securityDetails.ifBlank { "—" },
-                        keyNotes[device.mac].orEmpty().ifBlank { "—" },
                         device.wpsDetails.ifBlank { "—" },
                         seen[device.mac]?.let { wall(it.firstMs) } ?: "—",
                         (SniffedDevices.activity(device).ifBlank { guess.kind.label } +
@@ -2795,7 +2794,7 @@ private fun NetOpsTable(
 /** A labeled menu button (user 2027-01-03: "a filter button instead of
  *  the burger menu") — a tonal chip with its name, opening a dropdown. */
 @Composable
-private fun MenuButton(label: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun MenuButton(icon: String, label: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Surface(
@@ -2803,9 +2802,11 @@ private fun MenuButton(label: String, content: @Composable androidx.compose.foun
             shape = MaterialTheme.shapes.small,
             modifier = Modifier.clickable { open = !open },
         ) {
-            Text("$label ▾", style = MaterialTheme.typography.labelMedium,
+            // An ICON, not text (user 2027-01-03: "icons instead of the
+            // texts in the menus") — the label rides semantics.
+            Text(icon, style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     .semantics { contentDescription = "$label menu" })
         }
         DropdownMenu(open, { open = false }) { MenuColumn { content() } }
