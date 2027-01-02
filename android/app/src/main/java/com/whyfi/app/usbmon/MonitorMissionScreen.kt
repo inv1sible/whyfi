@@ -123,6 +123,34 @@ internal fun MissionView(
                             runCatching { mission.log.useLines { LuckyShotUi.replayKarmaSsids(it) } }.getOrDefault(emptyMap())
                         }
                     }
+                    // 🔑 Found passwords, stated from the mission's own log
+                    // (user 2027-01-03: "a keys found hint in the mission tab") —
+                    // the clear text already rides the local report (the
+                    // upload variant scrubs it by design).
+                    var foundPsks by remember(mission.directory.name, mission.modifiedMs) {
+                        mutableStateOf<List<String>?>(null)
+                    }
+                    LaunchedEffect(mission.directory.name, mission.modifiedMs) {
+                        if (foundPsks == null) foundPsks = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val psks = LinkedHashMap<String, String>()
+                                mission.log.useLines { lines ->
+                                    for (line in lines) {
+                                        if (!line.contains("\"event\":\"luckyshot\"") || !line.contains("result=found")) continue
+                                        val det = LuckyShotUi.jsonStringField(line, "details") ?: continue
+                                        val ssid = Regex("ssid=([^ ]*)").find(det)?.groupValues?.get(1) ?: "?"
+                                        val psk = Regex("psk=(.*)$").find(det)?.groupValues?.get(1) ?: continue
+                                        psks[MonitorMission.unescapeField(ssid)] = psk.trim()
+                                    }
+                                }
+                                psks.entries.map { "${it.key}: ${it.value}" }
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                    foundPsks?.takeIf { it.isNotEmpty() }?.let { found ->
+                        Text("🔑 ${found.size} password${if (found.size == 1) "" else "s"} found — ${found.joinToString(", ").take(80)}",
+                            color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+                    }
                     caughtSsids?.takeIf { it.isNotEmpty() }?.let { caught ->
                         Text("🧲 ${caught.size} client${if (caught.size == 1) "" else "s"} caught — " +
                             caught.entries.joinToString(" · ") { "${it.key.takeLast(5)}→${it.value}" }.take(90),

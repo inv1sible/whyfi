@@ -828,7 +828,26 @@ private fun MonitorWorkspace(
     // running state, or the replayed log's karma events. The caught SSID
     // rides the status line — and MonitorSearch matches it, so searching the
     // network name finds its catchers.
-    val karmaCaughtSsids = if (replaying) replayKarmaSsids() else state.karmaSsids
+    // The state's map fills at Start (the rehydration) — but a session
+    // that never Started must still see its catches (user 2027-01-02:
+    // "still Caught (0)"): fall back to reading the ACTIVE mission's log
+    // directly, remembered per mission + change, on IO. No Start needed.
+    var logCatches by remember(activeId) { mutableStateOf<Map<String, String>?>(null) }
+    LaunchedEffect(activeId, logCatches == null) {
+        if (!replaying && state.karmaSsids.isEmpty() && logCatches == null && activeId != null) {
+            logCatches = withContext(Dispatchers.IO) {
+                runCatching {
+                    val log = File(context.getExternalFilesDir(null), "monitor-missions/$activeId/mission.jsonl")
+                    if (log.isFile) log.useLines { LuckyShotUi.replayKarmaSsids(it) } else emptyMap()
+                }.getOrDefault(emptyMap())
+            }
+        }
+    }
+    val karmaCaughtSsids = when {
+        replaying -> replayKarmaSsids()
+        state.karmaSsids.isNotEmpty() -> state.karmaSsids
+        else -> logCatches.orEmpty()
+    }
     val karmaCaughtMacs = karmaCaughtSsids.keys
     // 🔑 Non-caught keys name their network too (user 2027-01-02: "missing
     // SSIDs to keys"): the AP row's SSID of the first complete pair; a caught

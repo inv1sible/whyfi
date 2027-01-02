@@ -848,9 +848,9 @@ class ScanForegroundService : Service() {
         // Evidence in the mission log (user 2027-01-02: "stated explicitly
         // from the uploaded data"): the next upload proves the rehydration ran
         // and how many catches it found — no more guessing from here.
-        if (karmaCatches.isNotEmpty())
-            MonitorMission.append(mission, "karma_rehydrated",
-                "count=${karmaCatches.size} ssids=${karmaCatches.values.distinct().joinToString(",")}")
+        MonitorMission.append(mission, "karma_rehydrated",
+            "count=${karmaCatches.size}" + if (karmaCatches.isEmpty()) "" else
+                " ssids=${karmaCatches.values.distinct().joinToString(",")}")
         updateNotification(AdapterStatus.notification(channels.toList(), 0))
         var lastNotificationMs = SystemClock.elapsedRealtime()
         serviceScope.launch {

@@ -129,11 +129,16 @@ object AppUpdateController {
     }
 
     /**
-     * "Update now" for the build that was offered. Asks its source again
-     * first: the server's download address carries a token that expires, and
-     * a newer build may have appeared meanwhile.
+     * "Update now" for the build that was offered. An OFFER carries its
+     * release already — start DOWNLOADING immediately (user 2027-01-03:
+     * "downloads don't start immediately"); the re-check stays for the
+     * retry/Failed path, where the token expiry and newer-build cases matter.
      */
     fun download(context: Context) {
+        val offered: AppRelease? = when (val now = _state.value) {
+            is UpdateState.Offer -> now.release
+            else -> null
+        }
         val source = when (val now = _state.value) {
             is UpdateState.Offer -> now.release.source
             is UpdateState.Failed -> retrySource ?: return
@@ -142,9 +147,13 @@ object AppUpdateController {
         retrySource = source
         val app = context.applicationContext
         val settings = SettingsRepository(app)
-        _state.value = UpdateState.Checking
+        if (offered != null && offered.versionCode > BuildConfig.VERSION_CODE) {
+            _state.value = UpdateState.Downloading(offered, 0, offered.apkBytes)
+        } else {
+            _state.value = UpdateState.Checking
+        }
         job = scope.launch {
-            val release = when (val result = AppUpdater.latest(source, settings)) {
+            val release = offered ?: when (val result = AppUpdater.latest(source, settings)) {
                 is AppUpdater.Check.Found -> result.release
                 is AppUpdater.Check.Failed -> return@launch finish(UpdateState.Failed(result.reason, retry = true))
                 AppUpdater.Check.Nothing -> return@launch finish(UpdateState.Failed("${source.label} has no build any more.", retry = false))
