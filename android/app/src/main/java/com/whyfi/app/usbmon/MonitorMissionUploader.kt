@@ -44,6 +44,7 @@ object MonitorMissionUploader {
     }.getOrNull()
 
     suspend fun upload(context: android.content.Context, mission: MonitorMission.Stored, backendUrl: String, token: String, includePcap: Boolean = true,
+                       uploadedNote: String? = null,
                        onProgress: ((sent: Long, total: Long) -> Unit)? = null): String =
         withContext(Dispatchers.IO) {
             if (!mission.log.isFile) return@withContext "No mission log to upload."
@@ -78,7 +79,15 @@ object MonitorMissionUploader {
                     mission.pcap?.takeIf { includePcap && it.isFile }?.let { part("pcap", it, "capture.pcap", "application/vnd.tcpdump.pcap") },
                 )
                 if (response.isSuccessful && response.body()?.id == mission.directory.name) {
-                    MonitorMission.markUploaded(mission, logBytes)
+                    // The terminal note lands INSIDE the marker (security
+                    // review 17): the marker advances by exactly its bytes,
+                    // so concurrent capture data still reads as new.
+                    val noteBytes = uploadedNote?.let {
+                        MonitorMission.append(
+                            MonitorMission.Files(mission.directory, mission.pcap, mission.report, mission.log),
+                            "upload_phase", it)
+                    } ?: 0L
+                    MonitorMission.markUploaded(mission, logBytes + noteBytes)
                     "Uploaded" + (if (mission.pcap != null && !includePcap) " (PCAP waits for Wi‑Fi)" else "") + ". Local files retained."
                 } else "Upload failed (HTTP ${response.code()})." + (serverDetail(response)?.let { " $it" } ?: "")
             } catch (e: Exception) {

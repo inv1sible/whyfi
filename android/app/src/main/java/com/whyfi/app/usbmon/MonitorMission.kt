@@ -216,11 +216,16 @@ object MonitorMission {
         return Files(directory, pcap, File(directory, "report.pdf"), File(directory, "mission.jsonl"))
     }
 
-    /** Append-only so replay has the operator's actual sequence of actions. */
-    fun append(files: Files, event: String, details: String = "") {
+    /** Append-only so replay has the operator's actual sequence of actions.
+     *  Returns the bytes written (incl. newline) — the upload marker needs
+     *  to advance by EXACTLY that, never the whole file's length (a live
+     *  capture appends concurrently; security review 17). */
+    fun append(files: Files, event: String, details: String = ""): Long {
         synchronized(logLock) {
-            files.log.appendText(Gson().toJson(mapOf("at_ms" to System.currentTimeMillis(), "event" to event,
-                "details" to details)) + "\n")
+            val line = Gson().toJson(mapOf("at_ms" to System.currentTimeMillis(), "event" to event,
+                "details" to details)) + "\n"
+            files.log.appendText(line)
+            return line.toByteArray(Charsets.UTF_8).size.toLong()
         }
     }
 
