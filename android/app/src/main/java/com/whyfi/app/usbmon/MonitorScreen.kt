@@ -829,19 +829,24 @@ private fun MonitorWorkspace(
     val karmaCaughtMacs = karmaCaughtSsids.keys
     // 🔑 Non-caught keys name their network too (user 2027-01-02: "missing
     // SSIDs to keys"): the AP row's SSID of the first complete pair; a caught
-    // client always takes the lured network.
-    val apSsidByMac = (if (replaying) replayDevices else displayDevices)
-        .filter { it.first.isAp && it.first.ssid.isNotBlank() }
-        .associate { it.first.mac to it.first.ssid }
-    val deviceStatusWithCatches = deviceStatus +
-        karmaCaughtSsids.mapValues { "🧲 ${it.value}" } +
-        (if (replaying) replayDevices else displayDevices)
-            .filter { (d, _) -> d.mac !in karmaCaughtSsids &&
-                (if (d.isAp) LuckyShotUi.apKeyState(d, (if (replaying) replayDevices else displayDevices)) == LuckyShotUi.KeyState.COMPLETE
-                    else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE) }
-            .associate { (d, _) ->
-                d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids)}" }
-            .filterValues { it != "🔑 " }
+    // client always takes the lured network. Remembered — the per-AP key
+    // aggregation is O(devices) per AP and must not run on every
+    // recomposition (security review 12).
+    val deviceStatusWithCatches = remember(deviceStatus, karmaCaughtSsids, replaying, displayDevices, replayDevices) {
+        val rows = if (replaying) replayDevices else displayDevices
+        val apSsidByMac = rows
+            .filter { it.first.isAp && it.first.ssid.isNotBlank() }
+            .associate { it.first.mac to it.first.ssid }
+        deviceStatus +
+            karmaCaughtSsids.mapValues { "🧲 ${it.value}" } +
+            rows
+                .filter { (d, _) -> d.mac !in karmaCaughtSsids &&
+                    (if (d.isAp) LuckyShotUi.apKeyState(d, rows) == LuckyShotUi.KeyState.COMPLETE
+                        else LuckyShotUi.keyState(d) == LuckyShotUi.KeyState.COMPLETE) }
+                .associate { (d, _) ->
+                    d.mac to "🔑 ${LuckyShotUi.keySsid(d, apSsidByMac, karmaCaughtSsids)}" }
+                .filterValues { it != "🔑 " }
+    }
 
     fun startLuckyShot(row: Pair<SniffedDevices.Device, SniffedDevices.Guess>) {
         // 🔑 Complete-handshake tap: the lucky shot. Reads the live

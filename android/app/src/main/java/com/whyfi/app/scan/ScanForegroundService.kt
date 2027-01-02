@@ -819,13 +819,16 @@ class ScanForegroundService : Service() {
         val mission = resumedMission ?: MonitorMission.create(applicationContext, recordPcap)
         settingsRepository.activeMonitorMissionId = mission.directory.name
         monitorMission = mission
-        // 🧲 Rehydrate the lure's catches from the mission log: the catch map
-        // lives in memory and dies with the process (an app update restarts
-        // it — user 2027-01-02), but every catch is a karma_client event.
-        runCatching {
-            val catches = com.whyfi.app.usbmon.LuckyShotUi.replayKarmaSsids(mission.log.readLines())
-            if (catches.isNotEmpty()) _monitorState.update { it.copy(karmaSsids = catches) }
-        }
+        // 🧲 Rehydrate the lure's catches from the mission log — streamed
+        // (never materialized: the 11 MB logs), and carried INTO the fresh
+        // state below: a plain update is wiped by the full replacement that
+        // follows (security review 12). Every catch is a karma_client event;
+        // the in-memory map dies with the process (an app update restarts it).
+        val karmaCatches = runCatching {
+            mission.log.useLines { lines ->
+                com.whyfi.app.usbmon.LuckyShotUi.replayKarmaSsids(lines)
+            }
+        }.getOrDefault(emptyMap())
         MonitorMission.append(mission, "monitor_started", "adapter=${device} channels=${channels.joinToString()} pcap=${recordPcap}")
         if (resumedMission != null) MonitorMission.append(mission, "mission_resumed")
         settingsRepository.monitorFavoriteMacs.sorted().forEach {
@@ -836,7 +839,8 @@ class ScanForegroundService : Service() {
         }
         _monitorState.value = MonitorUiState(running = true, status = "Starting…", device = device,
             pcapPath = mission.pcap?.absolutePath.takeIf { recordPcap }, missionLogPath = mission.log.absolutePath,
-            channels = channels.toList(), startedAtElapsedMs = SystemClock.elapsedRealtime())
+            channels = channels.toList(), startedAtElapsedMs = SystemClock.elapsedRealtime(),
+            karmaSsids = karmaCatches)
         updateNotification(AdapterStatus.notification(channels.toList(), 0))
         var lastNotificationMs = SystemClock.elapsedRealtime()
         serviceScope.launch {

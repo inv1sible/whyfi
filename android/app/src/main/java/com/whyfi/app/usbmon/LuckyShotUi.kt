@@ -82,6 +82,11 @@ object LuckyShotUi {
      *  regex raw log bytes), then the details' escapeField-escaped SSID is
      *  unescaped. */
     fun replayKarmaSsids(lines: List<String>): Map<String, String> =
+        replayKarmaSsids(lines.asSequence())
+
+    /** The streaming form — mission logs reach 11 MB and are never
+     *  materialized (security review 12). */
+    fun replayKarmaSsids(lines: Sequence<String>): Map<String, String> =
         lines.mapNotNull { line ->
             if (!line.contains("\"event\":\"karma_client\"")) return@mapNotNull null
             val details = jsonStringField(line, "details") ?: return@mapNotNull null
