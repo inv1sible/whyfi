@@ -101,7 +101,12 @@ object MonitorMissionUploader {
                     onBytes(byteCount)
                 }
             }
-            plain.writeTo(Okio.buffer(forward))
+            // FLUSH, never close (closing the shared sink mid-multipart
+            // would truncate the body — security review 14): the wrapping
+            // buffer may hold the body's tail.
+            val buffered = Okio.buffer(forward)
+            plain.writeTo(buffered)
+            buffered.flush()
         }
     }
 }

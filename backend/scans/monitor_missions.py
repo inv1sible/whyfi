@@ -1,5 +1,7 @@
 """Manual transfer of completed USB monitor missions."""
 import json
+import django.db
+import concurrent.futures
 import threading
 import re
 import uuid
@@ -137,6 +139,19 @@ def monitor_missions(request):
     return Response([mission_data(mission) for mission in missions])
 
 
+
+# Background mission imports: bounded, DB-hygienic (security review 14).
+_IMPORT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="mission-import")
+
+
+def _import_in_thread(mission: MonitorMission, force: bool) -> None:
+    try:
+        import_safely(mission, force=force)
+    finally:
+        django.db.close_old_connections()
+
+
 @api_view(["POST"])
 @authentication_classes([SensorTokenAuthentication])
 @permission_classes([IsAuthenticated])
@@ -206,11 +221,13 @@ def upload_monitor_mission(request):
         mission.save(update_fields=["lucky_shots"])
     # Import in the background (the karma bench: a 42 MB log's import
     # outran gunicorn's sync worker — HTTP 500 at the phone, 2027-01-02).
-    # The response returns "importing"; the thread stores the real summary.
+    # The response returns "importing"; the pool stores the real summary.
+    # One worker: bounded (unbounded stacking impossible) and a drain
+# barrier genuinely means the last import finished
+    # (security review 14); a crashed run self-heals — the next upload of
+    # the same mission forces a re-import (imported_at stays NULL).
     MonitorMission.objects.filter(pk=mission.pk).update(
         import_summary={"status": "importing"})
-    threading.Thread(
-        target=import_safely, args=(mission, existing is not None), daemon=True,
-        name=f"mission-import-{mission.id}").start()
+    _IMPORT_EXECUTOR.submit(_import_in_thread, mission, existing is not None)
     mission.refresh_from_db()
     return Response(mission_data(mission), status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED)

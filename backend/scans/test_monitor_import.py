@@ -3,7 +3,7 @@ import tempfile
 import uuid
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from sensors.models import Sensor
@@ -82,7 +82,7 @@ class MonitorImportParsingTests(TestCase):
         self.assertEqual(security_for("", "", "")[0], SecurityType.UNKNOWN)
 
 
-class MonitorImportTests(TestCase):
+class MonitorImportTests(TransactionTestCase):  # TestCase's transaction is invisible to the import pool thread
     def setUp(self):
         self.media_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.media_dir.cleanup)
@@ -94,6 +94,29 @@ class MonitorImportTests(TestCase):
         self.phone.credentials(HTTP_AUTHORIZATION=f"Token {self.phone_sensor.token}")
 
     def upload(self, log_bytes, mission_id=None):
+        response = self._post_upload(log_bytes, mission_id)
+        # The import runs in the background pool now — drain it (one
+        # worker: the barrier really waits for the import), then serve the
+        # caller the REFRESHED import_summary, not the stale response.
+        from scans.monitor_missions import _IMPORT_EXECUTOR
+        _IMPORT_EXECUTOR.submit(lambda: None).result(timeout=60)
+        import json as _json
+        body = response.json()
+
+        class _Resp:
+            status_code = response.status_code
+
+            def json(self_inner):
+                if "id" in body:
+                    from scans.models import MonitorMission
+                    row = MonitorMission.objects.filter(pk=body["id"]).first()
+                    if row is not None:
+                        body["import_summary"] = row.import_summary
+                return body
+
+        return _Resp()
+
+    def _post_upload(self, log_bytes, mission_id=None):
         return self.phone.post("/api/v1/monitor-missions/upload/", {
             "id": str(mission_id or uuid.uuid4()),
             "report": SimpleUploadedFile("report.pdf", b"%PDF-1.4\nreport", content_type="application/pdf"),
