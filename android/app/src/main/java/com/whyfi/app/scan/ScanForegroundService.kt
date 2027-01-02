@@ -828,6 +828,10 @@ class ScanForegroundService : Service() {
             mission.log.useLines { lines ->
                 com.whyfi.app.usbmon.LuckyShotUi.replayKarmaSsids(lines)
             }
+        }.onFailure {
+            // "No catches" and "re-read failed" must not look alike
+            // (security review 13) — the misses are observable here.
+            android.util.Log.w("Karma", "catch re-read from the mission log failed", it)
         }.getOrDefault(emptyMap())
         MonitorMission.append(mission, "monitor_started", "adapter=${device} channels=${channels.joinToString()} pcap=${recordPcap}")
         if (resumedMission != null) MonitorMission.append(mission, "mission_resumed")
